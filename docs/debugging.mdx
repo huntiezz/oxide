@@ -1,0 +1,52 @@
+---
+title: "Debug and test"
+description: "Pause a small Node.js program, inspect a value and rerun a failing test."
+icon: "bug"
+---
+
+The desktop package includes the JavaScript debugger. To try it without installing dependencies, make a new folder for the two files below and open it in Oxide.
+
+<CodeGroup>
+```javascript demo.js
+function price(quantity) {
+  const total = quantity * 12;
+  return total;
+}
+
+console.log(price(3));
+```
+```json .vscode/launch.json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Inspect price",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo.js"
+    }
+  ]
+}
+```
+</CodeGroup>
+
+## Stop on a line
+
+1. Place the caret on `return total;` and press **F9**.
+2. Open **Run and Debug**, select **Inspect price** and press **F5**. Review the adapter and program before starting.
+3. When execution pauses, inspect `quantity` and `total` in the current stack frame. The expected values are `3` and `36`.
+4. Use **F10** to step over or **F5** to continue. **Shift+F5** stops debugging.
+
+Open the Debug Console with **Ctrl+Shift+Y**. Expression evaluation may execute code in the program, so only evaluate expressions you understand.
+
+## Use another adapter
+
+Debug adapters communicate with Oxide through the Debug Adapter Protocol. Python requires a compatible local Python and `debugpy`. Other languages may need an adapter from a trusted extension or a separately installed executable. Check the proposed launch command and working directory.
+
+Automatic pre-launch tasks and adapter-requested terminal launches have different support from VS Code. When a project needs a build, [run its task explicitly](/terminal) first.
+
+## Run tests
+
+Open **View: Testing** and choose **Testing: Refresh Tests**. Pick a discovered test and run it. A failure includes its output and, when provided, a source location. Fix the issue and choose **Testing: Rerun Failed Tests**.
+
+Run, Debug and Coverage are separate test profiles. Availability depends on what the active test provider contributes.

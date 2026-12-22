@@ -1,0 +1,34 @@
+---
+title: "Connect a coding agent"
+description: "Use the Agent Client Protocol to choose a local agent, start a session and review proposed actions."
+icon: "comments"
+---
+
+Oxide connects to agent programs through the [Agent Client Protocol](https://agentclientprotocol.com/). You choose an agent, its model and the folder it works in. Provider accounts and any associated charges remain with that provider.
+
+<Frame caption="Browse agent packages and inspect how a selected agent starts.">
+  <img src="/images/agents.webp" alt="The agent registry in Oxide showing available ACP packages" />
+</Frame>
+
+<Steps>
+  <Step title="Choose the client">
+    Open Chat with **Ctrl+Alt+I**. Choose **Browse Agents** or configure an existing local executable. Read the publisher's instructions for credentials and dependencies.
+  </Step>
+  <Step title="Inspect the launch">
+    Check the executable, arguments and working folder. Map a requested variable to an environment variable name. Keep the actual credential out of project files, prompts and screenshots.
+  </Step>
+  <Step title="Start a conversation">
+    Connect explicitly. Authenticate with the provider if necessary. Pick an available model or mode. Start with a question such as “Which function updates the timeline, and where is it called?”
+  </Step>
+  <Step title="Review proposed edits">
+    Highlight a function and press **Ctrl+I** to attach the selection to your question. Inspect tool requests, paths and proposed edits. Deny a request when you do not understand what it would do.
+  </Step>
+</Steps>
+
+<Warning>
+The agent is a program running under your account. The permission dialog covers requests sent through the editor. An external program may also access files or networking directly.
+</Warning>
+
+## Resume or disconnect
+
+Use the session list to revisit previous work. Some agents support resuming a session or changing models mid-session. Disconnect when you are finished. Use [MCP and skills](/tools) to extend the workflow when needed.

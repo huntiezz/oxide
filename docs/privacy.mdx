@@ -1,0 +1,34 @@
+---
+title: "Privacy and workspace trust"
+description: "Understand when the native editor connects to the network and which processes run with your permissions."
+icon: "shield"
+---
+
+The native Oxide editor has no built-in analytics or crash reporting. It supports optional network features and can start other programs. Those programs have their own data handling and permissions.
+
+## When data leaves your machine
+
+| Action | Destination and data |
+| --- | --- |
+| Browse packages | Open VSX receives extension searches and package requests |
+| Browse agents, servers or skills | The corresponding registry receives catalog or search requests |
+| Use an agent | Your selected provider may receive prompts, attached source, tool output and session context |
+| Connect a remote MCP server | The configured endpoint receives protocol requests and any arguments you approve |
+| Download Workbench | GitHub serves the requested platform archive |
+| Run an extension, language tool or task | Its own code controls what it reads and where it connects |
+
+The marketing site serves its fonts, logos and screenshots locally. Hosted documentation, source downloads, accounts and third-party links are separate services with their own policies.
+
+## Restricted Mode
+
+New folders start restricted. You can inspect source before enabling tools. Use **Manage** in the banner to review workspace trust. Closing the banner does not grant trust.
+
+Before trusting a project, read its task and launch configurations. Inspect dependencies, executable paths and agent instructions. Check each folder in a multi-root workspace.
+
+<Warning>
+Workspace trust does not isolate a process after launch. A terminal, extension, kernel, adapter, agent or local server can act with your operating-system permissions.
+</Warning>
+
+## Share a diagnostic carefully
+
+Before posting logs, remove tokens, environment values, account names, private paths and unrelated source code. Test a minimal reproduction with an empty [profile](/cli) and extensions disabled.

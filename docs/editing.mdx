@@ -1,0 +1,31 @@
+---
+title: "Navigate and edit"
+description: "Move between symbols, work in two views of a file and apply a change with multiple cursors."
+icon: "pen-to-square"
+---
+
+## Find a definition
+
+Press **Ctrl+P** and type parts of a filename. Within a file, use **Ctrl+Shift+O** and type part of a symbol name. Press **Enter** to jump. With the cursor on a reference, **F12** requests its definition from the active language service.
+
+Use the breadcrumb trail above the code to move through a file's parent folders and symbols. **Ctrl+G** jumps to a line.
+
+## Put the same file in two views
+
+Choose **View: Split Editor Right** or **View: Split Editor Down**. Scroll one view to the function definition and the other to a call site. Edits update both views because they share the same underlying text. Your selection and scroll position belong to each view.
+
+Use **Ctrl+1** or **Ctrl+2** to focus a group. Use **View: Toggle Split Editor** to return to a single view.
+
+## Change several occurrences
+
+Select a word. Press **Ctrl+D** again to include the next match. Type to replace each selection. Add a cursor on the line above or below with **Ctrl+Alt+Up** or **Ctrl+Alt+Down**.
+
+For a public symbol used by other modules, choose **F2** instead. A language server can distinguish references to that symbol from unrelated text. Review proposed edits before applying a cross-file change.
+
+## Compare with the last save
+
+Run **File: Compare Active File with Saved**. Additions and deletions appear with their surrounding lines. Use the navigation controls to step through changes, then close the comparison to keep editing.
+
+<Frame caption="The comparison reads the saved file and the in-memory buffer.">
+  <img src="/images/changes.webp" alt="Red and green comparison rows in Oxide" />
+</Frame>

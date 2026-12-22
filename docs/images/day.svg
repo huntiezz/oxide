@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="374" height="100" viewBox="0 0 374 100" role="img" aria-label="Oxide">
+<g fill="none">
+  
+  <defs>
+    <linearGradient id="top" x1="20" y1="8" x2="77" y2="84" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffbe83"/><stop offset="0.35" stop-color="#ff8156"/><stop offset="1" stop-color="#fc4128"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1="84" y1="19" x2="34" y2="94" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff9e68"/><stop offset="0.48" stop-color="#ff6036"/><stop offset="1" stop-color="#eb361b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#top)" d="M7 38Q2 44 2 50T7 62L25 82 44 62 35 52Q33 50 35 48L74 6H42Q36 6 32 11Z"/>
+  <path fill="url(#bottom)" d="M93 62Q98 56 98 50T93 38L75 18 56 38 65 48Q67 50 65 52L26 94H58Q64 94 68 89Z"/>
+</g>
+    <g transform="translate(121 13) scale(.87)" fill="#101014" fill-rule="evenodd">
+  
+  <path d="M1 43C1 18 15 3 39 3S77 18 77 43C77 68 63 83 39 83S1 68 1 43ZM18 43Q18 68 39 68T60 43Q60 18 39 18T18 43Z"/>
+  <path d="M76 25H94L106 42 117 25H135L115 52 136 81H118L106 63 93 81H75L96 52Z"/>
+  <path d="M141 25H157V81H141ZM140 10L146 2H158V10L152 18H140Z"/>
+  <path d="M207 2H223V81H208V74Q202 83 190 83C175 83 164 72 164 53S175 23 190 23Q201 23 207 31ZM180 53Q180 69 194 69Q208 69 208 53Q208 37 194 37Q180 37 180 53Z"/>
+  <path d="M285 58H246C247 66 252 70 260 70Q269 70 272 63L285 68C281 78 272 83 259 83C241 83 230 71 230 53C230 35 242 23 258 23C275 23 286 34 286 52Q286 55 285 58ZM246 47H270Q269 35 258 35Q248 35 246 47Z"/>
+</g>
+</svg>

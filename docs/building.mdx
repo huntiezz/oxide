@@ -1,0 +1,43 @@
+---
+title: "Build from source"
+description: "Compile the Rust editor, run the tests and open the sample project."
+icon: "hammer"
+---
+
+Install stable Rust with Cargo, Git and a native linker. The release tooling also needs Python 3.11 or newer. Use Node.js for the extension host tests.
+
+<Tabs>
+  <Tab title="Windows">
+    Install the Visual Studio C++ Build Tools, MSVC and the Windows SDK. Use a developer shell where the compiler, linker and resource tools are available.
+  </Tab>
+  <Tab title="macOS">
+    Install Xcode Command Line Tools. Use the Rust target matching your processor. Building a full application bundle also uses Apple's icon and signing tools.
+  </Tab>
+  <Tab title="Linux">
+    Install a C/C++ toolchain, pkg-config, X11, Wayland, xkbcommon and OpenGL development headers. The [build workflow](https://github.com/huntiezz/oxide/blob/main/.github/workflows/build.yml) lists the current Ubuntu packages.
+  </Tab>
+</Tabs>
+
+## Run the editor
+
+```bash
+git clone https://github.com/huntiezz/oxide.git
+cd oxide
+cargo build --locked --release
+cargo run --locked --release -- examples/aurora examples/aurora/src/animation.ts
+```
+
+A Cargo build uses system tools when the optional runtime directory is absent. The native release script stages the pinned Node.js runtime, TypeScript, web servers and JavaScript debugger.
+
+## Run tests
+
+```bash
+cargo test --locked
+node --test tests/extension-host.cjs
+```
+
+Tests requiring a desktop, network service, real extension, Python kernel or additional executable can have separate prerequisites. Check the [verification guide](https://github.com/huntiezz/oxide/blob/main/VERIFICATION.md) before interpreting a skipped test.
+
+## Change these docs
+
+The [documentation directory](https://github.com/huntiezz/oxide/tree/main/docs) contains MDX pages. Add new pages to `docs.json`. Run `mint dev` in that directory to preview them and `mint validate` to check links and content before publishing.

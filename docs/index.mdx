@@ -1,0 +1,47 @@
+---
+title: "Meet Oxide"
+description: "Open a real project, get a completion and change several files in one edit."
+icon: "bolt"
+---
+
+Oxide is a native Rust editor for Windows, macOS and Linux. You can try it without an account, choose your own agent and keep several files open in one editable search view.
+
+<Frame caption="The Aurora example in Dark 2026">
+  <img src="/images/editor.webp" alt="The native Oxide editor with a TypeScript file, breadcrumbs and Explorer" />
+</Frame>
+
+## A five-minute first project
+
+<Steps>
+  <Step title="Open the sample">
+    [Install Oxide](/install) and get the [source archive](https://github.com/huntiezz/oxide/archive/refs/heads/main.zip). Extract it. In Oxide, choose **File → Open Folder** and select `examples/aurora` inside the extracted folder.
+  </Step>
+  <Step title="Try a completion">
+    Open `src/animation.ts`. Once you have reviewed the sample and trusted the folder, type `this.frames.` inside `Timeline.tick`. Pick a member with the arrow keys and press Tab. Undo the trial line before you continue.
+  </Step>
+  <Step title="Edit the search results">
+    Search for `Point` across files. Choose **Open in Editor** to see editable excerpts from both TypeScript files. Change a line in an excerpt, then open its file. The change is already there.
+  </Step>
+  <Step title="Inspect your changes">
+    Open the Command Palette with F1. Choose **File: Compare Active File with Saved** to see what would change on disk. Save the edits you want to keep.
+  </Step>
+</Steps>
+
+## Pick your next task
+
+<CardGroup cols={2}>
+  <Card title="Bring your shortcuts" icon="keyboard" href="/from-vscode">
+    Import your settings, keybindings and snippets.
+  </Card>
+  <Card title="Debug a program" icon="bug" href="/debugging">
+    Set a breakpoint and inspect values in the sample launch.
+  </Card>
+  <Card title="Use extensions" icon="puzzle-piece" href="/extensions">
+    Browse Open VSX and decide which host to use.
+  </Card>
+  <Card title="Bring your own agent" icon="terminal" href="/agents">
+    Connect an ACP client and review a tool request.
+  </Card>
+</CardGroup>
+
+Oxide started as a vibe coding experiment. The [implementation map](https://github.com/huntiezz/oxide/blob/main/PORT.md) tracks what works and where the native editor still differs from VS Code.

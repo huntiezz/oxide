@@ -1,0 +1,28 @@
+---
+title: "Edit search results"
+description: "Work on matches from several files in one editor, with one undo for a batch replacement."
+icon: "magnifying-glass"
+---
+
+Say you want to rename a CSS class across a stylesheet, a template and a test. You want to see the context of every occurrence before saving anything.
+
+<Frame caption="Search excerpts share the text in the original tabs.">
+  <img src="/images/search.webp" alt="Search results and the editable excerpts for several files" />
+</Frame>
+
+1. Open a project folder. Press **Ctrl+Shift+F** and search for the class name.
+2. Use **Match Case**, **Match Whole Word** or **Regular Expression** to narrow the results.
+3. Choose **Open in Editor**. Oxide groups the excerpts by file and shows surrounding lines.
+4. Type directly in an excerpt or enter a replacement in the toolbar. Clear the checkboxes beside matches that should remain unchanged.
+5. Apply the replacement. Check the original tabs or compare with the saved files.
+6. If the batch was too broad, use **Undo** in the search editor before making other edits. Correct the selected matches and try again.
+
+<Warning>
+Saving the files also writes earlier unsaved edits in those buffers. Check dirty tabs before choosing Save All.
+</Warning>
+
+## Pick the right operation
+
+- Use **Ctrl+H** for plain text in one file.
+- Use the editable results view for repeated text across files and languages.
+- Use **F2** when a language service should follow symbol identity across imports and references.

@@ -1,0 +1,33 @@
+---
+title: "Source control"
+description: "Inspect the working tree, stage changes and examine earlier revisions."
+icon: "code-branch"
+---
+
+Install Git and make sure `git --version` works in a new terminal. Open a local repository folder and grant trust after reviewing it.
+
+## Stage a file
+
+Open Source Control with **Ctrl+Shift+G**. Select a changed file to inspect the difference. Use the plus action to stage that file, then review it under **Staged Changes**.
+
+If you edit a staged file again, Git can list it twice. The staged entry is what is ready to commit. The entry under **Changes** is the remaining difference between the index and your working copy. Unstaging a file leaves your working copy intact.
+
+## See who changed a line
+
+Put the caret on a tracked line and run **Git: Show Line Blame**. To inspect earlier changes to the whole file, choose **Git: Show File History** and select a revision. Unsaved lines can differ from the content in Git.
+
+## Confirm the exact staged set
+
+Before committing, you can review it in the [integrated terminal](/terminal).
+
+```bash
+git status --short
+git diff --cached --stat
+git diff --cached
+```
+
+Use `git commit` after reviewing the diff. Git uses the author identity and signing settings you configured for the repository.
+
+<Tip>
+If the repository changes outside Oxide, refresh Source Control before staging another file.
+</Tip>

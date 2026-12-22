@@ -1,0 +1,60 @@
+---
+title: "Install Oxide"
+description: "Choose the right build for your computer and confirm that the language tools are available."
+icon: "download"
+---
+
+Get the native editor from [GitHub Releases](https://github.com/huntiezz/oxide/releases). Match the operating system and CPU to the asset name. The separate **Oxide Workbench** package is optional.
+
+<Note>
+If a platform build does not appear yet, use [the source build instructions](/building). A GitHub source archive contains code and needs compiling.
+</Note>
+
+<Tabs>
+  <Tab title="Windows">
+    Choose the Windows x64 package. For the portable build, right-click the ZIP, choose **Extract All** and open `Oxide\oxide.exe` from the extracted folder. Keep the `runtime` and `themes` directories beside it.
+
+    In PowerShell, check the hash of the portable package with
+
+    ```powershell
+    Get-FileHash .\Oxide-Windows-x64.zip -Algorithm SHA256
+    ```
+  </Tab>
+  <Tab title="macOS">
+    Open **Apple menu → About This Mac**. An Apple M-series chip uses `arm64`. An Intel processor uses `x64`. Extract the matching ZIP and move `Oxide.app` to Applications.
+
+    To calculate the digest of the Apple silicon archive, run
+
+    ```bash
+    shasum -a 256 Oxide-macOS-arm64.zip
+    ```
+  </Tab>
+  <Tab title="Linux">
+    Run `uname -m`. Use the x64 build for `x86_64` or arm64 for `aarch64`. You need a graphical desktop with X11 or Wayland and an OpenGL driver.
+
+    ```bash
+    sha256sum Oxide-Linux-x64.tar.gz
+    ```
+
+    After checking the digest, extract the package in a new directory and launch the editor.
+
+    ```bash
+    tar -xzf Oxide-Linux-x64.tar.gz
+    ./Oxide/oxide
+    ```
+  </Tab>
+</Tabs>
+
+Compare the full digest with the entry in `SHA256SUMS.txt` on the same release. A mismatch means the file differs from the published build. Get a fresh copy before running it.
+
+Windows builds have no Authenticode signature. The macOS application has an ad hoc signature and no Apple notarization. If your device requires a trusted signature, use an approved source build or ask your administrator.
+
+## Check the installation
+
+Run `oxide --version` from the directory containing the executable. On Windows, use `.\oxide.exe --version`. On Linux, use `./oxide --version`. On macOS, the executable is inside the app bundle.
+
+Open a project folder you know and trust. Use F1 to find **Language Tools**. A packaged build includes the tools for JavaScript, TypeScript, CSS, HTML and JSON.
+
+## Keep the first run isolated
+
+To try an extension without changing your day-to-day settings, launch a [named profile](/cli) with `--profile Tryout`. You can return to your usual profile by launching Oxide without that option.

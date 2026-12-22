@@ -1,0 +1,55 @@
+---
+title: "Command line"
+description: "Open files at exact positions, compare versions and isolate extension profiles."
+icon: "terminal"
+---
+
+The examples use `oxide` as the executable name. Replace it with the path to your copy if the binary isn't on PATH. Use `oxide --help` for flags in your installed version.
+
+## Files and windows
+
+```bash
+oxide .
+oxide --new-window examples/aurora
+oxide --goto examples/aurora/src/animation.ts:10:24
+oxide --diff previous.txt revised.txt
+oxide --wait draft.md
+```
+
+Line and column numbers start at one. Use `--` before filenames that start with a dash. Pass a local file or folder URI with `--file-uri` or `--folder-uri`.
+
+Pipe UTF-8 input into an unsaved editor with `-`.
+
+```bash
+git diff --stat | oxide -
+```
+
+## Profiles
+
+```bash
+oxide --profile Playground .
+oxide --user-data-dir ./test-profile --disable-extensions
+oxide --extensions-dir ./extension-test --list-extensions --show-versions
+```
+
+Choose a separate user data directory for a reproducible test. Use `--skip-add-to-recently-opened` to leave the workspace out of recent items.
+
+## Extension management
+
+```bash
+oxide --list-extensions --show-versions
+oxide --install-extension ./examples/hello-oxide-1.0.0.vsix
+oxide --list-extensions --category Themes
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--install-extension publisher.name` | Get a package from Open VSX |
+| `--install-extension publisher.name@version` | Request a specific release |
+| `--locate-extension publisher.name` | Print its path |
+| `--disable-extension publisher.name` | Keep one extension inactive for this window |
+| `--disable-extensions` | Keep extension code inactive for this window |
+| `--update-extensions` | Update packages managed by Oxide |
+| `--uninstall-extension publisher.name` | Remove a package managed by Oxide |
+
+New and updated extensions need approval in the editor before activation.

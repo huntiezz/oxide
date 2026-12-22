@@ -1,0 +1,33 @@
+---
+title: "Automatic completions"
+description: "Check the language mode, start the right service and understand what a suggestion means."
+icon: "code"
+---
+
+Start with an open, trusted project and a saved file. Oxide uses the filename, language mode and workspace to choose a language tool. A packaged build includes TypeScript for JavaScript and TypeScript, plus the HTML, CSS and JSON servers from Code – OSS.
+
+<Frame caption="Member completion in the Aurora TypeScript project">
+  <img src="/images/completions.webp" alt="Oxide showing completions at the cursor with symbol icons" />
+</Frame>
+
+<Steps>
+  <Step title="Check the language">
+    Click the language in the status bar or press **Ctrl+K**, then **M**. Choose the correct mode. Imported `files.associations` entries can map nonstandard file extensions.
+  </Step>
+  <Step title="Request a completion">
+    Type a property access like `Math.` in a TypeScript file. The menu opens automatically when suggestions are enabled. Press **Ctrl+Space** to request it manually, or **Escape** to dismiss it.
+  </Step>
+  <Step title="Check the call signature">
+    Type `Math.max(` and press **Ctrl+Shift+Space**. As you add arguments, the hint follows the active parameter. Hover over the function for its documentation.
+  </Step>
+</Steps>
+
+## Use another language server
+
+Install an appropriate language server, such as `rust-analyzer` for Rust. Verify the executable is on the path visible to Oxide. Open **Language Tools** from the Command Palette, check the selected server and review any startup message.
+
+Providers determine which features are available. Word and snippet suggestions can work before project analysis finishes. For semantic operations, check that **Go to Definition** resolves to a declaration in another file.
+
+## Diagnose an error
+
+Open **Problems** with **Ctrl+Shift+M**. Select a diagnostic to jump to the file. On a marked expression, press **Ctrl+.** to see available quick fixes. The Problems filter accepts patterns such as `**/*.ts, !**/generated/**`.

@@ -1,0 +1,34 @@
+---
+title: "Troubleshooting"
+description: "Separate installation issues from workspace, language tool and extension problems."
+icon: "life-ring"
+---
+
+<AccordionGroup>
+  <Accordion title="The program opens but language tools are missing">
+    Check that you extracted the full desktop package. The bundled runtime must stay with the application. Open a trusted folder with a saved source file, check its language in the status bar and inspect Language Tools.
+  </Accordion>
+  <Accordion title="I downloaded source code and cannot find an executable">
+    A GitHub source ZIP contains the project. Choose a platform package from [Releases](https://github.com/huntiezz/oxide/releases) or follow [Build from source](/building).
+  </Accordion>
+  <Accordion title="Completions show words but no methods">
+    Wait for indexing to complete. Confirm the file belongs to the project and has the correct language mode. Press Ctrl+Space after a property access. If that still fails, check whether the provider is running and supports the language.
+  </Accordion>
+  <Accordion title="An extension is installed and its command is missing">
+    Check the disabled filter and workspace trust. Open a file matching the extension's activation rules. Run Extensions: Restart Extension Host. Check the [API inventory](https://github.com/huntiezz/oxide/blob/main/assets/bridge.md) and try the optional [Workbench](/workbench) when needed.
+  </Accordion>
+  <Accordion title="An external tool changed the same file">
+    Preserve unsaved changes in a copy with Save As. Compare the edited version with the file on disk and merge the changes you want to keep. Avoid overwriting someone else's update.
+  </Accordion>
+  <Accordion title="I want to report blurry text or jerky motion">
+    Include your operating system, monitor scaling, code font size, theme and frame limit. Try the same sample on a single display. If possible, attach a native-resolution crop with no private paths or source text.
+  </Accordion>
+</AccordionGroup>
+
+## Reproduce in a clean profile
+
+```bash
+oxide --profile Repro --disable-extensions
+```
+
+If the problem persists, open a [GitHub issue](https://github.com/huntiezz/oxide/issues) with your version, operating system, exact steps and expected result. Include the smallest sample that reproduces it.

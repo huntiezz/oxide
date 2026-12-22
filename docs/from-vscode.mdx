@@ -1,0 +1,32 @@
+---
+title: "Move from VS Code"
+description: "Bring familiar shortcuts and editor preferences over in small steps."
+icon: "arrow-right-arrow-left"
+---
+
+Start with one folder you already know. Keep VS Code available while you check the language tools and extensions you rely on.
+
+## Copy your preferences
+
+1. In VS Code, run **Preferences: Open User Settings (JSON)**. Find the file on disk.
+2. Open Oxide's Command Palette with F1. Search for **Import VS Code Settings** and select the file.
+3. Repeat with **Import VS Code Keyboard Shortcuts** and your `keybindings.json` file.
+4. Use **Import Snippets** for snippets you want in Oxide.
+
+Imports copy supported values into the Oxide profile. The original files stay where they are. Reimport a file when you want to bring over subsequent changes.
+
+## Check a representative file
+
+Open a source file and look at the language name in the lower-right corner. Correct the [language mode](/language-tools) if needed. Try **Go to Definition**, rename a local symbol, save it and check the diff.
+
+## Open a workspace
+
+Use **File: Open Workspace from File** for a local `.code-workspace` file. Or add folders to the current workspace, then choose **File: Save Workspace As**. When two folders contain the same filename, the folder prefix in Quick Open helps you pick the right one.
+
+<Warning>
+Review every folder before granting trust. Terminals, language servers, extensions and agent tools can run with your operating-system permissions.
+</Warning>
+
+## Bring over extensions individually
+
+Search [Open VSX](/extensions) for the publisher and extension name. For packages that depend on the upstream extension host, try [Oxide Workbench](/workbench). Extension availability and vendor services vary.

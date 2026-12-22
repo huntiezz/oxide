@@ -1,0 +1,41 @@
+---
+title: "Terminal and tasks"
+description: "Run a command, configure a repeatable task and inspect a local development port."
+icon: "terminal"
+---
+
+Use **Terminal: Create New Terminal** from F1. A terminal starts a shell in the project context. Open a second terminal or split the terminal to keep a development server running while you test.
+
+## Define a project task
+
+In a project that already has an npm test script, place the following file at `.vscode/tasks.json`.
+
+```json .vscode/tasks.json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run unit tests",
+      "type": "process",
+      "command": "npm",
+      "args": ["test"]
+    }
+  ]
+}
+```
+
+Choose **Terminal: Run Task** with **Ctrl+Shift+B**. Select **Run unit tests** and check the command before running it. Find its output in the terminal. Use **Terminal: Rerun Last Task** to repeat the run.
+
+<Warning>
+A task can execute code in your project and its dependencies. Check task definitions, scripts and environment values before granting trust.
+</Warning>
+
+## Check a service locally
+
+Use the Ports panel to map a service that is already listening on a local port to a second loopback port. Choose a free port, test the address and close the route when finished. This feature does not publish a public internet address.
+
+## Distinguish the panels
+
+- **Terminal** runs an interactive shell.
+- **Output** shows messages from tools or extensions.
+- **Debug Console** displays messages from a debug adapter and evaluations in an active session.

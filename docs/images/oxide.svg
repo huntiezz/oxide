@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Oxide</title>
+  <defs>
+    <linearGradient id="top" x1="20" y1="8" x2="77" y2="84" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffbe83"/><stop offset="0.35" stop-color="#ff8156"/><stop offset="1" stop-color="#fc4128"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1="84" y1="19" x2="34" y2="94" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff9e68"/><stop offset="0.48" stop-color="#ff6036"/><stop offset="1" stop-color="#eb361b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#top)" d="M7 38Q2 44 2 50T7 62L25 82 44 62 35 52Q33 50 35 48L74 6H42Q36 6 32 11Z"/>
+  <path fill="url(#bottom)" d="M93 62Q98 56 98 50T93 38L75 18 56 38 65 48Q67 50 65 52L26 94H58Q64 94 68 89Z"/>
+</svg>

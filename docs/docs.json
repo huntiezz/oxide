@@ -1,0 +1,91 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Oxide",
+  "theme": "mint",
+  "description": "Practical guides for the Oxide editor. Install, configure language tools, work across files and connect coding agents.",
+  "colors": {
+    "primary": "#F36843",
+    "light": "#FF976D",
+    "dark": "#DA4224"
+  },
+  "favicon": "/images/oxide.svg",
+  "logo": {
+    "light": "/images/day.svg",
+    "dark": "/images/night.svg",
+    "href": "https://oxide-editor.vercel.app/"
+  },
+  "appearance": {
+    "default": "dark"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "pages": [
+          "index",
+          "install",
+          "from-vscode"
+        ]
+      },
+      {
+        "group": "Edit code",
+        "pages": [
+          "editing",
+          "language-tools",
+          "search",
+          "source-control",
+          "appearance"
+        ]
+      },
+      {
+        "group": "Run your project",
+        "pages": [
+          "terminal",
+          "debugging",
+          "notebooks"
+        ]
+      },
+      {
+        "group": "Extend Oxide",
+        "pages": [
+          "extensions",
+          "workbench",
+          "agents",
+          "tools"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "shortcuts",
+          "cli",
+          "privacy",
+          "troubleshooting",
+          "changelog",
+          "building"
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Website",
+        "href": "https://oxide-editor.vercel.app/"
+      },
+      {
+        "label": "Support",
+        "href": "https://github.com/huntiezz/oxide/issues"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/huntiezz/oxide"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/huntiezz/oxide"
+    }
+  }
+}

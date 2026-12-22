@@ -1,0 +1,43 @@
+---
+title: "Find and install extensions"
+description: "Browse the Open VSX catalog, try a VSIX in a separate profile and control activation."
+icon: "puzzle-piece"
+---
+
+Oxide uses [Open VSX](https://open-vsx.org/) for its extension catalog. Publishers decide where to distribute packages. Some VS Code extensions require Microsoft services or licenses that are specific to their original product.
+
+<Frame caption="The real Open VSX registry in the native editor">
+  <img src="/images/extensions.webp" alt="Oxide listing extensions with publisher names, icons and package information" />
+</Frame>
+
+<Steps>
+  <Step title="Find the package">
+    Press **Ctrl+Shift+X**. Search by name or publisher. Search text goes to Open VSX after a pause or when you press Enter.
+  </Step>
+  <Step title="Inspect it">
+    Check the publisher, package ID, version, README and contributed features before installing. The native installer checks registry package signatures. A valid signature does not tell you whether the extension is suitable for your project.
+  </Step>
+  <Step title="Enable it deliberately">
+    Native-host packages start disabled. Choose Enable after reviewing the package. Trust the appropriate folder, open the target file type and run the extension's command.
+  </Step>
+</Steps>
+
+## Test a local VSIX
+
+Start Oxide with `--profile ExtensionTest`. Run **Extensions: Install from VSIX** and select a package. The [Hello Oxide sample](https://github.com/huntiezz/oxide/tree/main/examples) is a small example for trying the workflow.
+
+<Warning>
+A JavaScript extension runs under your user account. Its access can include files and the network. A separate profile separates extension configuration and settings. It cannot contain a malicious process.
+</Warning>
+
+## Find an installed extension
+
+| Query | What it shows |
+| --- | --- |
+| `@installed` | Packages found locally |
+| `@enabled` | Enabled extensions |
+| `@disabled` | Disabled extensions |
+| `@oxide` | Packages managed by Oxide |
+| `@vscode` | Packages discovered in a VS Code installation |
+
+Check the [native API inventory](https://github.com/huntiezz/oxide/blob/main/assets/bridge.md) for a feature an extension needs. For the upstream runtime, see [Oxide Workbench](/workbench).

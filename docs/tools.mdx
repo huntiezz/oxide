@@ -1,0 +1,38 @@
+---
+title: "MCP servers and skills"
+description: "Discover a tool server, check its capabilities and install reusable instructions."
+icon: "plug"
+---
+
+An MCP server exposes tools, prompts or resources over the [Model Context Protocol](https://modelcontextprotocol.io/). A skill is an instruction file that helps an agent follow a workflow.
+
+## Inspect an MCP server
+
+1. Open the Command Palette and search for **MCP: Browse Server Registry**.
+2. Check the package publisher, transport, executable or endpoint and required inputs.
+3. Review the command line for a local process. For a remote server, verify the destination before sending any data.
+4. Connect and open **MCP: Show Tools, Prompts and Resources**. Choose an operation and review its inputs before invoking it.
+5. Inspect the result. Disconnect when you finish the session.
+
+<Frame caption="The server catalog shows packages and transport details.">
+  <img src="/images/mcp.webp" alt="MCP server registry inside Oxide" />
+</Frame>
+
+## Read a skill before installing it
+
+Choose **Chat: Browse Skills**. Search by task or package. Inspect the `SKILL.md` instructions and check any commands, linked scripts and expected inputs. Install only the skills you intend to use.
+
+A simple local skill could look like this.
+
+```markdown SKILL.md
+---
+name: review-copy
+description: Check visible labels in a small UI change.
+---
+
+Review changed labels in context. List any spelling errors, clipped
+text and keyboard shortcuts that no longer match their commands.
+Ask before modifying files.
+```
+
+Availability depends on the active agent and its skill discovery rules. A skill can suggest an action. You still decide which changes and commands to approve.

@@ -1,0 +1,33 @@
+---
+title: "Jupyter notebooks"
+description: "Edit cells locally, switch to the underlying JSON and choose a kernel when you want to run code."
+icon: "book-open"
+---
+
+Open an `.ipynb` file or run **Jupyter: Create New Jupyter Notebook**. You can edit cells without starting a kernel.
+
+## Choose a view
+
+Use **Notebook: Reopen With Text Editor** to inspect the notebook JSON. **Notebook: Reopen With Jupyter Notebook** returns to the cell view. Save a copy before restructuring an unfamiliar notebook.
+
+## Execute a cell
+
+<Steps>
+  <Step title="Choose the environment">
+    Run **Notebook: Select Notebook Kernel**. Choose a compatible local Python environment with Jupyter support or a controller contributed by an enabled extension.
+  </Step>
+  <Step title="Review what will run">
+    Check the notebook and kernel choice. Grant workspace trust and execution approval only for code you intend to run.
+  </Step>
+  <Step title="Run and inspect">
+    In a Python cell, try `sum([2, 4, 6])`. Press **Ctrl+Enter** to run in place or **Shift+Enter** to run and advance. The expected result is `12`.
+  </Step>
+</Steps>
+
+## Stop the session
+
+Run **Notebook: Stop Kernel** when finished. Kernel state lives in the running process. Save the notebook to keep edits and output you want to retain.
+
+<Warning>
+Review cell outputs before committing a notebook. They may contain file paths, sample data or values from a previous run.
+</Warning>
