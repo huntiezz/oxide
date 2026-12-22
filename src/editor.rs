@@ -166,6 +166,8 @@ pub struct View {
     pub typed: usize,
     typing: Typing,
     pub screen_cursor: Pos2,
+    pub(crate) viewport: Option<Rect>,
+    pub(crate) code: Option<Rect>,
     pub pointer: Option<PointerTarget>,
     pub(crate) breakpoint: Option<usize>,
     pub ime: String,
@@ -176,6 +178,21 @@ pub struct View {
     cached: RowCache,
 }
 impl View {
+    /// Return the exact device-independent bounds of a rendered text span,
+    /// including tabs and fallback glyphs. Offscreen rows have no popup.
+    pub(crate) fn text_rect(&self, start: usize, end: usize) -> Option<Rect> {
+        let row = self
+            .cached
+            .rows
+            .iter()
+            .find(|r| r.start <= start && start <= r.end)?;
+        let h = (self.last_size * 1.38).round().max(1.);
+        let rect = Rect::from_min_max(
+            pos2(row.x(start), row.origin.y),
+            pos2(row.x(end), row.origin.y + h),
+        );
+        self.code.filter(|body| body.intersects(rect)).map(|_| rect)
+    }
     /// VS Code TextEditorRevealType. End row is inclusive. This scrolls
     /// without touching the document's selection, carets or undo state.
     pub fn reveal_range(&mut self, start_row: usize, end_row: usize, mode: u8) {
@@ -206,6 +223,15 @@ impl View {
             FoldComments => Op::Comments,
             FoldRegions => Op::Regions(true),
             UnfoldRegions => Op::Regions(false),
+            ToggleRecursive => Op::ToggleRecursive,
+            FoldAllExcept => Op::Except(true),
+            UnfoldAllExcept => Op::Except(false),
+            ToggleImports => Op::Imports,
+            GotoParentFold => Op::Parent,
+            GotoPreviousFold => Op::Previous,
+            GotoNextFold => Op::Next,
+            CreateManualFold => Op::Manual(true),
+            RemoveManualFold => Op::Manual(false),
             FoldLevel1 => Op::Level(1),
             FoldLevel2 => Op::Level(2),
             FoldLevel3 => Op::Level(3),
@@ -270,6 +296,7 @@ impl View {
 pub struct Options<'a> {
     pub size: f32,
     pub active: bool,
+    pub overlay: bool,
     pub motion: bool,
     pub block: bool,
     pub minimap: bool,
@@ -950,6 +977,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
             area.bottom(),
         ),
     );
+    v.viewport = Some(Rect::from_min_max(area.min, body.max));
+    v.code = Some(body);
     let max_scroll = ((lines as f32 - 1.) * h).max(0.);
     v.page = (area.height() / h).floor().max(1.) as usize;
     let rails = scrolling::Layout::new(area, body, map, h, lines);
@@ -1318,12 +1347,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let active = opt.active && ui.input(|s| s.focused);
     v.typing
         .update(b, now, v.input_time, v.typed, active && opt.motion);
-    let highlighted = if opt.active && b.cursors.len() == 1 && opt.matches.is_empty() {
-        Occurrence::new(&b.rope, primary)
-    } else {
-        None
-    };
-    let matching = if opt.active && primary.is_empty() {
+    let highlighted =
+        if (opt.active || opt.overlay) && b.cursors.len() == 1 && opt.matches.is_empty() {
+            Occurrence::new(&b.rope, primary)
+        } else {
+            None
+        };
+    let matching = if (opt.active || opt.overlay) && primary.is_empty() {
         doc.syntax.enclosing(primary.head, b.revision)
     } else {
         None
@@ -1404,7 +1434,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         let n = r.number;
         let y = r.origin.y;
         let active_row = n == current;
-        if active_row && (opt.active || !opt.matches.is_empty()) && primary.is_empty() {
+        if opt.overlay && primary.head >= r.start && primary.head <= r.end {
+            v.screen_cursor = pos2(r.x(primary.head), y + h);
+        }
+        if active_row
+            && (opt.active || opt.overlay || !opt.matches.is_empty())
+            && primary.is_empty()
+        {
             text.rect_filled(
                 Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), h)),
                 0,
@@ -1921,6 +1957,7 @@ mod tests {
                         Options {
                             size,
                             active: true,
+                            overlay: false,
                             motion,
                             block: false,
                             minimap,

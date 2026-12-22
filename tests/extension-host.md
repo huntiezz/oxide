@@ -6,6 +6,26 @@ Run the built-in checks from the Oxide project directory with a recent Node.js r
 node tests/extension-host.cjs
 ~~~
 
+The suite exercises interactive Quick Pick and Input Box updates, password handling, output backpressure, terminal activation and resizing, debug console requests, language changes and dependencies supplied by metadata-only packages.
+
+## Rust bridge and registry checks
+
+Use a disposable build environment with the pinned Rust dependencies downloaded. The ignored `extensions::` tests start temporary Node hosts. One test creates a short-lived terminal under a disposable workspace. None reads a personal extension profile.
+
+~~~powershell
+cargo test --locked --offline extensions:: -- --include-ignored
+cargo test --locked --offline extension_ui::
+cargo test --locked --offline packages::
+cargo test --locked --offline marketplace::
+~~~
+
+An optional integration test checks an existing signed archive offline. Set `OXIDE_OPENVSX_FIXTURE` to a directory containing a production Open VSX One Dark 2.3.0 archive named `theme.vsix` and the matching `theme.sigzip`. The two live registry tests contact Open VSX and install into temporary storage with execution disabled.
+
+~~~powershell
+cargo test --locked --offline production_signature_checks -- --ignored
+cargo test --locked --offline marketplace::tests::live_ -- --ignored
+~~~
+
 ## Optional integration tests
 
 The extended suite uses a trusted checkout of [Code OSS 1.151.1](https://github.com/microsoft/vscode/tree/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d) with its TypeScript dependency installed. Point OXIDE_OSS_SOURCE at the checkout root. Install the two test dependency sets in disposable directories outside the project. The npm install commands require network access. The tests themselves work offline.

@@ -5,17 +5,17 @@ use serde_json::Value;
 use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
-#[path="market_query.rs"]
-mod query;
-#[path="market_docs.rs"]
+#[path = "market_docs.rs"]
 pub mod docs;
-#[path="market_details.rs"]
+#[path = "market_details.rs"]
 mod metadata;
-#[path="market_signature.rs"]
+#[path = "market_query.rs"]
+mod query;
+#[path = "market_signature.rs"]
 pub(crate) mod signature;
-use signature::{receive,SignedVsix};
-pub use query::{CATEGORIES,Query,Scope,Sort};
-pub use metadata::{Details,details};
+pub use metadata::{Details, details};
+pub use query::{CATEGORIES, Query, Scope, Sort};
+use signature::{SignedVsix, receive};
 
 type Result<T> = std::result::Result<T, String>;
 const API: &str = "https://open-vsx.org/api";
@@ -139,18 +139,19 @@ fn json(client: &ureq::Agent, address: &str) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| "Invalid Open VSX response".to_owned())
 }
 
-fn valid_version(version:&str)->bool{
-    !version.is_empty() && version.len()<=128 && version.starts_with(|c:char|c.is_ascii_digit())
-        && version.bytes().all(|c|c.is_ascii_alphanumeric() || b".-+".contains(&c))
+fn valid_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 128
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
 }
 fn listing(entry: &Value) -> Option<Listing> {
     let publisher = entry["namespace"].as_str()?;
     let slug = entry["name"].as_str()?;
     let version = entry["version"].as_str()?;
-    if !packages::identifier(publisher)
-        || !packages::identifier(slug)
-        || !valid_version(version)
-    {
+    if !packages::identifier(publisher) || !packages::identifier(slug) || !valid_version(version) {
         return None;
     }
     let download = entry["files"]["download"].as_str()?;
@@ -172,15 +173,24 @@ fn listing(entry: &Value) -> Option<Listing> {
         description: entry["description"].as_str().unwrap_or("").to_owned(),
         downloads: entry["downloadCount"].as_u64().unwrap_or(0),
         verified: entry["verified"].as_bool().unwrap_or(false),
-        rating:entry["averageRating"].as_f64().filter(|value|(0.0..=5.0).contains(value)),
-        reviews:entry["reviewCount"].as_u64().unwrap_or(0),
-        published:entry["timestamp"].as_str().unwrap_or_default().chars().take(10).collect(),
-        deprecated:entry["deprecated"].as_bool().unwrap_or_default(),
+        rating: entry["averageRating"]
+            .as_f64()
+            .filter(|value| (0.0..=5.0).contains(value)),
+        reviews: entry["reviewCount"].as_u64().unwrap_or(0),
+        published: entry["timestamp"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(10)
+            .collect(),
+        deprecated: entry["deprecated"].as_bool().unwrap_or_default(),
         universal: path.starts_with(&format!("{version}/file/")) || path.starts_with("universal/"),
         icon_url: entry["files"]["icon"]
             .as_str()
             .filter(|url| {
-                [".png",".jpg",".jpeg",".webp",".svg"].iter().any(|e|url.to_ascii_lowercase().ends_with(e))
+                [".png", ".jpg", ".jpeg", ".webp", ".svg"]
+                    .iter()
+                    .any(|e| url.to_ascii_lowercase().ends_with(e))
                     && url.rsplit_once('/').map(|s| s.0) == download.rsplit_once('/').map(|s| s.0)
             })
             .map(str::to_owned),
@@ -201,53 +211,80 @@ pub fn icon(item: &Listing) -> Option<Vec<u8>> {
     packages::art_bytes(data)
 }
 
-pub struct Page{
-    pub items:Vec<Listing>,
-    pub total:usize,
-    pub next:Option<usize>,
+pub struct Page {
+    pub items: Vec<Listing>,
+    pub total: usize,
+    pub next: Option<usize>,
 }
-fn parse_page(response:&Value,offset:usize)->Result<Page>{
-    let entries=response["extensions"].as_array().ok_or("Missing Open VSX results")?;
-    let total=response["totalSize"].as_u64().and_then(|n|usize::try_from(n).ok()).unwrap_or(entries.len());
-    let consumed=entries.len().min(PAGE);
-    let next=offset.saturating_add(consumed);
-    Ok(Page{items:entries.iter().take(PAGE).filter_map(listing).collect(),total,
-        next:(consumed>0 && next<total).then_some(next)})
+fn parse_page(response: &Value, offset: usize) -> Result<Page> {
+    let entries = response["extensions"]
+        .as_array()
+        .ok_or("Missing Open VSX results")?;
+    let total = response["totalSize"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(entries.len());
+    let consumed = entries.len().min(PAGE);
+    let next = offset.saturating_add(consumed);
+    Ok(Page {
+        items: entries.iter().take(PAGE).filter_map(listing).collect(),
+        total,
+        next: (consumed > 0 && next < total).then_some(next),
+    })
 }
-fn search_url(query:&Query,offset:usize)->Result<Url>{
-    if query.local() || query.error.is_some(){return Err("Use a complete Open VSX search.".into());}
-    if let Some(id)=&query.exact{
-        if !query::valid_id(id){return Err("Expected a complete extension identifier.".into());}
-        let (ns,name)=id.split_once('.').unwrap();
-        return Url::parse(&format!("{API}/{ns}/{name}")).map_err(|e|e.to_string());
+fn search_url(query: &Query, offset: usize) -> Result<Url> {
+    if query.local() || query.error.is_some() {
+        return Err("Use a complete Open VSX search.".into());
     }
-    let mut url=Url::parse(&format!("{API}/-/search")).expect("Open VSX search URL");
-    url.query_pairs_mut().append_pair("query",&query.term)
-        .append_pair("offset",&offset.to_string()).append_pair("size",&PAGE.to_string())
-        .append_pair("sortBy",query.sort.key(query.term.is_empty()));
-    if let Some(category)=query.category{url.query_pairs_mut().append_pair("category",category);}
+    if let Some(id) = &query.exact {
+        if !query::valid_id(id) {
+            return Err("Expected a complete extension identifier.".into());
+        }
+        let (ns, name) = id.split_once('.').unwrap();
+        return Url::parse(&format!("{API}/{ns}/{name}")).map_err(|e| e.to_string());
+    }
+    let mut url = Url::parse(&format!("{API}/-/search")).expect("Open VSX search URL");
+    url.query_pairs_mut()
+        .append_pair("query", &query.term)
+        .append_pair("offset", &offset.to_string())
+        .append_pair("size", &PAGE.to_string())
+        .append_pair("sortBy", query.sort.key(query.term.is_empty()));
+    if let Some(category) = query.category {
+        url.query_pairs_mut().append_pair("category", category);
+    }
     Ok(url)
 }
-pub fn search_page(query:&Query,offset:usize)->Result<Page>{
-    static CLIENT:std::sync::LazyLock<ureq::Agent>=std::sync::LazyLock::new(||agent(20));
-    let url=search_url(query,offset)?;
-    let response=json(&CLIENT,url.as_str())?;
-    if let Some(id)=&query.exact{
-        let item=listing(&response).filter(|p|p.id==*id).ok_or("The registry did not return this extension.")?;
-        return Ok(Page{items:vec![item],total:1,next:None});
+pub fn search_page(query: &Query, offset: usize) -> Result<Page> {
+    static CLIENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| agent(20));
+    let url = search_url(query, offset)?;
+    let response = json(&CLIENT, url.as_str())?;
+    if let Some(id) = &query.exact {
+        let item = listing(&response)
+            .filter(|p| p.id == *id)
+            .ok_or("The registry did not return this extension.")?;
+        return Ok(Page {
+            items: vec![item],
+            total: 1,
+            next: None,
+        });
     }
-    let mut page=parse_page(&response,offset)?;
+    let mut page = parse_page(&response, offset)?;
     // Open VSX relevance ranking may place a partial result first even
     // when the query is a complete publisher.extension identifier.
-    if offset==0 && query::valid_id(&query.term)
-       && let Some(n)=page.items.iter().position(|p|p.id.eq_ignore_ascii_case(&query.term)){
+    if offset == 0
+        && query::valid_id(&query.term)
+        && let Some(n) = page
+            .items
+            .iter()
+            .position(|p| p.id.eq_ignore_ascii_case(&query.term))
+    {
         page.items[..=n].rotate_right(1);
     }
     Ok(page)
 }
 #[cfg(test)]
-fn search(query:&str,offset:usize)->Result<Vec<Listing>>{
-    search_page(&Query::parse(query),offset).map(|p|p.items)
+fn search(query: &str, offset: usize) -> Result<Vec<Listing>> {
+    search_page(&Query::parse(query), offset).map(|p| p.items)
 }
 
 fn checked_files<'a>(
@@ -291,46 +328,65 @@ fn checked_files<'a>(
     Ok((url, sha))
 }
 
-fn platform_for<'a>(item:&Listing,meta:&'a Value,current:&'static str)->Result<&'a str>{
-    if meta["namespace"]!=item.publisher || meta["name"]!=item.slug || meta["version"]!=item.version{
+fn platform_for<'a>(item: &Listing, meta: &'a Value, current: &'static str) -> Result<&'a str> {
+    if meta["namespace"] != item.publisher
+        || meta["name"] != item.slug
+        || meta["version"] != item.version
+    {
         return Err("The registry returned an unexpected release.".into());
     }
-    if let Some(targets)=meta["downloads"].as_object().filter(|m|!m.is_empty()){
-        if targets.get(current).is_some_and(Value::is_string){return Ok(current);}
-        if targets.get("universal").is_some_and(Value::is_string){return Ok("universal");}
+    if let Some(targets) = meta["downloads"].as_object().filter(|m| !m.is_empty()) {
+        if targets.get(current).is_some_and(Value::is_string) {
+            return Ok(current);
+        }
+        if targets.get("universal").is_some_and(Value::is_string) {
+            return Ok("universal");
+        }
         return Err(format!("This version is unavailable on {current}."));
     }
-    Ok(if item.universal{"universal"}else{current})
+    Ok(if item.universal { "universal" } else { current })
 }
-fn release(client:&ureq::Agent,item:&Listing)->Result<Value>{
-    let metadata=format!("{API}/{}/{}/{}",item.publisher,item.slug,item.version);
-    let meta=json(client,&metadata)?;
+fn release(client: &ureq::Agent, item: &Listing) -> Result<Value> {
+    let metadata = format!("{API}/{}/{}/{}", item.publisher, item.slug, item.version);
+    let meta = json(client, &metadata)?;
     // A publisher may ship both a universal fallback and a native server.
     // Prefer the file for this device even if search returned a different one.
-    let target=platform_for(item,&meta,platform())?;
-    let target_meta=if meta["targetPlatform"]==target{None}else{
-        let address=format!("{API}/{}/{}/{target}/{}",item.publisher,item.slug,item.version);
-        Some(json(client,&address)?)
+    let target = platform_for(item, &meta, platform())?;
+    let target_meta = if meta["targetPlatform"] == target {
+        None
+    } else {
+        let address = format!(
+            "{API}/{}/{}/{target}/{}",
+            item.publisher, item.slug, item.version
+        );
+        Some(json(client, &address)?)
     };
-    let value=target_meta.as_ref().unwrap_or(&meta);
-    checked_files(item,value,target)?;
+    let value = target_meta.as_ref().unwrap_or(&meta);
+    checked_files(item, value, target)?;
     Ok(target_meta.unwrap_or(meta))
 }
-impl Listing{
-    pub fn versioned(&self,version:&str)->Option<Self>{
-        if !valid_version(version){return None;}
-        let mut item=self.clone();
-        item.version=version.into();
+impl Listing {
+    pub fn versioned(&self, version: &str) -> Option<Self> {
+        if !valid_version(version) {
+            return None;
+        }
+        let mut item = self.clone();
+        item.version = version.into();
         Some(item)
     }
-    pub fn public_link(&self)->String{format!("https://open-vsx.org/extension/{}/{}",self.publisher,self.slug)}
+    pub fn public_link(&self) -> String {
+        format!(
+            "https://open-vsx.org/extension/{}/{}",
+            self.publisher, self.slug
+        )
+    }
 }
 fn download(item: &Listing) -> Result<SignedVsix> {
-    let client=agent(120);
-    let meta=release(&client,item)?;
-    let target=meta["targetPlatform"].as_str().ok_or("Missing platform.")?;
-    let (url,sha)=checked_files(item,&meta,target)?;
-    let signature=signature::signature_url(&meta,url)?;
+    let client = agent(120);
+    let meta = release(&client, item)?;
+    let target = meta["targetPlatform"].as_str().ok_or("Missing platform.")?;
+    let (url, sha) = checked_files(item, &meta, target)?;
+    let signature = signature::signature_url(&meta, url)?;
     let checksum = sha
         .map(|address| {
             fetch(&client, address)?
@@ -341,12 +397,17 @@ fn download(item: &Listing) -> Result<SignedVsix> {
         })
         .transpose()?;
     let mut body = fetch(&client, url)?;
-    let archive=receive(
+    let archive = receive(
         body.with_config().limit(MAX_BYTES).reader(),
         checksum.as_deref(),
     )?;
-    let mut proof=fetch(&client,signature)?;
-    archive.verify(proof.with_config().limit(signature::MAX_SIGNATURE_BYTES).reader())
+    let mut proof = fetch(&client, signature)?;
+    archive.verify(
+        proof
+            .with_config()
+            .limit(signature::MAX_SIGNATURE_BYTES)
+            .reader(),
+    )
 }
 
 pub fn install(item: &Listing) -> Result<Package> {
@@ -369,54 +430,64 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn invalid_rows_do_not_skip_the_next_registry_page(){
-        let page=parse_page(&json!({"extensions":[null,{"files":{}},false],"totalSize":15}),5).unwrap();
-        assert!(page.items.is_empty());assert_eq!(page.next,Some(8));
-        let q=Query::parse("category:\"Programming Languages\" @sort:rating rust & go");
-        let url=search_url(&q,15).unwrap();
-        let pairs=url.query_pairs().collect::<std::collections::BTreeMap<_,_>>();
-        assert_eq!(pairs["category"],"Programming Languages");
-        assert_eq!(pairs["sortBy"],"rating");
-        assert_eq!(pairs["query"],"rust & go");
-        assert_eq!(pairs["offset"],"15");
-        assert!(search_url(&Query::parse("@installed private"),0).is_err());
-        assert!(search_url(&Query::parse("@enab"),0).is_err());
+    fn invalid_rows_do_not_skip_the_next_registry_page() {
+        let page = parse_page(
+            &json!({"extensions":[null,{"files":{}},false],"totalSize":15}),
+            5,
+        )
+        .unwrap();
+        assert!(page.items.is_empty());
+        assert_eq!(page.next, Some(8));
+        let q = Query::parse("category:\"Programming Languages\" @sort:rating rust & go");
+        let url = search_url(&q, 15).unwrap();
+        let pairs = url
+            .query_pairs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(pairs["category"], "Programming Languages");
+        assert_eq!(pairs["sortBy"], "rating");
+        assert_eq!(pairs["query"], "rust & go");
+        assert_eq!(pairs["offset"], "15");
+        assert!(search_url(&Query::parse("@installed private"), 0).is_err());
+        assert!(search_url(&Query::parse("@enab"), 0).is_err());
     }
 
     #[test]
     fn chooses_device_specific_extensions_over_universal_fallbacks() {
-        let row=json!({"name":"demo","namespace":"Test","version":"1.0.0",
+        let row = json!({"name":"demo","namespace":"Test","version":"1.0.0",
             "downloads":{"linux-x64":"linux","win32-x64":"win","universal":"fallback"},
             "files":{"download":"https://open-vsx.org/api/Test/demo/1.0.0/file/Test.demo-1.0.0.vsix"}});
-        let ext=listing(&row).unwrap();
-        assert_eq!(platform_for(&ext,&row,"win32-x64").unwrap(),"win32-x64");
-        assert_eq!(platform_for(&ext,&row,"darwin-arm64").unwrap(),"universal");
+        let ext = listing(&row).unwrap();
+        assert_eq!(platform_for(&ext, &row, "win32-x64").unwrap(), "win32-x64");
+        assert_eq!(
+            platform_for(&ext, &row, "darwin-arm64").unwrap(),
+            "universal"
+        );
         assert!(ext.versioned("3.4.0-alpha.1").is_some());
         assert!(ext.versioned("malformed/../latest").is_none());
-        assert!(platform_for(&ext,&json!({}),"win32-x64").is_err());
+        assert!(platform_for(&ext, &json!({}), "win32-x64").is_err());
     }
 
     #[test]
-    #[ignore="Read-only Open VSX metadata and documentation requests"]
-    fn live_details_category_sort_and_explicit_version(){
-        let page=search_page(&Query::parse("@id:usernamehw.errorlens"),0).unwrap();
-        assert_eq!(page.total,1);
-        let item=&page.items[0];
-        let docs=details(item).unwrap();
+    #[ignore = "Read-only Open VSX metadata and documentation requests"]
+    fn live_details_category_sort_and_explicit_version() {
+        let page = search_page(&Query::parse("@id:usernamehw.errorlens"), 0).unwrap();
+        assert_eq!(page.total, 1);
+        let item = &page.items[0];
+        let docs = details(item).unwrap();
         assert!(!docs.readme.unwrap_or_default().is_empty());
         assert!(!docs.versions.is_empty());
-        assert!(docs.features.iter().any(|k|k=="commands"));
-        let other=docs.versions.iter().find(|v|*v!=&item.version).unwrap();
-        let exact=release(&agent(15),&item.versioned(other).unwrap()).unwrap();
-        assert_eq!(exact["version"],*other);
-        let q=Query::parse("category:Themes @sort:installs");
-        let first=search_page(&q,0).unwrap();
-        let next=search_page(&q,first.next.unwrap()).unwrap();
-        assert!(first.total>30 && !first.items.is_empty() && !next.items.is_empty());
-        assert_ne!(first.items[0].id,next.items[0].id);
-        let page=search_page(&Query::parse("@id:ms-python.python"),0).unwrap();
-        let meta=release(&agent(20),&page.items[0]).unwrap();
-        assert!(meta["targetPlatform"]=="universal" || meta["targetPlatform"]==platform());
+        assert!(docs.features.iter().any(|k| k == "commands"));
+        let other = docs.versions.iter().find(|v| *v != &item.version).unwrap();
+        let exact = release(&agent(15), &item.versioned(other).unwrap()).unwrap();
+        assert_eq!(exact["version"], *other);
+        let q = Query::parse("category:Themes @sort:installs");
+        let first = search_page(&q, 0).unwrap();
+        let next = search_page(&q, first.next.unwrap()).unwrap();
+        assert!(first.total > 30 && !first.items.is_empty() && !next.items.is_empty());
+        assert_ne!(first.items[0].id, next.items[0].id);
+        let page = search_page(&Query::parse("@id:ms-python.python"), 0).unwrap();
+        let meta = release(&agent(20), &page.items[0]).unwrap();
+        assert!(meta["targetPlatform"] == "universal" || meta["targetPlatform"] == platform());
     }
 
     #[test]

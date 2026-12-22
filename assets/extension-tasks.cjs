@@ -444,8 +444,12 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
             output.appendLine(
                 '\n' + (exit === undefined ? 'Task terminated.' : 'Task finished with exit code ' + exit + '.')
             );
-            if (reveal !== TaskRevealKind.Never && (reveal !== TaskRevealKind.Silent || exit !== 0) &&
-                (!supports('output') || reveal === TaskRevealKind.Silent || !started)) output.show(!task.presentationOptions?.focus);
+            if (
+                reveal !== TaskRevealKind.Never &&
+                (reveal !== TaskRevealKind.Silent || exit !== 0) &&
+                (!supports('output') || reveal === TaskRevealKind.Silent || !started)
+            )
+                output.show(!task.presentationOptions?.focus);
             host.output.archive(output);
         }
         if (custom) {
@@ -536,8 +540,7 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
             return;
         }
         const terminal = terminals.get(id);
-        if (!terminal || !Number.isInteger(rows) || !Number.isInteger(columns) || rows < 1 || columns < 1)
-            return;
+        if (!terminal || !Number.isInteger(rows) || !Number.isInteger(columns) || rows < 1 || columns < 1) return;
         const dimensions = Object.freeze({ rows, columns });
         if (!terminal._opened) terminal._pendingDimensions = dimensions;
         else {
@@ -558,7 +561,8 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
         let output;
         const resources = [];
         const send = (action, body) => request('terminal', { id, extension, action, ...body });
-        let exit, dimensions,
+        let exit,
+            dimensions,
             interacted = false,
             disposed = false,
             opened = false,
@@ -654,18 +658,22 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
                 disposed = true;
             }
         };
-        if (pty) output = host.output.internal(options.name || 'Extension Terminal', 'terminal', {
-            input: pty.handleInput ? text => queue(async () => {
-                await pty.handleInput(text + '\r');
-                if (!interacted) {
-                    interacted = true;
-                    events.ChangeTerminalState.fire(terminal);
+        if (pty)
+            output = host.output.internal(options.name || 'Extension Terminal', 'terminal', {
+                input: pty.handleInput
+                    ? text =>
+                          queue(async () => {
+                              await pty.handleInput(text + '\r');
+                              if (!interacted) {
+                                  interacted = true;
+                                  events.ChangeTerminalState.fire(terminal);
+                              }
+                          })
+                    : undefined,
+                resize: dimensions => {
+                    if (opened && !exit) terminal._resize(dimensions);
                 }
-            }) : undefined,
-            resize: dimensions => {
-                if (opened && !exit) terminal._resize(dimensions);
-            }
-        });
+            });
         const shell =
             pty &&
             pseudoShell(host, terminal, extension, cwd, events, (text, execute) => {

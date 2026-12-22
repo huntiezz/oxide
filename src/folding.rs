@@ -28,6 +28,7 @@ enum Kind {
     Comment,
     Heading,
     Marker,
+    Manual,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Region {
@@ -44,6 +45,12 @@ impl Region {
             self.first = self.first - delta.before + delta.after;
             self.last = self.last - delta.before + delta.after;
             return true;
+        }
+        // A manual fold is user-owned and can expand or contract with
+        // edits inside it without changing either endpoint's identity.
+        if self.kind == Kind::Manual && delta.first >= self.first && delta.before <= self.last {
+            self.last = self.last - delta.before + delta.after;
+            return self.last > self.first;
         }
         // A changed hidden region must be revealed before the next paint.
         // Ordinary typing on an unchanged header can leave the fold closed.
@@ -334,6 +341,60 @@ fn normalize(ranges: impl IntoIterator<Item = Region>) -> Vec<Block> {
     blocks
 }
 
+/// Retain all providers' disjoint or nested regions. A user-created
+/// fold takes precedence over any provider range it crosses, including
+/// one that starts earlier in the file. The stack is bounded by the
+/// number of regions, never by the line count.
+fn merge_manual(providers: Vec<Block>, mut manual: Vec<Region>) -> Vec<Block> {
+    if manual.is_empty() {
+        return providers;
+    }
+    manual.extend(providers.into_iter().map(|b| b.region));
+    manual.sort_by_key(|r| (r.first, Reverse(r.kind)));
+    let mut stack: Vec<usize> = Vec::new();
+    let mut out: Vec<Region> = Vec::new();
+    for r in manual {
+        if out.last().is_some_and(|p| p.first == r.first) {
+            continue;
+        }
+        while stack.last().is_some_and(|&i| out[i].last < r.first) {
+            stack.pop();
+        }
+        if r.kind == Kind::Manual {
+            while stack.last().is_some_and(|&i| out[i].last < r.last) {
+                let i = stack.pop().unwrap();
+                out[i].last = out[i].first;
+            }
+        } else if stack.last().is_some_and(|&i| out[i].last < r.last) {
+            continue;
+        }
+        stack.push(out.len());
+        out.push(r);
+    }
+    normalize(out.into_iter().filter(|r| r.first < r.last))
+}
+
+/// Compact selected spans so multi-cursor commands stay O(n log n) in
+/// the number of folds and selections, even with nested ranges.
+fn spans(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    ranges.sort_unstable();
+    let mut result: Vec<(usize, usize)> = Vec::new();
+    for (first, last) in ranges {
+        if let Some(span) = result.last_mut()
+            && span.1 >= first
+        {
+            span.1 = span.1.max(last);
+        } else {
+            result.push((first, last));
+        }
+    }
+    result
+}
+fn intersects(ranges: &[(usize, usize)], r: Region) -> bool {
+    let i = ranges.partition_point(|&(_, end)| end < r.first);
+    ranges.get(i).is_some_and(|&(start, _)| start <= r.last)
+}
+
 #[derive(Default)]
 struct Projection {
     // Includes nested collapsed regions so opening a parent preserves its children.
@@ -441,6 +502,13 @@ pub(super) enum Op {
     Regions(bool),
     Comments,
     Level(usize),
+    ToggleRecursive,
+    Except(bool),
+    Imports,
+    Manual(bool),
+    Parent,
+    Previous,
+    Next,
 }
 struct ScanJob {
     revision: u64,
@@ -461,7 +529,7 @@ pub(super) struct Model {
     extension: String,
     next_scan: Option<f64>,
     worker: Option<ScanJob>,
-    pending: Option<(u64, usize, Op)>,
+    pending: Option<(u64, Op)>,
     pub fade: f32,
 }
 impl Model {
@@ -494,11 +562,25 @@ impl Model {
         }
     }
     fn install(&mut self, blocks: Vec<Block>) {
+        let manual = self
+            .blocks
+            .iter()
+            .map(|b| b.region)
+            .filter(|r| r.kind == Kind::Manual)
+            .collect();
+        self.replace_blocks(merge_manual(blocks, manual));
+    }
+    fn replace_blocks(&mut self, blocks: Vec<Block>) {
         let size = self.projection.closed.len();
-        self.projection.closed.retain(|r| {
-            blocks
-                .binary_search_by_key(&r.first, |b| b.region.first)
-                .is_ok_and(|i| blocks[i].region.last == r.last)
+        self.projection.closed.retain_mut(|r| {
+            let Ok(i) = blocks.binary_search_by_key(&r.first, |b| b.region.first) else {
+                return false;
+            };
+            if blocks[i].region.last != r.last {
+                return false;
+            }
+            *r = blocks[i].region;
+            true
         });
         if self.projection.closed.len() != size {
             self.projection.rebuild();
@@ -508,11 +590,11 @@ impl Model {
     fn schedule(&mut self, ctx: &Context, b: &mut Buffer, ext: &str, immediate: bool) {
         let now = ctx.input(|i| i.time);
         if self.extension != ext || self.tab != b.tab_size {
-            *self = Self {
-                extension: ext.into(),
-                tab: b.tab_size,
-                ..Default::default()
-            };
+            self.extension = ext.into();
+            self.tab = b.tab_size;
+            self.pending = None;
+            self.worker = None;
+            self.next_scan = Some(now);
         }
         if self.revision != Some(b.revision) {
             if let Some(old) = self.revision {
@@ -577,10 +659,10 @@ impl Model {
         self.schedule(ctx, b, ext, false);
         if self.worker.is_none()
             && self.next_scan.is_none()
-            && let Some((rev, row, op)) = self.pending.take()
+            && let Some((rev, op)) = self.pending.take()
             && rev == b.revision
         {
-            self.execute(b, row, op);
+            self.execute(b, op);
         }
     }
     fn header(&self, n: usize) -> Option<usize> {
@@ -603,7 +685,10 @@ impl Model {
         let mut index = self.containing(row);
         while let Some(i) = index {
             let block = &self.blocks[i];
-            if !matches!(block.region.kind, Kind::Comment | Kind::Imports) {
+            if !matches!(
+                block.region.kind,
+                Kind::Comment | Kind::Imports | Kind::Manual
+            ) {
                 headers.push(block.region.first);
                 if headers.len() == 24 {
                     break;
@@ -616,117 +701,248 @@ impl Model {
     }
     pub(super) fn command(&mut self, ctx: &Context, b: &mut Buffer, ext: &str, op: Op) {
         self.schedule(ctx, b, ext, true);
-        let row = b.rope.char_to_line(b.primary().head);
-        if matches!(op, Op::All(false)) {
-            self.pending = None;
-            self.execute(b, row, op);
-        } else if self.worker.is_some() {
-            self.pending = Some((b.revision, row, op));
+        if self.worker.is_some() && !matches!(op, Op::All(false) | Op::Manual(_)) {
+            self.pending = Some((b.revision, op));
         } else {
-            self.execute(b, row, op);
+            self.pending = None;
+            self.execute(b, op);
         }
     }
-    fn execute(&mut self, b: &mut Buffer, row: usize, op: Op) {
-        let selected = self.containing(row);
-        self.apply(row, selected, op);
-        self.projection.avoid_hidden(b, false);
+
+    fn destination(&self, row: usize, op: Op) -> Option<usize> {
+        let index = match op {
+            Op::Parent => {
+                let i = self.containing(row)?;
+                if self.blocks[i].region.first == row {
+                    self.blocks[i].parent?
+                } else {
+                    i
+                }
+            }
+            Op::Next | Op::Previous => {
+                if let Some(i) = self.header(row) {
+                    let block = &self.blocks[i];
+                    let next = if matches!(op, Op::Next) {
+                        self.blocks
+                            .partition_point(|b| b.region.first <= block.region.last)
+                    } else {
+                        let mut prior = i.checked_sub(1)?;
+                        while self.blocks[prior].depth > block.depth {
+                            prior = self.blocks[prior].parent?;
+                        }
+                        prior
+                    };
+                    if self.blocks.get(next)?.parent != block.parent {
+                        return None;
+                    }
+                    next
+                } else {
+                    let i = self.blocks.partition_point(|b| b.region.first < row);
+                    if matches!(op, Op::Next) {
+                        i
+                    } else {
+                        i.checked_sub(1)?
+                    }
+                }
+            }
+            _ => return None,
+        };
+        Some(self.blocks.get(index)?.region.first)
     }
-    pub(super) fn toggle(&mut self, b: &mut Buffer, row: usize, recursive: bool) {
-        let Some(i) = self.header(row) else {
+
+    fn create_manual(&mut self, b: &mut Buffer) {
+        let manual = b
+            .cursors
+            .iter()
+            .filter_map(|cursor| {
+                let first = b.rope.char_to_line(cursor.start());
+                let (mut last, col) = b.row_col(cursor.end());
+                if col == 0 {
+                    last = last.saturating_sub(1);
+                }
+                (first < last).then_some(Region {
+                    first,
+                    last,
+                    kind: Kind::Manual,
+                })
+            })
+            .collect::<Vec<_>>();
+        let Some(head) = manual.last().map(|r| r.first) else {
             return;
         };
-        let fold = !self.closed_at(row);
+        let merged = merge_manual(std::mem::take(&mut self.blocks), manual.clone());
+        self.replace_blocks(merged);
+        self.projection
+            .closed
+            .extend(manual.into_iter().filter(|r| {
+                self.blocks
+                    .binary_search_by_key(&r.first, |b| b.region.first)
+                    .is_ok_and(|i| self.blocks[i].region == *r)
+            }));
+        self.projection.closed.sort_unstable_by_key(|r| r.first);
+        self.projection.closed.dedup_by_key(|r| r.first);
+        self.projection.rebuild();
+        b.set_cursor(b.pos(head, 0), false);
+    }
+
+    fn remove_manual(&mut self, b: &Buffer) {
+        let mut selected = Vec::new();
+        let mut points = Vec::new();
+        let mut remove_all = false;
+        for cursor in &b.cursors {
+            let first = b.rope.char_to_line(cursor.start());
+            if cursor.is_empty() {
+                let mut target = self.containing(first);
+                while let Some(i) = target
+                    && self.blocks[i].region.kind != Kind::Manual
+                {
+                    target = self.blocks[i].parent;
+                }
+                if let Some(i) = target {
+                    points.push(self.blocks[i].region.first);
+                } else {
+                    remove_all = true;
+                    break;
+                }
+            } else {
+                selected.push((first, b.rope.char_to_line(cursor.end())));
+            }
+        }
+        points.sort_unstable();
+        let selected = spans(selected);
+        let retained = std::mem::take(&mut self.blocks)
+            .into_iter()
+            .map(|b| b.region)
+            .filter(|r| {
+                r.kind != Kind::Manual
+                    || !(remove_all
+                        || points.binary_search(&r.first).is_ok()
+                        || intersects(&selected, *r))
+            });
+        self.replace_blocks(normalize(retained));
+        // A removed manual range may have superseded a provider's range.
+        self.next_scan = Some(0.);
+    }
+
+    fn execute(&mut self, b: &mut Buffer, op: Op) {
+        match op {
+            Op::Parent | Op::Next | Op::Previous => {
+                let row = b.rope.char_to_line(b.primary().start());
+                if let Some(dest) = self.destination(row, op) {
+                    self.projection.open_for(dest);
+                    b.set_cursor(b.pos(dest, 0), false);
+                }
+            }
+            Op::Manual(true) => self.create_manual(b),
+            Op::Manual(false) => self.remove_manual(b),
+            _ => {
+                let mut rows: Vec<_> = b
+                    .cursors
+                    .iter()
+                    .map(|c| b.rope.char_to_line(c.start()))
+                    .collect();
+                rows.sort_unstable();
+                rows.dedup();
+                self.apply(&rows, op);
+            }
+        }
+        self.projection.avoid_hidden(b, false);
+    }
+
+    pub(super) fn toggle(&mut self, b: &mut Buffer, row: usize, recursive: bool) {
+        if self.header(row).is_none() {
+            return;
+        }
         self.apply(
-            row,
-            Some(i),
+            &[row],
             if recursive {
-                Op::Recursive(fold)
+                Op::ToggleRecursive
             } else {
                 Op::Toggle
             },
         );
         self.projection.avoid_hidden(b, false);
     }
-    fn apply(&mut self, row: usize, selected: Option<usize>, op: Op) {
-        let choose = |i: usize, fold: bool| -> Option<usize> {
-            let mut here = i;
-            while self.closed_at(self.blocks[here].region.first) == fold {
-                here = self.blocks[here].parent?;
-            }
-            Some(here)
-        };
-        let all = self.blocks.as_slice();
-        let selection = match op {
-            Op::All(false) => {
-                self.projection.closed.clear();
-                self.projection.rebuild();
-                return;
-            }
-            Op::All(true) => {
-                self.projection.closed = all.iter().map(|b| b.region).collect();
-                self.projection.rebuild();
-                return;
-            }
-            Op::Fold | Op::Unfold | Op::Toggle => {
-                let Some(i) = selected else {
-                    return;
-                };
-                let fold = matches!(op, Op::Fold)
-                    || (matches!(op, Op::Toggle) && !self.closed_at(all[i].region.first));
-                let Some(i) = choose(i, fold) else {
-                    return;
-                };
-                let header = all[i].region.first;
-                match self
-                    .projection
-                    .closed
-                    .binary_search_by_key(&header, |r| r.first)
-                {
-                    Ok(pos) => {
-                        self.projection.closed.remove(pos);
-                    }
-                    Err(pos) => self.projection.closed.insert(pos, all[i].region),
-                }
-                self.projection.rebuild();
-                return;
-            }
-            Op::Recursive(fold) => {
-                let Some(i) = selected else {
-                    return;
-                };
-                let parent = all[i].region;
-                let end = all.partition_point(|b| b.region.first <= parent.last);
-                (
-                    fold,
-                    all[i..end].iter().map(|b| b.region).collect::<Vec<_>>(),
-                )
-            }
-            Op::Comments | Op::Regions(_) | Op::Level(_) => {
-                let fold = !matches!(op, Op::Regions(false));
-                let subset = all
-                    .iter()
-                    .filter(|b| match op {
-                        Op::Level(n) => {
-                            b.depth == n && !(b.region.first <= row && row <= b.region.last)
-                        }
-                        Op::Comments => b.region.kind == Kind::Comment,
-                        _ => b.region.kind == Kind::Marker,
-                    })
-                    .map(|b| b.region)
-                    .collect::<Vec<_>>();
-                (fold, subset)
-            }
-        };
-        let (collapse, subset) = selection;
-        if collapse {
-            self.projection.closed.extend(subset);
-            self.projection.closed.sort_unstable_by_key(|r| r.first);
-            self.projection.closed.dedup_by_key(|r| r.first);
-        } else {
-            self.projection
-                .closed
-                .retain(|r| subset.binary_search_by_key(&r.first, |s| s.first).is_err());
+
+    fn apply(&mut self, rows: &[usize], op: Op) {
+        let all = &self.blocks;
+        let mut closed = self.projection.closed.iter().peekable();
+        let mut states = Vec::with_capacity(all.len());
+        for block in all {
+            states.push(closed.next_if(|r| r.first == block.region.first).is_some());
         }
+        let targets = || rows.iter().filter_map(|&row| self.containing(row));
+        match op {
+            Op::All(fold) => states.fill(fold),
+            Op::Fold | Op::Unfold | Op::Toggle => {
+                for mut i in targets() {
+                    let fold = matches!(op, Op::Fold)
+                        || (matches!(op, Op::Toggle) && !self.closed_at(all[i].region.first));
+                    loop {
+                        if self.closed_at(all[i].region.first) != fold {
+                            states[i] = fold;
+                            break;
+                        }
+                        let Some(parent) = all[i].parent else {
+                            break;
+                        };
+                        i = parent;
+                    }
+                }
+            }
+            Op::Recursive(_) | Op::ToggleRecursive => {
+                let mut end = 0;
+                for i in targets() {
+                    if i < end {
+                        continue;
+                    }
+                    let r = all[i].region;
+                    end = all.partition_point(|b| b.region.first <= r.last);
+                    let fold = if let Op::Recursive(fold) = op {
+                        fold
+                    } else {
+                        !self.closed_at(r.first)
+                    };
+                    states[i..end].fill(fold);
+                }
+            }
+            Op::Except(fold) => {
+                let protected = spans(
+                    targets()
+                        .map(|i| (all[i].region.first, all[i].region.last))
+                        .collect(),
+                );
+                for (block, state) in all.iter().zip(states.iter_mut()) {
+                    if !intersects(&protected, block.region) {
+                        *state = fold;
+                    }
+                }
+            }
+            Op::Comments | Op::Regions(_) | Op::Level(_) | Op::Imports => {
+                for (block, state) in all.iter().zip(states.iter_mut()) {
+                    let r = block.region;
+                    match op {
+                        Op::Level(n) if block.depth == n => {
+                            let i = rows.partition_point(|&row| row < r.first);
+                            if rows.get(i).is_none_or(|&row| row > r.last) {
+                                *state = true;
+                            }
+                        }
+                        Op::Comments if r.kind == Kind::Comment => *state = true,
+                        Op::Regions(fold) if r.kind == Kind::Marker => *state = fold,
+                        Op::Imports if r.kind == Kind::Imports => *state = !*state,
+                        _ => {}
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.projection.closed.clear();
+        self.projection.closed.extend(
+            all.iter()
+                .zip(states)
+                .filter_map(|(b, closed)| closed.then_some(b.region)),
+        );
         self.projection.rebuild();
     }
     pub(super) fn logical(&self, visual: usize) -> usize {
@@ -971,6 +1187,113 @@ mod tests {
         assert!(!model.folded());
         assert_eq!(model.total(b.lines()), b.lines());
     }
+    #[test]
+    fn manual_ranges_override_crossing_provider_ranges_then_restore_them() {
+        let (mut model, mut b, ctx) = fixture();
+        let initial = b.text();
+        b.select(b.pos(2, 2), b.pos(6, 0));
+        model.command(&ctx, &mut b, "rs", Op::Manual(true));
+        assert_eq!(b.primary().head, b.pos(2, 0));
+        assert_eq!(
+            model.projection.closed,
+            [Region {
+                first: 2,
+                last: 5,
+                kind: Kind::Manual
+            }]
+        );
+        assert!(!model.foldable(0) && !model.foldable(1) && !model.foldable(5));
+        assert_eq!(model.logical(3), 6);
+        model.command(&ctx, &mut b, "rs", Op::All(false));
+        model.command(&ctx, &mut b, "rs", Op::Manual(false));
+        model.update(&ctx, &mut b, "rs");
+        assert!(!model.foldable(2));
+        assert!(model.foldable(0) && model.foldable(1) && model.foldable(5));
+        assert!(!model.folded());
+        assert_eq!(b.text(), initial);
+        assert!(!b.dirty());
+    }
+
+    #[test]
+    fn manual_ranges_remain_nested_during_edits_and_support_selective_removal() {
+        let ctx = Context::default();
+        let mut b = Buffer::new("zero\none\ntwo\nthree\nfour\nfive\nsix\nseven");
+        let mut m = Model::default();
+        for (start, end) in [(1, 4), (2, 3), (5, 6)] {
+            b.select(b.pos(start, 0), b.pos(end, 1));
+            m.command(&ctx, &mut b, "txt", Op::Manual(true));
+            m.command(&ctx, &mut b, "txt", Op::All(false));
+        }
+        let ranges = |m: &Model| {
+            m.blocks
+                .iter()
+                .map(|b| (b.region.first, b.region.last))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranges(&m), [(1, 4), (2, 3), (5, 6)]);
+        b.replace_range(0, 0, "new\n");
+        m.command(&ctx, &mut b, "txt", Op::All(false));
+        assert_eq!(ranges(&m), [(2, 5), (3, 4), (6, 7)]);
+        b.replace_range(b.pos(3, 2), b.pos(3, 2), "\nmore");
+        m.command(&ctx, &mut b, "txt", Op::All(false));
+        assert_eq!(ranges(&m), [(2, 6), (3, 5), (7, 8)]);
+        b.set_cursor(b.pos(4, 1), false);
+        m.command(&ctx, &mut b, "txt", Op::Manual(false));
+        assert_eq!(ranges(&m), [(2, 6), (7, 8)]);
+        b.select(b.pos(1, 2), b.pos(2, 1));
+        m.command(&ctx, &mut b, "txt", Op::Manual(false));
+        assert_eq!(ranges(&m), [(7, 8)]);
+        b.set_cursor(0, false);
+        m.command(&ctx, &mut b, "txt", Op::Manual(false));
+        assert!(ranges(&m).is_empty());
+    }
+
+    #[test]
+    fn navigation_moves_to_siblings_or_nearest_header_and_skips_descendants() {
+        let (mut model, mut b, ctx) = fixture();
+        assert_eq!(model.destination(0, Op::Next), Some(5));
+        assert_eq!(model.destination(0, Op::Previous), None);
+        assert_eq!(model.destination(5, Op::Previous), Some(0));
+        assert_eq!(model.destination(1, Op::Next), None);
+        assert_eq!(model.destination(1, Op::Previous), None);
+        assert_eq!(model.destination(4, Op::Previous), Some(1));
+        assert_eq!(model.destination(2, Op::Parent), Some(1));
+        assert_eq!(model.destination(1, Op::Parent), Some(0));
+        assert_eq!(model.destination(0, Op::Parent), None);
+        model.command(&ctx, &mut b, "rs", Op::All(true));
+        b.set_cursor(b.pos(4, 1), false);
+        model.command(&ctx, &mut b, "rs", Op::Previous);
+        assert_eq!(b.primary().head, b.pos(1, 0));
+        assert!(!model.closed_at(0));
+        assert!(model.closed_at(1) && model.closed_at(5));
+    }
+
+    #[test]
+    fn except_keeps_selected_scopes_and_import_toggle_preserves_mixed_state() {
+        let (mut model, mut b, ctx) = fixture();
+        b.set_cursor(b.pos(1, 3), false);
+        model.command(&ctx, &mut b, "rs", Op::Except(true));
+        assert!(!model.closed_at(0) && !model.closed_at(1) && model.closed_at(5));
+        model.command(&ctx, &mut b, "rs", Op::ToggleRecursive);
+        assert!(model.closed_at(1));
+        model.command(&ctx, &mut b, "rs", Op::Except(false));
+        assert!(!model.closed_at(5) && model.closed_at(1));
+        model.command(&ctx, &mut b, "rs", Op::ToggleRecursive);
+        b.add_cursor(b.pos(5, 2));
+        model.command(&ctx, &mut b, "rs", Op::Fold);
+        assert!(model.closed_at(1) && model.closed_at(5) && !model.closed_at(0));
+        model.command(&ctx, &mut b, "rs", Op::Unfold);
+        model.command(&ctx, &mut b, "rs", Op::Except(true));
+        assert!(!model.folded());
+        let mut b = Buffer::new("import a;\nimport b;\nfn();\nimport c;\nimport d;\n");
+        let mut model = Model::default();
+        model.command(&ctx, &mut b, "ts", Op::Fold);
+        model.command(&ctx, &mut b, "ts", Op::Imports);
+        assert!(!model.closed_at(0) && model.closed_at(3));
+        model.command(&ctx, &mut b, "ts", Op::Imports);
+        assert!(model.closed_at(0) && !model.closed_at(3));
+    }
+
     #[test]
     fn folded_edits_and_reveals_never_drop_text() {
         let (mut model, mut b, ctx) = fixture();

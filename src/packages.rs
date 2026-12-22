@@ -1,7 +1,7 @@
 //! VS Code extension manifests, with local-only installation into Oxide.
 //! Scanning does not run code or write to either editor's profile.
 use crate::import;
-use crate::marketplace::signature::{self,EntryHashes,SignedVsix};
+use crate::marketplace::signature::{self, EntryHashes, SignedVsix};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -15,9 +15,12 @@ type Result<T> = std::result::Result<T, String>;
 type Object = Map<String, Value>;
 const MIB: u64 = 1024 * 1024;
 const RECEIPT: &str = ".oxide-vsix";
-fn receipt(id:&str,version:&str,signed:bool)->String{
-    if signed{format!("{id}\n{version}\n{}",signature::RECEIPT)}
-    else{format!("{id}\n{version}")}
+fn receipt(id: &str, version: &str, signed: bool) -> String {
+    if signed {
+        format!("{id}\n{version}\n{}", signature::RECEIPT)
+    } else {
+        format!("{id}\n{version}")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -33,7 +36,7 @@ pub struct Package {
     pub enabled: bool,
     pub owned: bool,
     /// Signature checked at installation. Edited files are not re-attested.
-    pub signed:bool,
+    pub signed: bool,
     pub commands: Vec<(String, String)>,
     pub activation: Vec<String>,
     pub languages: Vec<String>,
@@ -142,7 +145,14 @@ fn png(root: &Path, name: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn art_bytes(data: Vec<u8>) -> Option<Vec<u8>> {
-    if data.starts_with(&[0xff,0xd8]) || data.starts_with(b"RIFF") || (data.len()<=192*1024 && data.get(..data.len().min(1024))?.windows(4).any(|s|s==b"<svg")) {
+    if data.starts_with(&[0xff, 0xd8])
+        || data.starts_with(b"RIFF")
+        || (data.len() <= 192 * 1024
+            && data
+                .get(..data.len().min(1024))?
+                .windows(4)
+                .any(|s| s == b"<svg"))
+    {
         return Some(data);
     }
     if data.get(..8)? != b"\x89PNG\r\n\x1a\n" || data.get(12..16)? != b"IHDR" {
@@ -262,8 +272,9 @@ impl Package {
             })
             .take(128)
             .collect();
-        let signed=owned && read_limited(&dir.join(RECEIPT),1024)
-            .is_some_and(|data|data==receipt(&id,version,true).as_bytes());
+        let signed = owned
+            && read_limited(&dir.join(RECEIPT), 1024)
+                .is_some_and(|data| data == receipt(&id, version, true).as_bytes());
         Ok(Self {
             id,
             name: if name.is_empty() {
@@ -281,7 +292,12 @@ impl Package {
             enabled: false,
             icon: m["icon"].as_str().and_then(|name| png(dir, name)),
             commands,
-            debuggers:items(&c["debuggers"]).iter().filter(|v|v.is_object()).take(128).cloned().collect(),
+            debuggers: items(&c["debuggers"])
+                .iter()
+                .filter(|v| v.is_object())
+                .take(128)
+                .cloned()
+                .collect(),
             languages,
             filenames,
             suffixes,
@@ -289,10 +305,16 @@ impl Package {
             activation: strings(&m["activationEvents"]),
             categories: strings(&m["categories"]),
             tags: strings(&m["keywords"]),
-            dependencies: strings(&m["extensionDependencies"]).into_iter().map(|s|s.to_ascii_lowercase()).collect(),
-            pack: strings(&m["extensionPack"]).into_iter().map(|s|s.to_ascii_lowercase()).collect(),
+            dependencies: strings(&m["extensionDependencies"])
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
+            pack: strings(&m["extensionPack"])
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
             engine: m["engines"]["vscode"].as_str().unwrap_or_default().into(),
-            license:get("license").into(),
+            license: get("license").into(),
             features: c
                 .as_object()
                 .map(|t| t.keys().cloned().collect())
@@ -432,7 +454,7 @@ impl Store {
             && pkg.path == self.oxide.join(&pkg.id)
             && direct_child(&self.oxide, &pkg.path)
             && read_limited(&pkg.path.join(RECEIPT), 1024)
-                .is_some_and(|b| b == receipt(&pkg.id,&pkg.version,pkg.signed).as_bytes())
+                .is_some_and(|b| b == receipt(&pkg.id, &pkg.version, pkg.signed).as_bytes())
     }
 
     fn state(&self, pkg: &Package) -> PathBuf {
@@ -493,13 +515,13 @@ impl Store {
     ) -> Result<(tempfile::TempDir, Package)> {
         fs::create_dir_all(&self.oxide).map_err(error)?;
         let staging = tempfile::tempdir_in(&self.oxide).map_err(error)?;
-        let signed=archive.unpack(staging.path())?;
+        let signed = archive.unpack(staging.path())?;
         let pkg = Package::parse(staging.path(), true)?;
         if expected.is_some_and(|(id, version)| pkg.id != id || pkg.version != version) {
             return Err("Downloaded VSIX does not match the selected extension and version".into());
         }
         File::create_new(staging.path().join(RECEIPT))
-            .and_then(|mut file| file.write_all(receipt(&pkg.id,&pkg.version,signed).as_bytes()))
+            .and_then(|mut file| file.write_all(receipt(&pkg.id, &pkg.version, signed).as_bytes()))
             .map_err(error)?;
         Ok((staging, pkg))
     }
@@ -519,7 +541,13 @@ impl Store {
         Package::parse(&dest, true)
     }
 
-    fn update(&self, archive:impl Archive, id: &str, version: &str, old: &Package) -> Result<Package> {
+    fn update(
+        &self,
+        archive: impl Archive,
+        id: &str,
+        version: &str,
+        old: &Package,
+    ) -> Result<Package> {
         if !self.installed(old) || old.id != id || old.version == version {
             return Err("Choose a different version of the same Oxide extension.".into());
         }
@@ -577,40 +605,51 @@ impl Store {
 
 /// Registry entry points accept only SignedVsix. A local file is explicitly
 /// chosen by the user. If it has an Open VSX sidecar, verification is mandatory.
-trait Archive{
-    fn unpack(self,dir:&Path)->Result<bool>;
+trait Archive {
+    fn unpack(self, dir: &Path) -> Result<bool>;
 }
-impl Archive for SignedVsix{
-    fn unpack(self,dir:&Path)->Result<bool>{
-        let (data,hashes)=self.into_parts();
-        let mut zip=zip::ZipArchive::new(data).map_err(error)?;
-        extract(&mut zip,dir,Some(hashes))?;
+impl Archive for SignedVsix {
+    fn unpack(self, dir: &Path) -> Result<bool> {
+        let (data, hashes) = self.into_parts();
+        let mut zip = zip::ZipArchive::new(data).map_err(error)?;
+        extract(&mut zip, dir, Some(hashes))?;
         Ok(true)
     }
 }
-impl<P:AsRef<Path>+?Sized> Archive for &P{
-    fn unpack(self,dir:&Path)->Result<bool>{
-        let path=self.as_ref();
-        let file=File::open(path).map_err(error)?;
-        let info=file.metadata().map_err(error)?;
-        if !info.is_file() || info.len()>256*MIB{return Err("Choose a VSIX file up to 256 MiB".into());}
-        let proof=path.with_extension("sigzip");
-        if path.extension().is_some_and(|s|s.eq_ignore_ascii_case("vsix")){
-            match fs::symlink_metadata(&proof){
-                Ok(meta) if meta.is_file()&&!meta.is_symlink()=>{
-                    let proof=File::open(proof).map_err(error)?;
-                    return SignedVsix::local(file,proof)?.unpack(dir);
+impl<P: AsRef<Path> + ?Sized> Archive for &P {
+    fn unpack(self, dir: &Path) -> Result<bool> {
+        let path = self.as_ref();
+        let file = File::open(path).map_err(error)?;
+        let info = file.metadata().map_err(error)?;
+        if !info.is_file() || info.len() > 256 * MIB {
+            return Err("Choose a VSIX file up to 256 MiB".into());
+        }
+        let proof = path.with_extension("sigzip");
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("vsix"))
+        {
+            match fs::symlink_metadata(&proof) {
+                Ok(meta) if meta.is_file() && !meta.is_symlink() => {
+                    let proof = File::open(proof).map_err(error)?;
+                    return SignedVsix::local(file, proof)?.unpack(dir);
                 }
-                Err(e) if e.kind()==io::ErrorKind::NotFound=>{}
-                _=>return Err("Cannot read the Open VSX signature file next to this VSIX.".into()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err("Cannot read the Open VSX signature file next to this VSIX.".into());
+                }
             }
         }
-        let mut zip=zip::ZipArchive::new(BufReader::new(file)).map_err(error)?;
-        extract(&mut zip,dir,None)?;
+        let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(error)?;
+        extract(&mut zip, dir, None)?;
         Ok(false)
     }
 }
-fn extract<R:Read+Seek>(archive: &mut zip::ZipArchive<R>, dir: &Path, mut hashes:Option<EntryHashes>) -> Result<()> {
+fn extract<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    dir: &Path,
+    mut hashes: Option<EntryHashes>,
+) -> Result<()> {
     const TOTAL: u64 = 512 * MIB;
     if archive.len() > 50_000
         || archive
@@ -638,10 +677,12 @@ fn extract<R:Read+Seek>(archive: &mut zip::ZipArchive<R>, dir: &Path, mut hashes
             return Err("VSIX entry exceeds the extraction limit".into());
         }
         let Some(rel) = name.strip_prefix("extension/") else {
-            if let Some(hashes)=&mut hashes{
-                let n=hashes.copy(name,entry.take(size+1),io::sink())?;
-                if n!=size{return Err("Invalid VSIX entry length".into());}
-                budget-=n;
+            if let Some(hashes) = &mut hashes {
+                let n = hashes.copy(name, entry.take(size + 1), io::sink())?;
+                if n != size {
+                    return Err("Invalid VSIX entry length".into());
+                }
+                budget -= n;
             }
             continue;
         };
@@ -650,9 +691,9 @@ fn extract<R:Read+Seek>(archive: &mut zip::ZipArchive<R>, dir: &Path, mut hashes
         let mut output = File::create_new(path).map_err(error)?;
         #[cfg(unix)]
         let executable = entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0);
-        let actual = if let Some(hashes)=&mut hashes{
-            hashes.copy(name,entry.take(size+1),&mut output)?
-        }else{
+        let actual = if let Some(hashes) = &mut hashes {
+            hashes.copy(name, entry.take(size + 1), &mut output)?
+        } else {
             io::copy(&mut entry.take(size + 1), &mut output).map_err(error)?
         };
         if actual != size {
@@ -671,7 +712,9 @@ fn extract<R:Read+Seek>(archive: &mut zip::ZipArchive<R>, dir: &Path, mut hashes
         }
         budget -= actual;
     }
-    if let Some(hashes)=hashes{hashes.finish()?;}
+    if let Some(hashes) = hashes {
+        hashes.finish()?;
+    }
     Ok(())
 }
 
@@ -687,12 +730,12 @@ pub fn install(path: &Path) -> Result<Package> {
     Store::local()?.install(path, None)
 }
 
-pub(crate) fn install_listing(file:SignedVsix, id: &str, version: &str) -> Result<Package> {
+pub(crate) fn install_listing(file: SignedVsix, id: &str, version: &str) -> Result<Package> {
     Store::local()?.install(file, Some((id, version)))
 }
 
 pub(crate) fn update_listing(
-    file:SignedVsix,
+    file: SignedVsix,
     id: &str,
     version: &str,
     old: &Package,
@@ -702,17 +745,27 @@ pub(crate) fn update_listing(
 
 /// Read local Markdown only. The caller treats links and images as text.
 pub fn readme(pkg: &Package) -> Option<String> {
-    markdown(pkg,&["README.md","Readme.md","readme.md","README","README.MD"])
+    markdown(
+        pkg,
+        &["README.md", "Readme.md", "readme.md", "README", "README.MD"],
+    )
 }
 
-pub fn changelog(pkg:&Package)->Option<String>{
-    markdown(pkg,&["CHANGELOG.md","Changelog.md","changelog.md","CHANGELOG.MD","CHANGELOG"])
+pub fn changelog(pkg: &Package) -> Option<String> {
+    markdown(
+        pkg,
+        &[
+            "CHANGELOG.md",
+            "Changelog.md",
+            "changelog.md",
+            "CHANGELOG.MD",
+            "CHANGELOG",
+        ],
+    )
 }
 
-fn markdown(pkg:&Package,names:&[&str])->Option<String>{
-    let path = names
-        .iter()
-        .find_map(|s| asset(&pkg.path, s))?;
+fn markdown(pkg: &Package, names: &[&str]) -> Option<String> {
+    let path = names.iter().find_map(|s| asset(&pkg.path, s))?;
     let bytes = read_limited(&path, 256 * 1024)?;
     String::from_utf8(bytes)
         .ok()
@@ -722,7 +775,7 @@ fn markdown(pkg:&Package,names:&[&str])->Option<String>{
 #[cfg(test)]
 pub(crate) fn install_fixture(
     temp: &Path,
-    file:SignedVsix,
+    file: SignedVsix,
     id: &str,
     version: &str,
 ) -> Result<Package> {
@@ -765,14 +818,14 @@ mod tests {
         archive(dir, extra, MANIFEST)
     }
     #[test]
-    fn existing_signature_sidecar_cannot_fall_back_to_unsigned_install(){
-        let (dir,store)=scratch();
-        let file=vsix(dir.path(),None);
-        fs::write(file.with_extension("sigzip"),b"unexpected proof").unwrap();
-        assert!(store.install(&file,None).is_err());
+    fn existing_signature_sidecar_cannot_fall_back_to_unsigned_install() {
+        let (dir, store) = scratch();
+        let file = vsix(dir.path(), None);
+        fs::write(file.with_extension("sigzip"), b"unexpected proof").unwrap();
+        assert!(store.install(&file, None).is_err());
         assert!(store.discover().is_empty());
         fs::remove_file(file.with_extension("sigzip")).unwrap();
-        let package=store.install(&file,None).unwrap();
+        let package = store.install(&file, None).unwrap();
         assert!(!package.enabled && !package.signed);
     }
 

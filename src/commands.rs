@@ -65,23 +65,32 @@ actions! {
     FullScreen,"View: Toggle Full Screen","F11";
     Minimap,"View: Toggle Minimap","";
     StickyScroll,"View: Toggle Sticky Scroll","";
-    Fold,"Editor: Fold","Ctrl+Shift+[";
-    Unfold,"Editor: Unfold","Ctrl+Shift+]";
-    ToggleFold,"Editor: Toggle Fold","Ctrl+K Ctrl+L";
-    FoldAll,"Editor: Fold All","Ctrl+K Ctrl+0";
-    UnfoldAll,"Editor: Unfold All","Ctrl+K Ctrl+J";
-    FoldRecursively,"Editor: Fold Recursively","Ctrl+K Ctrl+[";
-    UnfoldRecursively,"Editor: Unfold Recursively","Ctrl+K Ctrl+]";
-    FoldComments,"Editor: Fold All Block Comments","Ctrl+K Ctrl+/";
-    FoldRegions,"Editor: Fold All Regions","Ctrl+K Ctrl+8";
-    UnfoldRegions,"Editor: Unfold All Regions","Ctrl+K Ctrl+9";
-    FoldLevel1,"Editor: Fold Level 1","Ctrl+K Ctrl+1";
-    FoldLevel2,"Editor: Fold Level 2","Ctrl+K Ctrl+2";
-    FoldLevel3,"Editor: Fold Level 3","Ctrl+K Ctrl+3";
-    FoldLevel4,"Editor: Fold Level 4","Ctrl+K Ctrl+4";
-    FoldLevel5,"Editor: Fold Level 5","Ctrl+K Ctrl+5";
-    FoldLevel6,"Editor: Fold Level 6","Ctrl+K Ctrl+6";
-    FoldLevel7,"Editor: Fold Level 7","Ctrl+K Ctrl+7";
+    Fold,"Fold","Ctrl+Shift+[";
+    Unfold,"Unfold","Ctrl+Shift+]";
+    ToggleFold,"Toggle Fold","Ctrl+K Ctrl+L";
+    FoldAll,"Fold All","Ctrl+K Ctrl+0";
+    UnfoldAll,"Unfold All","Ctrl+K Ctrl+J";
+    FoldRecursively,"Fold Recursively","Ctrl+K Ctrl+[";
+    UnfoldRecursively,"Unfold Recursively","Ctrl+K Ctrl+]";
+    FoldComments,"Fold All Block Comments","Ctrl+K Ctrl+/";
+    FoldRegions,"Fold All Regions","Ctrl+K Ctrl+8";
+    UnfoldRegions,"Unfold All Regions","Ctrl+K Ctrl+9";
+    ToggleRecursive,"Toggle Fold Recursively","Ctrl+K Ctrl+Shift+L";
+    FoldAllExcept,"Fold All Except Selected","Ctrl+K Ctrl+-";
+    UnfoldAllExcept,"Unfold All Except Selected","Ctrl+K Ctrl+=";
+    ToggleImports,"Toggle Import Fold","";
+    GotoParentFold,"Go to Parent Fold","";
+    GotoPreviousFold,"Go to Previous Folding Range","";
+    GotoNextFold,"Go to Next Folding Range","";
+    CreateManualFold,"Create Folding Range from Selection","Ctrl+K Ctrl+,";
+    RemoveManualFold,"Remove Manual Folding Ranges","Ctrl+K Ctrl+.";
+    FoldLevel1,"Fold Level 1","Ctrl+K Ctrl+1";
+    FoldLevel2,"Fold Level 2","Ctrl+K Ctrl+2";
+    FoldLevel3,"Fold Level 3","Ctrl+K Ctrl+3";
+    FoldLevel4,"Fold Level 4","Ctrl+K Ctrl+4";
+    FoldLevel5,"Fold Level 5","Ctrl+K Ctrl+5";
+    FoldLevel6,"Fold Level 6","Ctrl+K Ctrl+6";
+    FoldLevel7,"Fold Level 7","Ctrl+K Ctrl+7";
     Animation,"View: Toggle Typing Motion","";
     FrameMeter,"View: Toggle FPS Counter","";
     Centered,"View: Toggle Centered Layout","";
@@ -274,6 +283,12 @@ impl App {
             self.trust_dialog = true;
             return;
         }
+        if action==Suggest && !self.suggest.items.is_empty() &&
+            self.suggest.origin==Some((self.current(),self.doc().b.revision,self.doc().b.primary().head)){
+            self.suggest.details = !self.suggest.details;
+            ctx.request_repaint();
+            return;
+        }
         self.suggest = Default::default();
         clear_focus(ctx);
         self.language.pending = None;
@@ -454,7 +469,7 @@ impl App {
             OpenWorkspace=>self.choose_workspace(),
             AddFolder=>if let Err(err)=self.add_folder(){self.notice(err);},
             SaveWorkspace=>if let Err(err)=self.save_workspace_as(){self.notice(err);},
-            OpenEditors=>{self.prefs.open_editors=!self.prefs.open_editors;self.side(Side::Explorer);},
+            OpenEditors=>{self.prefs.open_editors = !self.prefs.open_editors;self.side(Side::Explorer);},
             Folder => {
                 if let Some(root) = rfd::FileDialog::new()
                     .set_directory(&self.project.root)
@@ -506,9 +521,11 @@ impl App {
             }
             ChangeLanguage => self.pick_language(ctx),
             ChangeIndent | ChangeEol | ChangeEncoding => self.pick_status(ctx, action),
-            StickyScroll=>self.prefs.sticky_scroll=!self.prefs.sticky_scroll,
+            StickyScroll=>self.prefs.sticky_scroll = !self.prefs.sticky_scroll,
             Fold|Unfold|ToggleFold|FoldAll|UnfoldAll|FoldRecursively|UnfoldRecursively|
             FoldComments|FoldRegions|UnfoldRegions|FoldLevel1|FoldLevel2|FoldLevel3|
+            ToggleRecursive|FoldAllExcept|UnfoldAllExcept|ToggleImports|GotoParentFold|
+            GotoPreviousFold|GotoNextFold|CreateManualFold|RemoveManualFold|
             FoldLevel4|FoldLevel5|FoldLevel6|FoldLevel7=>{
                 if !self.welcome && self.multiple.is_none() && self.extensions.selected.is_none(){
                     let d=self.doc_mut();
@@ -706,6 +723,7 @@ impl App {
                     return;
                 }
                 self.suggest = super::Suggest {
+                    details:false,
                     items: items.into_iter().map(intelligence::snippet_item).collect(),
                     selected: 0,
                     is_snippet: true,
@@ -855,7 +873,7 @@ impl App {
         self.project.search(&q.text, q.regex, q.case, q.word);
     }
     pub fn keyboard(&mut self, ctx: &Context) {
-        if self.recorder.is_some() || self.provider.modal() || self.agents.modal() || self.themes.is_open()
+        if self.recorder.is_some() || self.provider.modal() || self.debug.modal() || self.agents.modal() || self.themes.is_open()
             || self.palette.is_some()
             || self.menu.is_some()
             || self.trust_dialog
@@ -925,8 +943,14 @@ impl App {
                         self.action(ctx,Zen);
                     }else if !m.command && !m.ctrl && !m.alt && !m.shift && key == K::M {
                         self.action(ctx, ChangeLanguage);
+                    } else if m.command && m.shift && !m.alt && key==K::L {
+                        self.action(ctx,ToggleRecursive);
                     } else if m.command && !m.alt && !m.shift {
                         match key {
+                            K::Minus => self.action(ctx, FoldAllExcept),
+                            K::Equals => self.action(ctx, UnfoldAllExcept),
+                            K::Comma => self.action(ctx, CreateManualFold),
+                            K::Period => self.action(ctx, RemoveManualFold),
                             K::O => self.action(ctx, Folder),
                             K::D => self.action(ctx, MoveNextMatch),
                             K::S => self.action(ctx, Shortcuts),
@@ -1104,6 +1128,14 @@ impl App {
                 if !self.suggest.items.is_empty() {
                     let len = self.suggest.items.len();
                     match key {
+                        K::PageDown => {
+                            self.suggest.selected = (self.suggest.selected+11).min(len-1);
+                            continue;
+                        }
+                        K::PageUp => {
+                            self.suggest.selected = self.suggest.selected.saturating_sub(11);
+                            continue;
+                        }
                         K::Tab | K::Enter => {
                             self.accept_suggestion(ctx,m.shift && key==K::Enter);
                             continue;
@@ -1245,6 +1277,7 @@ impl App {
                 .map(intelligence::snippet_item),
         );
         self.suggest = super::Suggest {
+            details:false,
             items,
             selected: 0,
             is_snippet: false,

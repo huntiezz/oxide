@@ -23,6 +23,7 @@ const features = process.argv.includes('--v1')
           'clipboard',
           'terminals',
           'terminalState',
+          'statusBar',
           'taskApproval',
           'windowState',
           'fileDecorations',

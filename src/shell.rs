@@ -72,7 +72,8 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
         2 => (&[
             SelectAll, Above, Below, CursorsLineEnds, CursorsTop, CursorsBottom,
             NextMatch, PreviousMatch, MoveNextMatch, MovePreviousMatch, AllMatches,
-        ], &[1, 6]),
+            CreateManualFold, RemoveManualFold,
+        ], &[1, 6, 11]),
         3 => (
             &[
                 Palette, Explorer, Search, Git, RunView, Extensions, Tools, Problems, OutputPanel, DebugConsole, Terminal, Ports,
@@ -95,8 +96,11 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
                 Hover,
                 NextProblem,
                 PreviousProblem,
+                GotoParentFold,
+                GotoPreviousFold,
+                GotoNextFold,
             ],
-            &[2, 5, 11],
+            &[2, 5, 11, 13],
         ),
         5 => (&[DebugStart,DebugStop,DebugRestart,DebugPause,DebugStepOver,DebugStepInto,DebugStepOut,Breakpoint,ClearBreakpoints,DebugConfig,RunView,Task,Repeat], &[4,7,10,11]),
         6 => (&[NewTerminal, Terminal, Task, Repeat], &[2]),
@@ -551,9 +555,18 @@ impl App {
             let p=ui.painter().clone();
             let c=r.center().y+1.;
             p.text(pos2(18.,c),Align2::CENTER_CENTER,i::SHIELD,FontId::proportional(16.),Color32::from_rgb(55,148,255));
-            let t=p.text(pos2(32.,c),Align2::LEFT_CENTER,"Restricted Mode is intended for safe code browsing. Trust this window to enable all features.",FontId::proportional(12.),colors().banner_fg);
+            let width=|text:&str|p.layout_no_wrap(text.into(),FontId::proportional(12.),colors().banner_fg).size().x;
+            let reserved=width("Manage")+width("Learn More")+35.;
+            let buttons_end=r.right()-39.;
+            let message=[
+                "Restricted Mode is intended for safe code browsing. Trust this window to enable all features.",
+                "Trust this window to enable all features.",
+                "Restricted Mode",
+            ].into_iter().find(|text|32.+width(text)+reserved<=buttons_end).unwrap_or("Restricted Mode");
+            let t=p.text(pos2(32.,c),Align2::LEFT_CENTER,message,FontId::proportional(12.),colors().banner_fg);
             let mut x=t.right()+18.;
             for (cap,details) in [("Manage",false),("Learn More",true)]{
+                if x+width(cap)>buttons_end { break; }
                 let link=p.text(pos2(x,c),Align2::LEFT_CENTER,cap,FontId::proportional(12.),colors().banner_fg);
                 p.hline(link.x_range(),link.bottom()-2.,Stroke::new(1f32,colors().banner_fg));
                 if ui.interact(link,Id::new(cap),Sense::click()).on_hover_cursor(CursorIcon::PointingHand).clicked(){
@@ -601,7 +614,7 @@ impl App {
         let mut choice = None;
         let mut cancel = false;
         let response=egui::Modal::new(Id::new("workspace-trust")).show(ctx,|ui|{
-            ui.set_width(455.);
+            ui.set_width(455f32.min((ctx.content_rect().width()-50.).max(200.)));
             Frame::NONE.inner_margin(14).show(ui,|ui|{
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y=10.;

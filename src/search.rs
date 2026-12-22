@@ -320,106 +320,6 @@ fn group_row(
         color.quick_selected_fg,
     );
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn file_tree_and_live_match_overlays_share_filters_without_modifying_disk() {
-        let temp = tempfile::tempdir().unwrap();
-        let text = "😀point πPoint\nPoint\n";
-        for folder in ["api", "web"] {
-            let path = temp.path().join(folder);
-            fs::create_dir(&path).unwrap();
-            fs::write(path.join("index.ts"), text).unwrap();
-        }
-        let mut project = Project::from_workspace(
-            project::Workspace::single(temp.path().to_owned(), true),
-            false,
-        );
-        project.search("point", false, false, false);
-        let start = Instant::now();
-        while project.searching || project.indexing {
-            assert!(start.elapsed() < Duration::from_secs(8));
-            project.poll();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let mut view = SearchView::default();
-        let tree = view.results(&project);
-        assert_eq!((tree.count, tree.files, tree.items.len()), (6, 2, 10));
-        view.toggle_grouping();
-        assert_eq!(view.results(&project).items.len(), 8);
-        let path = temp.path().join("api").join("index.ts");
-        let mut doc = Doc::open(&path).unwrap();
-        let q = Query {
-            text: "point".into(),
-            ..Default::default()
-        };
-        assert_eq!(view.matches(&project, &q, &doc), [1..6, 8..13, 14..19]);
-        doc.b.insert("point ");
-        assert_eq!(
-            view.matches(&project, &q, &doc),
-            [0..5, 7..12, 14..19, 20..25]
-        );
-        view.exclude = "api/*.ts".to_owned();
-        view.invalidate();
-        assert_eq!(view.results(&project).count, 3);
-        assert!(view.matches(&project, &q, &doc).is_empty());
-        assert_eq!(fs::read_to_string(path).unwrap(), text);
-    }
-    #[test]
-    fn include_and_exclude_support_globstars_braces_character_classes_and_roots() {
-        let mut p = PathPatterns::default();
-        for path in [
-            "src/pages/main.ts",
-            "src/index.tsx",
-            "app/src/icon.ts",
-            "tests/test4.js",
-        ] {
-            assert!(
-                p.contains("src/**/*.{ts,tsx}, tests/test[0-9].js", Path::new(path)),
-                "{path}"
-            );
-        }
-        assert!(!p.contains(
-            "src/**/*.{ts,tsx}, tests/test[0-9].js",
-            Path::new("tests/testa.js")
-        ));
-        assert!(!p.contains("./src/**", Path::new("app/src/example.ts")));
-        assert!(p.contains("./src/**", Path::new("src/example.ts")));
-        assert!(p.contains("generated", Path::new("app/generated/out/stub.rs")));
-    }
-    #[test]
-    fn result_previews_cut_the_context_at_a_word_boundary() {
-        assert_eq!(preview_left("    import { "), "import { ");
-        assert_eq!(
-            preview_left("    /** Return the position of a moving "),
-            "…the position of a moving "
-        );
-        assert_eq!(preview_left("hello😀alpha"), "hello😀alpha");
-    }
-    #[test]
-    fn workspace_path_filters_match_the_displayed_folder_name() {
-        let temp = tempfile::tempdir().unwrap();
-        let left = temp.path().join("one");
-        let right = temp.path().join("two");
-        for dir in [&left, &right] {
-            fs::create_dir(dir).unwrap();
-        }
-        let mut workspace = project::Workspace::single(left.clone(), true);
-        workspace.add_folder(right.clone()).unwrap();
-        workspace.rename_folder(1, "Backend".into()).unwrap();
-        let project = Project::from_workspace(workspace, false);
-        let mut view = SearchView {
-            include: "backend/src/*.rs".into(),
-            ..Default::default()
-        };
-        assert!(view.file_ok(&project, &right.join("src/main.rs")));
-        assert!(!view.file_ok(&project, &left.join("src/main.rs")));
-        view.exclude = "backend/src/main.rs".into();
-        assert!(!view.file_ok(&project, &right.join("src/main.rs")));
-    }
-}
 fn icon(ui: &mut Ui, r: Rect, icon: &str, label: &str, on: bool) -> bool {
     let resp = ui
         .interact(r, ui.id().with(label), Sense::click())
@@ -855,5 +755,106 @@ impl App {
             }
             clear_focus(ui.ctx());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_tree_and_live_match_overlays_share_filters_without_modifying_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let text = "😀point πPoint\nPoint\n";
+        for folder in ["api", "web"] {
+            let path = temp.path().join(folder);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("index.ts"), text).unwrap();
+        }
+        let mut project = Project::from_workspace(
+            project::Workspace::single(temp.path().to_owned(), true),
+            false,
+        );
+        project.search("point", false, false, false);
+        let start = Instant::now();
+        while project.searching || project.indexing {
+            assert!(start.elapsed() < Duration::from_secs(8));
+            project.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut view = SearchView::default();
+        let tree = view.results(&project);
+        assert_eq!((tree.count, tree.files, tree.items.len()), (6, 2, 10));
+        view.toggle_grouping();
+        assert_eq!(view.results(&project).items.len(), 8);
+        let path = temp.path().join("api").join("index.ts");
+        let mut doc = Doc::open(&path).unwrap();
+        let q = Query {
+            text: "point".into(),
+            ..Default::default()
+        };
+        assert_eq!(view.matches(&project, &q, &doc), [1..6, 8..13, 14..19]);
+        doc.b.insert("point ");
+        assert_eq!(
+            view.matches(&project, &q, &doc),
+            [0..5, 7..12, 14..19, 20..25]
+        );
+        view.exclude = "api/*.ts".to_owned();
+        view.invalidate();
+        assert_eq!(view.results(&project).count, 3);
+        assert!(view.matches(&project, &q, &doc).is_empty());
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+    #[test]
+    fn include_and_exclude_support_globstars_braces_character_classes_and_roots() {
+        let mut p = PathPatterns::default();
+        for path in [
+            "src/pages/main.ts",
+            "src/index.tsx",
+            "app/src/icon.ts",
+            "tests/test4.js",
+        ] {
+            assert!(
+                p.contains("src/**/*.{ts,tsx}, tests/test[0-9].js", Path::new(path)),
+                "{path}"
+            );
+        }
+        assert!(!p.contains(
+            "src/**/*.{ts,tsx}, tests/test[0-9].js",
+            Path::new("tests/testa.js")
+        ));
+        assert!(!p.contains("./src/**", Path::new("app/src/example.ts")));
+        assert!(p.contains("./src/**", Path::new("src/example.ts")));
+        assert!(p.contains("generated", Path::new("app/generated/out/stub.rs")));
+    }
+    #[test]
+    fn result_previews_cut_the_context_at_a_word_boundary() {
+        assert_eq!(preview_left("    import { "), "import { ");
+        assert_eq!(
+            preview_left("    /** Return the position of a moving "),
+            "…the position of a moving "
+        );
+        assert_eq!(preview_left("hello😀alpha"), "hello😀alpha");
+    }
+    #[test]
+    fn workspace_path_filters_match_the_displayed_folder_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("one");
+        let right = temp.path().join("two");
+        for dir in [&left, &right] {
+            fs::create_dir(dir).unwrap();
+        }
+        let mut workspace = project::Workspace::single(left.clone(), true);
+        workspace.add_folder(right.clone()).unwrap();
+        workspace.rename_folder(1, "Backend".into()).unwrap();
+        let project = Project::from_workspace(workspace, false);
+        let mut view = SearchView {
+            include: "backend/src/*.rs".into(),
+            ..Default::default()
+        };
+        assert!(view.file_ok(&project, &right.join("src/main.rs")));
+        assert!(!view.file_ok(&project, &left.join("src/main.rs")));
+        view.exclude = "backend/src/main.rs".into();
+        assert!(!view.file_ok(&project, &right.join("src/main.rs")));
     }
 }

@@ -420,7 +420,8 @@ function createProviders(host, documents) {
             }),
         executeReferenceProvider: (d, t, p) =>
             collect('provideReferences', d, [d, p, { includeDeclaration: true }], t),
-        executeSelectionRangeProvider: (d, t, p) => collect('provideSelectionRanges', d, [d, asList(p)], t, single),
+        executeSelectionRangeProvider: (d, t, p) =>
+            collect('provideSelectionRanges', d, [d, asList(p)], t, single),
         executeFoldingRangeProvider: (d, t) => collect('provideFoldingRanges', d, [d, {}], t),
         executeInlineValueProvider: (d, t, r, context) => collect('provideInlineValues', d, [d, r, context], t),
         executeInlayHintProvider: (d, t, r) => collect('provideInlayHints', d, [d, r], t),
@@ -483,7 +484,8 @@ function createProviders(host, documents) {
             'vscode.' + id,
             withToken(async (t, item) => {
                 const provider = owners.get(item);
-                if (!provider?.[method]) throw new Error('Use an item returned by the matching hierarchy provider');
+                if (!provider?.[method])
+                    throw new Error('Use an item returned by the matching hierarchy provider');
                 const result = await provider[method](item, t);
                 for (const value of asList(result)) remember(value.from || value.to || value, provider);
                 return result;
@@ -668,7 +670,11 @@ function createProviders(host, documents) {
                 };
             });
             target = (
-                await host.pick(candidates, { title: op === 'references' ? 'References' : 'Go to Location' }, token)
+                await host.pick(
+                    candidates,
+                    { title: op === 'references' ? 'References' : 'Go to Location' },
+                    token
+                )
             )?.value;
         }
         if (!target || token.isCancellationRequested) return false;
@@ -693,7 +699,11 @@ function createProviders(host, documents) {
         const doc = editor.document,
             version = doc.version,
             op = req.op;
-        const info = { ...identity(doc), language: doc.languageId, offset: req.offset ?? doc.offsetAt(editor.selection.active) };
+        const info = {
+            ...identity(doc),
+            language: doc.languageId,
+            offset: req.offset ?? doc.offsetAt(editor.selection.active)
+        };
         const pos = doc.positionAt(info.offset);
         const source = new CancellationTokenSource(),
             t = source.token;
@@ -744,7 +754,12 @@ function createProviders(host, documents) {
                     tabSize: req.tabSize ?? editor.options.tabSize,
                     insertSpaces: req.insertSpaces ?? editor.options.insertSpaces
                 };
-                const changes = await format(doc, op === 'formatSelection' ? editor.selection : undefined, opts, t);
+                const changes = await format(
+                    doc,
+                    op === 'formatSelection' ? editor.selection : undefined,
+                    opts,
+                    t
+                );
                 if (changes?.length && valid()) return documents.applyEdits(doc, changes);
                 return;
             }
@@ -956,7 +971,8 @@ function createProviders(host, documents) {
     async function showTimeline(uri) {
         const choices = applicable(uri).map(([id, e]) => ({ label: e.label, id }));
         if (!choices.length) return message('info', 'No timeline provider matches this file.');
-        const selected = choices.length === 1 ? choices[0] : await host.pick(choices, { title: 'Select Timeline' });
+        const selected =
+            choices.length === 1 ? choices[0] : await host.pick(choices, { title: 'Select Timeline' });
         if (!selected) return;
         const source = new CancellationTokenSource();
         let cursor,
@@ -973,7 +989,8 @@ function createProviders(host, documents) {
                 const current = await timeline(selected.id, uri, { cursor, limit: 200 }, source.token);
                 const rows =
                     current?.items?.map(item => ({
-                        label: item.label ?? (item.resourceUri && workspace.asRelativePath(item.resourceUri)) ?? '',
+                        label:
+                            item.label ?? (item.resourceUri && workspace.asRelativePath(item.resourceUri)) ?? '',
                         description: item.description ?? new Date(item.timestamp).toLocaleString(),
                         detail: item.tooltip?.value ?? item.tooltip ?? '',
                         item

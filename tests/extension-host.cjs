@@ -121,9 +121,42 @@ function createFixture(t, useDemo = false) {
         );
     }
     const reply = (req, value = true) => send({ op: 'reply', key: req.key, value });
-    const addPackage = (dir, id) => extensions.push({ dir, id });
+    const addPackage = (dir, id, options = {}) => extensions.push({ dir, id, ...options });
     return { doc, root, storage, fixture, extension, start, send, take, reply, output, errors, addPackage };
 }
+test('enabled manifest-only dependencies are discoverable without running their entry points', async t => {
+    const f = createFixture(t);
+    const dir = path.join(f.root, 'library');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({
+            name: 'theme',
+            publisher: 'fixture',
+            version: '1.2.3',
+            activationEvents: ['*'],
+            main: './index.cjs',
+            contributes: {
+                commands: [{ command: 'fixture.nativeOnly', title: 'Hidden' }],
+                configuration: { properties: { 'fixture.preference': { default: 'local' } } }
+            }
+        })
+    );
+    fs.writeFileSync(path.join(dir, 'index.cjs'), 'throw new Error("Manifest-only module was executed")');
+    f.addPackage(dir, 'fixture.theme', { version: '1.2.3', manifestOnly: true });
+    f.extension(
+        async (v, assert) => {
+            const ext = v.extensions.getExtension('fixture.theme');
+            assert.equal(ext.packageJSON.version, '1.2.3');
+            assert.equal(await ext.activate(), undefined);
+            assert.equal(v.workspace.getConfiguration('fixture').get('preference'), 'local');
+        },
+        { extensionDependencies: ['fixture.theme'] }
+    );
+    f.start();
+    await f.take('ready');
+    assert.ok(!f.output.some(m => m.op === 'commands' && m.commands.some(c => c.id === 'fixture.nativeOnly')));
+});
 test('example extension onStartupFinished, completion, snippet, no editor', async t => {
     const { start, send, doc, take } = createFixture(t, true);
     start(null);
@@ -315,47 +348,61 @@ test('signature help includes the active argument documentation', async t => {
     assert.equal((await take('hover')).text, 'sum(x, y)\n\nAdd numbers.\n\nSecond');
 });
 
-test('machine and session IDs rotate per process even for the same workspace and storage',async t=>{
-    const first=createFixture(t);
-    fs.mkdirSync(path.join(first.root,'.vscode'));
-    fs.writeFileSync(path.join(first.root,'.vscode','settings.json'),JSON.stringify({
-        'telemetry.telemetryLevel':'all','telemetry.enableTelemetry':true,'telemetry.enableCrashReporter':true
-    }));
+test('machine and session IDs rotate per process even for the same workspace and storage', async t => {
+    const first = createFixture(t);
+    fs.mkdirSync(path.join(first.root, '.vscode'));
+    fs.writeFileSync(
+        path.join(first.root, '.vscode', 'settings.json'),
+        JSON.stringify({
+            'telemetry.telemetryLevel': 'all',
+            'telemetry.enableTelemetry': true,
+            'telemetry.enableCrashReporter': true
+        })
+    );
     async function readDigest(f) {
-        f.extension(async (v,assert)=>{
-            const {machineId,sessionId}=v.env;
-            const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-            assert.match(machineId,uuid);
-            assert.match(sessionId,uuid);
-            assert.notEqual(machineId,sessionId);
-            assert.equal(Reflect.set(v.env,'machineId','stable'),false);
-            assert.equal(Reflect.set(v.env,'isTelemetryEnabled',true),false);
-            assert.equal(v.env.isTelemetryEnabled,false);
-            const telemetry=v.workspace.getConfiguration('telemetry');
-            assert.equal(telemetry.get('telemetryLevel'),'off');
-            assert.equal(telemetry.get('enableTelemetry'),false);
-            assert.equal(telemetry.get('enableCrashReporter'),false);
-            await assert.rejects(telemetry.update('telemetryLevel','all'),/disabled/);
-            await assert.rejects(v.workspace.getConfiguration().update('telemetry',{}),/disabled/);
-            let calls=0;
-            const logger=v.env.createTelemetryLogger({sendEventData(){calls++;},sendErrorData(){calls++;}});
-            logger.logUsage('test');logger.logError(new Error('test'));logger.dispose();
-            assert.equal(calls,0);
-            assert.equal(logger.isUsageEnabled,false);
-            assert.equal(logger.isErrorsEnabled,false);
-            assert.equal(v.env.machineId,machineId);
+        f.extension(async (v, assert) => {
+            const { machineId, sessionId } = v.env;
+            const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+            assert.match(machineId, uuid);
+            assert.match(sessionId, uuid);
+            assert.notEqual(machineId, sessionId);
+            assert.equal(Reflect.set(v.env, 'machineId', 'stable'), false);
+            assert.equal(Reflect.set(v.env, 'isTelemetryEnabled', true), false);
+            assert.equal(v.env.isTelemetryEnabled, false);
+            const telemetry = v.workspace.getConfiguration('telemetry');
+            assert.equal(telemetry.get('telemetryLevel'), 'off');
+            assert.equal(telemetry.get('enableTelemetry'), false);
+            assert.equal(telemetry.get('enableCrashReporter'), false);
+            await assert.rejects(telemetry.update('telemetryLevel', 'all'), /disabled/);
+            await assert.rejects(v.workspace.getConfiguration().update('telemetry', {}), /disabled/);
+            let calls = 0;
+            const logger = v.env.createTelemetryLogger({
+                sendEventData() {
+                    calls++;
+                },
+                sendErrorData() {
+                    calls++;
+                }
+            });
+            logger.logUsage('test');
+            logger.logError(new Error('test'));
+            logger.dispose();
+            assert.equal(calls, 0);
+            assert.equal(logger.isUsageEnabled, false);
+            assert.equal(logger.isErrorsEnabled, false);
+            assert.equal(v.env.machineId, machineId);
             // Return fingerprints from the test extension, never the underlying IDs.
-            const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
-            await v.window.showInformationMessage(JSON.stringify([hash(machineId),hash(sessionId)]));
+            const hash = value => require('node:crypto').createHash('sha256').update(value).digest('hex');
+            await v.window.showInformationMessage(JSON.stringify([hash(machineId), hash(sessionId)]));
         });
-        f.start(first.doc,[],{root:first.root,storage:first.storage});
+        f.start(first.doc, [], { root: first.root, storage: first.storage });
         await f.take('ready');
-        return JSON.parse((await f.take('message',m=>m.level==='info')).text);
+        return JSON.parse((await f.take('message', m => m.level === 'info')).text);
     }
-    const one=await readDigest(first);
-    const two=await readDigest(createFixture(t));
-    assert.notEqual(one[0],two[0]);
-    assert.notEqual(one[1],two[1]);
+    const one = await readDigest(first);
+    const two = await readDigest(createFixture(t));
+    assert.notEqual(one[0], two[0]);
+    assert.notEqual(one[1], two[1]);
 });
 
 // Optional live VS Code language-client adapter test. The supplied path is

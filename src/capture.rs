@@ -20,6 +20,12 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Search", "Dark 2026"),
     ("Aurora-Changes", "Dark 2026"),
     ("Aurora-IntelliSense", "Dark 2026"),
+    ("Aurora-Signature", "Dark 2026"),
+    ("Aurora-Hover", "Dark 2026"),
+    ("Aurora-Rename", "Dark 2026"),
+    ("Aurora-References", "Dark 2026"),
+    ("Aurora-QuickFix", "Dark 2026"),
+    ("Aurora-Symbols", "Dark 2026"),
     ("Aurora-Marketplace", "Dark 2026"),
     ("Aurora-ExtensionDetails", "Dark 2026"),
     ("Aurora-ExtensionFeatures", "Dark 2026"),
@@ -57,6 +63,9 @@ impl Suite {
         app.status = None;
         app.suggest = Default::default();
         app.review = None;
+        app.provider = Default::default();
+        app.language.hover = None;
+        app.themes = Default::default();
         if app.doc().dirty() {
             let path=app.doc().path.clone().unwrap();
             *app.doc_mut()=Doc::open(&path).unwrap();
@@ -95,6 +104,13 @@ impl Suite {
                 b.set_cursor(b.rope.line_to_char(row)+"            this.frames.".len(),false);
                 app.start_tools(ctx);
                 app.action(ctx, Action::Suggest);
+            }
+            "Aurora-Signature" | "Aurora-Hover" | "Aurora-Rename" | "Aurora-References" |
+            "Aurora-QuickFix" | "Aurora-Symbols" => {
+                let b=&mut app.doc_mut().b;
+                let start=b.text().find("interpolate(start").unwrap();
+                b.set_cursor(b.rope.byte_to_char(start) + if name=="Aurora-Signature" {12} else {4},false);
+                app.start_tools(ctx);
             }
             "Aurora-Marketplace" => {
                 app.action(ctx,Action::Extensions);
@@ -149,7 +165,9 @@ impl eframe::App for Suite {
             let names=std::env::var("OXIDE_VISUAL_SCENES").ok();
             let live=std::env::var_os("OXIDE_VISUAL_LIVE").is_some();
             while SCENES.get(self.index).is_some_and(|s|{
-                let needs_live=matches!(s.0,"Aurora-IntelliSense" | "Aurora-Marketplace" | "Aurora-ExtensionDetails" |
+                let needs_live=matches!(s.0,"Aurora-IntelliSense" |
+                    "Aurora-Signature" | "Aurora-Hover" | "Aurora-Rename" | "Aurora-References" |
+                    "Aurora-QuickFix" | "Aurora-Symbols" | "Aurora-Marketplace" | "Aurora-ExtensionDetails" |
                     "Aurora-ExtensionFeatures" | "Aurora-Agents" | "Aurora-MCP" | "Aurora-Skills");
                 (needs_live && !live) || names.as_ref().is_some_and(|names|!names.split(',').any(|name|name.trim()==s.0))
             }){
@@ -163,7 +181,24 @@ impl eframe::App for Suite {
                 self.setup(ctx,scene);
             }
             self.frames+=1;
+            let provider=match scene.0 {
+                "Aurora-Signature"=>Some(Action::ParamHints),
+                "Aurora-Hover"=>Some(Action::Hover),
+                "Aurora-Rename"=>Some(Action::Rename),
+                "Aurora-References"=>Some(Action::References),
+                "Aurora-QuickFix"=>Some(Action::QuickFix),
+                "Aurora-Symbols"=>Some(Action::Symbol),
+                _=>None,
+            };
+            if let Some(action)=provider && self.frames == 12 {
+                self.app.action(ctx,action);
+            }
             let ready=match scene.0{
+                "Aurora-Signature" | "Aurora-Hover"=>self.app.language.hover.is_some() && self.frames>20,
+                "Aurora-Rename" | "Aurora-References" | "Aurora-QuickFix" =>
+                    self.frames>20 && (self.app.provider.modal() || self.app.status.is_some() && !self.app.provider.busy()),
+                "Aurora-Symbols"=>self.frames>20 && self.app.palette.is_some() && self.started.elapsed()>Duration::from_secs(2),
+
                 "Aurora-IntelliSense"=>self.app.suggest.items.iter().any(|c|c.label=="push"),
                 "Aurora-Marketplace"=>{
                     self.app.poll_marketplace(ctx);

@@ -71,6 +71,15 @@ fn action(id: &str) -> Option<Action> {
         "editor.foldAllBlockComments" => FoldComments,
         "editor.foldAllMarkerRegions" => FoldRegions,
         "editor.unfoldAllMarkerRegions" => UnfoldRegions,
+        "editor.toggleFoldRecursively" => ToggleRecursive,
+        "editor.foldAllExcept" => FoldAllExcept,
+        "editor.unfoldAllExcept" => UnfoldAllExcept,
+        "editor.toggleImportFold" => ToggleImports,
+        "editor.gotoParentFold" => GotoParentFold,
+        "editor.gotoPreviousFold" => GotoPreviousFold,
+        "editor.gotoNextFold" => GotoNextFold,
+        "editor.createFoldingRangeFromSelection" => CreateManualFold,
+        "editor.removeManualFoldingRanges" => RemoveManualFold,
         "editor.foldLevel1" => FoldLevel1,
         "editor.foldLevel2" => FoldLevel2,
         "editor.foldLevel3" => FoldLevel3,
@@ -293,6 +302,11 @@ impl Binding {
                     | SelectAll
                     | NextMatch | PreviousMatch | MoveNextMatch | MovePreviousMatch
                     | CursorsLineEnds | CursorsTop | CursorsBottom
+                    | Fold | Unfold | ToggleFold | FoldAll | UnfoldAll | FoldRecursively | UnfoldRecursively
+                    | FoldComments | FoldRegions | UnfoldRegions | FoldLevel1 | FoldLevel2 | FoldLevel3
+                    | FoldLevel4 | FoldLevel5 | FoldLevel6 | FoldLevel7
+                    | ToggleRecursive | FoldAllExcept | UnfoldAllExcept | ToggleImports | GotoParentFold
+                    | GotoPreviousFold | GotoNextFold | CreateManualFold | RemoveManualFold
                     | AllMatches
                     | Above
                     | Below
@@ -435,6 +449,40 @@ impl Keymap {
         }
     }
 }
+impl Keymap{
+    pub(crate) fn label(&self,action:Action)->&str {
+        match self.rules.iter().rev().find(|rule|rule.action==Some(action)) {
+            Some(rule) if rule.remove => "",
+            Some(rule)=>rule.source["key"].as_str().unwrap_or_default(),
+            None=>action.info().1,
+        }
+    }
+    pub(crate) fn assigned(&self,action:Action)->bool{
+        self.rules.iter().any(|rule|rule.source["command"]==action.local_id())
+    }
+    pub(crate) fn conflict(&self,action:Action,shortcut:&str)->Option<&'static str>{
+        let keys=|s:&str|s.split_ascii_whitespace().map(Stroke::parse).collect::<Option<Vec<_>>>();
+        let seq=keys(shortcut)?;
+        if let Some(binding)=self.rules.iter().rev().find(|r|r.sequence==seq && !r.remove){
+            return binding.action.filter(|other|*other!=action).map(|other|other.info().0);
+        }
+        Action::ALL.iter().copied().find(|&other|other!=action && keys(other.info().1).is_some_and(|s|s==seq)).map(|a|a.info().0)
+    }
+    pub(crate) fn can_assign(action:Action,shortcut:&str)->bool{
+        Binding::parse(serde_json::json!({"key":shortcut,"command":action.local_id()})).is_some()
+    }
+    pub(crate) fn assign(&mut self,action:Action,shortcut:Option<&str>)->bool{
+        if shortcut.is_some_and(|s|!Self::can_assign(action,s)){return false;}
+        let mut entries:Vec<_>=self.rules.iter()
+            .filter(|rule|rule.source["command"]!=action.local_id()).map(|r|r.source.clone()).collect();
+        if let Some(s)=shortcut{
+            entries.push(serde_json::json!({"key":s,"command":action.local_id()}));
+        }
+        *self=Self::compile(entries);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,38 +593,3 @@ mod tests {
         assert_eq!(loaded.len(), 0);
     }
 }
-
-impl Keymap{
-    pub(crate) fn label(&self,action:Action)->&str {
-        match self.rules.iter().rev().find(|rule|rule.action==Some(action)) {
-            Some(rule) if rule.remove => "",
-            Some(rule)=>rule.source["key"].as_str().unwrap_or_default(),
-            None=>action.info().1,
-        }
-    }
-    pub(crate) fn assigned(&self,action:Action)->bool{
-        self.rules.iter().any(|rule|rule.source["command"]==action.local_id())
-    }
-    pub(crate) fn conflict(&self,action:Action,shortcut:&str)->Option<&'static str>{
-        let keys=|s:&str|s.split_ascii_whitespace().map(Stroke::parse).collect::<Option<Vec<_>>>();
-        let seq=keys(shortcut)?;
-        if let Some(binding)=self.rules.iter().rev().find(|r|r.sequence==seq && !r.remove){
-            return binding.action.filter(|other|*other!=action).map(|other|other.info().0);
-        }
-        Action::ALL.iter().copied().find(|&other|other!=action && keys(other.info().1).is_some_and(|s|s==seq)).map(|a|a.info().0)
-    }
-    pub(crate) fn can_assign(action:Action,shortcut:&str)->bool{
-        Binding::parse(serde_json::json!({"key":shortcut,"command":action.local_id()})).is_some()
-    }
-    pub(crate) fn assign(&mut self,action:Action,shortcut:Option<&str>)->bool{
-        if shortcut.is_some_and(|s|!Self::can_assign(action,s)){return false;}
-        let mut entries:Vec<_>=self.rules.iter()
-            .filter(|rule|rule.source["command"]!=action.local_id()).map(|r|r.source.clone()).collect();
-        if let Some(s)=shortcut{
-            entries.push(serde_json::json!({"key":s,"command":action.local_id()}));
-        }
-        *self=Self::compile(entries);
-        true
-    }
-}
-

@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const features = ['quickInput'];
-const send = (f, { key, revision }, event, data = {}) => f.send({ op: 'quickInput', key, revision, event, ...data });
+const send = (f, { key, revision }, event, data = {}) =>
+    f.send({ op: 'quickInput', key, revision, event, ...data });
 
 module.exports = createFixture => {
     test('quick input selects multiple original objects and omits private payloads', async t => {
@@ -10,7 +11,12 @@ module.exports = createFixture => {
         f.extension(async (v, assert) => {
             const seen = [];
             const a = { label: 'One', detail: 'Details', picked: true, extra: 'private metadata' };
-            const b = { label: 'Two', alwaysShow: true, description: 'Subtitle', iconPath: new v.ThemeIcon('file') };
+            const b = {
+                label: 'Two',
+                alwaysShow: true,
+                description: 'Subtitle',
+                iconPath: new v.ThemeIcon('file')
+            };
             const selected = await v.window.showQuickPick(
                 [{ label: 'Group', kind: v.QuickPickItemKind.Separator }, a, b],
                 {
@@ -61,7 +67,8 @@ module.exports = createFixture => {
                 valueSelection: [2, 5],
                 validateInput: async value => {
                     if (value === '😀one') await new Promise(resolve => setTimeout(resolve, 220));
-                    if (value === 'two') return { message: 'Short', severity: v.InputBoxValidationSeverity.Warning };
+                    if (value === 'two')
+                        return { message: 'Short', severity: v.InputBoxValidationSeverity.Warning };
                     return 'Try again ' + value;
                 }
             });
@@ -206,4 +213,3 @@ module.exports = createFixture => {
         await f.take('ready');
     });
 };
-

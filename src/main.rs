@@ -21,6 +21,7 @@ mod extensions;
 mod icons;
 mod import;
 mod intelligence;
+mod language_ui;
 #[cfg(test)]
 mod intelligence_tests;
 mod keymap;
@@ -206,6 +207,7 @@ struct Find {
 }
 #[derive(Default)]
 struct Suggest {
+    details:bool,
     items: Vec<lsp::Completion>,
     is_snippet: bool,
     selected: usize,
@@ -887,7 +889,7 @@ impl App {
             self.autostart(ctx);
         }
         self.poll_language();
-        if ctx.current_pass_index()==0 {self.poll_debug(ctx);}
+        self.poll_debug(ctx);
         if ctx.current_pass_index() == 0 {
             self.keyboard(ctx);
         }

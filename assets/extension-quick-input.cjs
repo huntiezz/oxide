@@ -11,17 +11,19 @@ const icon = value => {
     return typeof id === 'string' && /^[a-z0-9~-]{1,70}$/.test(id) ? id : '';
 };
 const buttons = list =>
-    Array.from(list || []).slice(0, 16).map(button => ({
-        icon: icon(button?.iconPath),
-        tooltip: text(button?.tooltip, 280),
-        location: [1, 2, 3].includes(button?.location) ? button.location : 1,
-        checked: button?.toggle ? !!button.toggle.checked : null
-    }));
+    Array.from(list || [])
+        .slice(0, 16)
+        .map(button => ({
+            icon: icon(button?.iconPath),
+            tooltip: text(button?.tooltip, 280),
+            location: [1, 2, 3].includes(button?.location) ? button.location : 1,
+            checked: button?.toggle ? !!button.toggle.checked : null
+        }));
 function rows(items) {
     if (items.length > 20000) throw new RangeError('Quick pick exceeds 20,000 items');
     let bytes = 0;
     return items.map(item => {
-        const row = { label: text(typeof item === 'string' ? item : item?.label ?? item?.title) };
+        const row = { label: text(typeof item === 'string' ? item : (item?.label ?? item?.title)) };
         if (item?.kind === -1) row.separator = true;
         if (item?.alwaysShow) row.alwaysShow = true;
         if (item?.description) row.description = text(item.description);
@@ -69,7 +71,10 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
                   }
                 : { validationMessage: undefined, valueSelection: undefined, password: false })
         };
-        let session, pending, disposed = false, revision = 0;
+        let session,
+            pending,
+            disposed = false,
+            revision = 0;
         const names = ['Accept', 'Hide', 'ChangeValue', 'TriggerButton'];
         if (kind === 'pick') names.push('ChangeActive', 'ChangeSelection', 'TriggerItemButton');
         for (const name of names) {
@@ -232,8 +237,12 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
                 if (disposed || session || !running()) return;
                 const previous = current;
                 const own = {
-                    key: nextKey(), receive: req => runAs(extension, () => receive(req)), control,
-                    get revision() { return revision; }
+                    key: nextKey(),
+                    receive: req => runAs(extension, () => receive(req)),
+                    control,
+                    get revision() {
+                        return revision;
+                    }
                 };
                 session = current = own;
                 previous?.control.hide();
@@ -267,7 +276,10 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
         if (!running() || token?.isCancellationRequested) return Promise.resolve(undefined);
         return new Promise((resolve, reject) => {
             const input = create(kind);
-            let finished = false, cancellation, timer, epoch = 0;
+            let finished = false,
+                cancellation,
+                timer,
+                epoch = 0;
             function done(value, error) {
                 if (finished) return;
                 finished = true;
@@ -317,7 +329,9 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
                     });
                     if (typeof items?.then === 'function') {
                         input.busy = true;
-                        Promise.resolve(items).then(load).catch(error => done(undefined, error));
+                        Promise.resolve(items)
+                            .then(load)
+                            .catch(error => done(undefined, error));
                     } else load(items);
                 } else {
                     input.password = !!options.password;
@@ -357,8 +371,14 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
             if (req.op === 'reply') {
                 if (req.value == null) current.control.hide();
                 else {
-                    const value = current.control.canSelectMany && !Array.isArray(req.value) ? [req.value] : req.value;
-                    current.receive({ ...req, value, revision: req.revision ?? current.revision, event: 'accept' });
+                    const value =
+                        current.control.canSelectMany && !Array.isArray(req.value) ? [req.value] : req.value;
+                    current.receive({
+                        ...req,
+                        value,
+                        revision: req.revision ?? current.revision,
+                        event: 'accept'
+                    });
                 }
             } else current.receive(req);
             return true;
@@ -368,4 +388,3 @@ module.exports = ({ send, failure, EventEmitter, owner, runAs }, nextKey, runnin
         }
     };
 };
-

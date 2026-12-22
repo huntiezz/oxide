@@ -157,7 +157,9 @@ module.exports = createFixture => {
     test('native terminal lifecycle serializes operations and waits for close without reading output', async t => {
         const f = createFixture(t);
         f.extension(async (v, assert) => {
-            const w = v.window, states = [], dimensions = [];
+            const w = v.window,
+                states = [],
+                dimensions = [];
             w.onDidChangeTerminalDimensions(e => {
                 assert.equal(e.terminal, term);
                 assert.deepEqual(e.terminal.dimensions, e.dimensions);
@@ -183,7 +185,10 @@ module.exports = createFixture => {
             assert.equal(w.activeTerminal, term);
             assert.deepEqual(w.terminals, [term]);
             assert.equal(await closing, term);
-            assert.deepEqual(dimensions, [{ columns: 96, rows: 24 }, { columns: 114, rows: 31 }]);
+            assert.deepEqual(dimensions, [
+                { columns: 96, rows: 24 },
+                { columns: 114, rows: 31 }
+            ]);
             assert.equal(term.exitStatus.code, 9);
             assert.equal(term.exitStatus.reason, v.TerminalExitReason.Process);
             assert.deepEqual(w.terminals, []);
@@ -226,14 +231,16 @@ module.exports = createFixture => {
         f.extension(async (v, assert) => {
             const trace = [];
             v.window.onDidOpenTerminal(t => trace.push('open ' + t.name));
-            const closed = new Promise(resolve => v.window.onDidCloseTerminal(t => {
-                trace.push('exit ' + t.exitStatus.code);
-                resolve();
-            }));
+            const closed = new Promise(resolve =>
+                v.window.onDidCloseTerminal(t => {
+                    trace.push('exit ' + t.exitStatus.code);
+                    resolve();
+                })
+            );
             const terminal = v.window.createTerminal({ name: 'short' });
             await closed;
             assert.equal(await terminal.processId, 321);
-            assert.deepEqual(trace,['open short','exit 0']);
+            assert.deepEqual(trace, ['open short', 'exit 0']);
         });
         f.start(f.doc, features);
         const { id, key } = await f.take('terminal');
@@ -248,11 +255,16 @@ module.exports = createFixture => {
         fs.mkdirSync(tools, { recursive: true });
         f.extension(async (v, assert) => {
             const second = v.workspace.workspaceFolders[1];
-            const task = new v.Task({ type: 'sample' }, second, 'dry run', 'fixture',
-                new v.ProcessExecution('fixture-tool', [], { cwd: 'tools' }));
+            const task = new v.Task(
+                { type: 'sample' },
+                second,
+                'dry run',
+                'fixture',
+                new v.ProcessExecution('fixture-tool', [], { cwd: 'tools' })
+            );
             await assert.rejects(v.tasks.executeTask(task), v.CancellationError);
         });
-        f.start(f.doc, [...features, 'workspaceFolders'], { folders: [{path:f.root}, {path:remote}] });
+        f.start(f.doc, [...features, 'workspaceFolders'], { folders: [{ path: f.root }, { path: remote }] });
         const request = await f.take('taskApproval');
         assert.equal(request.cwd, fs.realpathSync(tools));
         f.reply(request, false);
@@ -280,7 +292,10 @@ module.exports = createFixture => {
                 const [item] = await v.commands.executeCommand('oxide.executeTerminalLinkProvider', context);
                 assert.equal(await v.commands.executeCommand('oxide.openTerminalLink', item), 4);
                 link.dispose();
-                assert.deepEqual(await v.commands.executeCommand('oxide.executeTerminalLinkProvider', context), []);
+                assert.deepEqual(
+                    await v.commands.executeCommand('oxide.executeTerminalLinkProvider', context),
+                    []
+                );
                 v.commands.registerCommand('dispose-terminal', async () => {
                     const closed = new Promise(r => w.onDidCloseTerminal(r));
                     w.activeTerminal.dispose();

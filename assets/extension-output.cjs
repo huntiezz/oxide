@@ -4,19 +4,42 @@
 const { formatWithOptions } = require('node:util');
 const LIMIT = 131072;
 const LEVELS = ['', 'trace', 'debug', 'info', 'warn', 'error'];
-const wellFormed = value => value.toWellFormed ? value.toWellFormed() : value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
-const clean = value => wellFormed(String(value ?? '').replace(/\p{Cc}/gu, ' ').trim().slice(0, 180));
+const wellFormed = value =>
+    value.toWellFormed ? value.toWellFormed() : value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+const clean = value =>
+    wellFormed(
+        String(value ?? '')
+            .replace(/\p{Cc}/gu, ' ')
+            .trim()
+            .slice(0, 180)
+    );
 
 module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick }, builtins) => {
-    const channels = new Map(), handles = new WeakMap(), history = [];
-    let next = 0, watching, started = false, logLevel = 3, listener, debug, consoleLog;
+    const channels = new Map(),
+        handles = new WeakMap(),
+        history = [];
+    let next = 0,
+        watching,
+        started = false,
+        logLevel = 3,
+        listener,
+        debug,
+        consoleLog;
     const native = () => started && supports('output');
     function register(entry) {
-        if (native()) send('output', {
-            id: entry.id, action: 'add', name: entry.name, extension: entry.extension,
-            debug: entry.role === 'debug', log: entry.log, language: entry.language, level: entry.level,
-            terminal: entry.role === 'terminal', writable: !!entry.terminal?.input
-        });
+        if (native())
+            send('output', {
+                id: entry.id,
+                action: 'add',
+                name: entry.name,
+                extension: entry.extension,
+                debug: entry.role === 'debug',
+                log: entry.log,
+                language: entry.language,
+                level: entry.level,
+                terminal: entry.role === 'terminal',
+                writable: !!entry.terminal?.input
+            });
     }
     // Avoid re-copying the entire history for every short append. A large
     // channel retains only a few dozen chunks between native snapshots.
@@ -57,7 +80,11 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
     }
     function flush(entry) {
         if (entry === watching) {
-            send('output', { id: entry.id, action: entry.reset ? 'reset' : 'append', text: entry.reset ? snapshot(entry) : entry.pending });
+            send('output', {
+                id: entry.id,
+                action: entry.reset ? 'reset' : 'append',
+                text: entry.reset ? snapshot(entry) : entry.pending
+            });
         }
         dropPending(entry);
     }
@@ -80,27 +107,44 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
         if (!label || typeof name !== 'string') throw new TypeError('Expected an output channel name');
         if (channels.size >= 256) throw new RangeError('Too many open output channels');
         const entry = {
-            id: ++next, name: label, extension: clean(owner()), role,
+            id: ++next,
+            name: label,
+            extension: clean(owner()),
+            role,
             language: typeof options === 'string' ? clean(options) : 'log',
-            log: options?.log === true, level: logLevel, levelChanged: new EventEmitter(),
-            chunks: [], length: 0, pending: '', reset: false, timer: undefined, override: false, terminal
+            log: options?.log === true,
+            level: logLevel,
+            levelChanged: new EventEmitter(),
+            chunks: [],
+            length: 0,
+            pending: '',
+            reset: false,
+            timer: undefined,
+            override: false,
+            terminal
         };
         channels.set(entry.id, entry);
         const append = value => write(entry, false, value);
         const appendLine = value => append(String(value) + '\n');
         const channel = {
             name: label,
-            append, appendLine,
+            append,
+            appendLine,
             clear: () => write(entry, true, ''),
             replace: value => write(entry, true, value),
-            get logLevel() { return entry.level; },
+            get logLevel() {
+                return entry.level;
+            },
             onDidChangeLogLevel: entry.levelChanged.event,
             show(columnOrPreserveFocus, preserveFocus) {
                 if (!channels.has(entry.id)) return;
-                if (native()) send('output', {
-                    action: 'show', id: entry.id,
-                    preserveFocus: typeof columnOrPreserveFocus === 'boolean' ? columnOrPreserveFocus : !!preserveFocus
-                });
+                if (native())
+                    send('output', {
+                        action: 'show',
+                        id: entry.id,
+                        preserveFocus:
+                            typeof columnOrPreserveFocus === 'boolean' ? columnOrPreserveFocus : !!preserveFocus
+                    });
                 else message('info', entry.name + '\n' + snapshot(entry).slice(-3500));
             },
             hide() {
@@ -120,7 +164,10 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
             if (!index) continue;
             channel[method] = (...args) => {
                 if (!entry.level || index < entry.level) return;
-                const line = formatWithOptions({ colors: false, depth: 3, maxStringLength: LIMIT, maxArrayLength: 100 }, ...args);
+                const line = formatWithOptions(
+                    { colors: false, depth: 3, maxStringLength: LIMIT, maxArrayLength: 100 },
+                    ...args
+                );
                 appendLine(new Date().toISOString() + ' [' + method + '] ' + line);
             };
         }
@@ -139,7 +186,8 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
         while (history.length > 8) history.shift().channel.dispose();
     }
     async function choose() {
-        const choices = [...channels.values()].filter(entry => entry.role !== 'debug')
+        const choices = [...channels.values()]
+            .filter(entry => entry.role !== 'debug')
             .map(entry => ({ label: entry.name, description: entry.extension, entry }));
         if (choices.length === 0) return message('info', 'No extension output channels are open.');
         (await pick(choices, { title: 'Show Output Channel' }))?.entry.channel.show();
@@ -148,12 +196,23 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
     builtins.set('workbench.action.output.clearOutput', () => watching?.channel.clear());
     async function evaluate(req) {
         const session = debug?.activeDebugSession;
-        if (!session || session.id !== req.session || watching?.role !== 'debug' ||
-            typeof req.expression !== 'string' || req.expression.length > 65536 || !req.expression.trim()) return;
+        if (
+            !session ||
+            session.id !== req.session ||
+            watching?.role !== 'debug' ||
+            typeof req.expression !== 'string' ||
+            req.expression.length > 65536 ||
+            !req.expression.trim()
+        )
+            return;
         const frameId = debug.activeStackItem?.frameId;
         consoleLog.appendLine('> ' + req.expression);
         try {
-            const response = await session.customRequest('evaluate', { context: 'repl', expression: req.expression, frameId });
+            const response = await session.customRequest('evaluate', {
+                context: 'repl',
+                expression: req.expression,
+                frameId
+            });
             if (response?.result !== undefined) consoleLog.appendLine(response.result);
         } catch (error) {
             consoleLog.appendLine('Evaluation failed: ' + (error?.message || String(error)));
@@ -165,17 +224,28 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
         if (req.action === 'watch') return watch(entry);
         if (!entry || entry !== watching) return;
         if (req.action === 'clear') entry.channel.clear();
-        if (req.action === 'level' && entry.log && (req.level === null || (Number.isInteger(req.level) && req.level >= 0 && req.level < LEVELS.length))) {
+        if (
+            req.action === 'level' &&
+            entry.log &&
+            (req.level === null || (Number.isInteger(req.level) && req.level >= 0 && req.level < LEVELS.length))
+        ) {
             entry.override = req.level !== null;
             level(entry, req.level ?? logLevel);
         }
         if (req.action === 'evaluate') return evaluate(req);
         if (entry.role === 'terminal' && entry.terminal) {
-            if (req.action === 'terminalInput' && typeof req.text === 'string' &&
-                req.text.length <= 65536 && !/[\p{Cc}]/u.test(req.text)) {
+            if (
+                req.action === 'terminalInput' &&
+                typeof req.text === 'string' &&
+                req.text.length <= 65536 &&
+                !/[\p{Cc}]/u.test(req.text)
+            ) {
                 return entry.terminal.input?.(req.text);
             }
-            if (req.action === 'terminalSize' && [req.rows,req.columns].every(n => Number.isInteger(n) && n > 0 && n < 65536)) {
+            if (
+                req.action === 'terminalSize' &&
+                [req.rows, req.columns].every(n => Number.isInteger(n) && n > 0 && n < 65536)
+            ) {
                 return entry.terminal.resize?.(Object.freeze({ columns: req.columns, rows: req.rows }));
             }
         }
@@ -189,7 +259,8 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
             entry.name = clean(name);
             if (native()) send('output', { action: 'rename', id: entry.id, name: entry.name });
         },
-        archive, receive,
+        archive,
+        receive,
         commands() {
             if (!native() || ![...channels.values()].some(e => e.role !== 'debug')) return [];
             return [['workbench.action.output.show', 'Output: Show Extension Output Channel']];
@@ -204,9 +275,14 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
                 logLevel = value;
                 for (const entry of channels.values()) if (!entry.override) level(entry, value);
             });
-            if (native()) service.onDidChangeActiveDebugSession(session => {
-                send('output', { action: 'session', session: session?.id || null, name: clean(session?.name) });
-            });
+            if (native())
+                service.onDidChangeActiveDebugSession(session => {
+                    send('output', {
+                        action: 'session',
+                        session: session?.id || null,
+                        name: clean(session?.name)
+                    });
+                });
         },
         dispose() {
             listener?.dispose();
@@ -216,4 +292,3 @@ module.exports = ({ send, supports, owner, EventEmitter, message, changed, pick 
         }
     };
 };
-

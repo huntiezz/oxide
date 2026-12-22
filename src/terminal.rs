@@ -311,7 +311,13 @@ impl Session {
         let label = task.as_deref().unwrap_or(name).chars().take(42).collect();
         Self::launch(ctx, size, dir, label, shell(task.as_deref()))
     }
-    fn launch(ctx:Context,size:PtySize,dir:PathBuf,label:String,command:CommandBuilder) -> Self {
+    fn launch(
+        ctx: Context,
+        size: PtySize,
+        dir: PathBuf,
+        label: String,
+        command: CommandBuilder,
+    ) -> Self {
         let (input, editor) = mpsc::channel();
         let (sizes, resize) = mpsc::channel();
         let shared = Arc::new(Mutex::new(State {
@@ -335,7 +341,7 @@ impl Session {
             ctx.request_repaint();
         });
         Self {
-            extension_id:None,
+            extension_id: None,
             label,
             shared,
             input,
@@ -359,7 +365,8 @@ impl Session {
     fn refresh(&mut self, ctx: &Context) {
         // Contention with the parser never delays an editor frame.
         if let Ok(mut state) = self.shared.try_lock() {
-            if state.dirty || self.view.colors != Some((colors().terminal_bg, colors().terminal_fg)) {
+            if state.dirty || self.view.colors != Some((colors().terminal_bg, colors().terminal_fg))
+            {
                 self.view.update(state.parser.screen());
                 state.dirty = false;
             }
@@ -522,57 +529,96 @@ impl TerminalPanel {
         self.focus_next = true;
     }
 
-    pub fn start_extension(&mut self,ctx:&Context, id:String, label:String, cwd:PathBuf, command:Option<(PathBuf,Vec<String>)>)->bool {
-        if self.sessions.len()>=64 || self.extension_tab(&id).is_some() {return false;}
-        let size=self.sessions.get(self.active).map_or(
-            PtySize{rows:24,cols:100,pixel_width:8,pixel_height:18},|t|t.size);
-        let cmd=if let Some((exe,args))=command {
-            let mut cmd=CommandBuilder::new(exe);
+    pub fn start_extension(
+        &mut self,
+        ctx: &Context,
+        id: String,
+        label: String,
+        cwd: PathBuf,
+        command: Option<(PathBuf, Vec<String>)>,
+    ) -> bool {
+        if self.sessions.len() >= 64 || self.extension_tab(&id).is_some() {
+            return false;
+        }
+        let size = self.sessions.get(self.active).map_or(
+            PtySize {
+                rows: 24,
+                cols: 100,
+                pixel_width: 8,
+                pixel_height: 18,
+            },
+            |t| t.size,
+        );
+        let cmd = if let Some((exe, args)) = command {
+            let mut cmd = CommandBuilder::new(exe);
             cmd.args(args);
             cmd
-        }else{shell(None)};
-        let mut session=Session::launch(ctx.clone(),size,cwd,label,cmd);
-        session.extension_id=Some(id);
+        } else {
+            shell(None)
+        };
+        let mut session = Session::launch(ctx.clone(), size, cwd, label, cmd);
+        session.extension_id = Some(id);
         self.sessions.push(session);
         true
     }
-    pub fn extension_tab(&self,id:&str)->Option<usize>{
-        self.sessions.iter().position(|tab|tab.extension_id.as_deref()==Some(id))
+    pub fn extension_tab(&self, id: &str) -> Option<usize> {
+        self.sessions
+            .iter()
+            .position(|tab| tab.extension_id.as_deref() == Some(id))
     }
-    pub fn extension_child(&self,id:&str)->Option<Option<u32>>{
-        let session=self.sessions.get(self.extension_tab(id)?)?;
+    pub fn extension_child(&self, id: &str) -> Option<Option<u32>> {
+        let session = self.sessions.get(self.extension_tab(id)?)?;
         session.shared.try_lock().ok()?.child_pid
     }
-    pub fn active_extension(&self)->Option<(&str,u16,u16)>{
-        let session=self.sessions.get(self.active)?;
-        Some((session.extension_id.as_deref()?,session.size.cols,session.size.rows))
+    pub fn active_extension(&self) -> Option<(&str, u16, u16)> {
+        let session = self.sessions.get(self.active)?;
+        Some((
+            session.extension_id.as_deref()?,
+            session.size.cols,
+            session.size.rows,
+        ))
     }
-    pub fn show_extension(&mut self,n:usize,focus:bool){
-        self.active=n;
-        if focus {self.focus();}
+    pub fn show_extension(&mut self, n: usize, focus: bool) {
+        self.active = n;
+        if focus {
+            self.focus();
+        }
     }
-    pub fn is_active(&self,n:usize)->bool { self.active==n }
-    pub fn send_extension(&mut self,n:usize,mut text:String,newline:bool) {
-        if newline {text.push('\r');}
+    pub fn is_active(&self, n: usize) -> bool {
+        self.active == n
+    }
+    pub fn send_extension(&mut self, n: usize, mut text: String, newline: bool) {
+        if newline {
+            text.push('\r');
+        }
         self.sessions[n].write(text.into_bytes());
     }
-    pub fn dispose_extension(&mut self,n:usize)->bool{
+    pub fn dispose_extension(&mut self, n: usize) -> bool {
         self.sessions.remove(n);
-        if self.active>n {self.active-=1;}
-        self.active=self.active.min(self.sessions.len().saturating_sub(1));
+        if self.active > n {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.sessions.len().saturating_sub(1));
         self.sessions.is_empty()
     }
     pub fn detach_extensions(&mut self) {
         self.closed.clear();
-        for session in &mut self.sessions { session.extension_id=None; }
+        for session in &mut self.sessions {
+            session.extension_id = None;
+        }
     }
-    pub fn extension_exits(&mut self)->Vec<(String,Option<u32>)>{
-        let mut exits:Vec<_>=self.closed.drain(..).map(|id|(id,None)).collect();
+    pub fn extension_exits(&mut self) -> Vec<(String, Option<u32>)> {
+        let mut exits: Vec<_> = self.closed.drain(..).map(|id| (id, None)).collect();
         for tab in &mut self.sessions {
-            if tab.extension_id.is_some() && let Ok(state)=tab.shared.try_lock()
-                && let Some(s)=state.exit.as_deref() && let Some(id)=tab.extension_id.take() {
-                let code=s.strip_prefix("Process exited with code ").and_then(|n|n.parse().ok());
-                exits.push((id,code));
+            if tab.extension_id.is_some()
+                && let Ok(state) = tab.shared.try_lock()
+                && let Some(s) = state.exit.as_deref()
+                && let Some(id) = tab.extension_id.take()
+            {
+                let code = s
+                    .strip_prefix("Process exited with code ")
+                    .and_then(|n| n.parse().ok());
+                exits.push((id, code));
             }
         }
         exits
@@ -734,7 +780,9 @@ impl TerminalPanel {
             }
         });
         if restart || kill {
-            if let Some(id)=self.sessions.remove(self.active).extension_id { self.closed.push(id); }
+            if let Some(id) = self.sessions.remove(self.active).extension_id {
+                self.closed.push(id);
+            }
             self.active = self.active.saturating_sub(1);
         }
         if restart || create {
@@ -797,7 +845,11 @@ impl Session {
         } else if let Some((r, c)) = self.view.cursor {
             let pos = at(r, c.min(self.size.cols - 1));
             if focused {
-                painter.rect_filled(Rect::from_min_size(pos, vec2(2., cell.y)), 0., colors().terminal_fg);
+                painter.rect_filled(
+                    Rect::from_min_size(pos, vec2(2., cell.y)),
+                    0.,
+                    colors().terminal_fg,
+                );
             } else {
                 painter.rect_stroke(
                     Rect::from_min_size(pos, cell),
@@ -816,6 +868,57 @@ impl Session {
                 Color32::LIGHT_BLUE,
             );
         }
+    }
+}
+
+impl TerminalPanel {
+    pub(crate) fn new_shell(&mut self, ctx: &Context, cwd: &Path) {
+        if self.sessions.len() >= 64 {
+            return;
+        }
+        let size = self.sessions.get(self.active).map_or(
+            PtySize {
+                rows: 24,
+                cols: 100,
+                pixel_width: 8,
+                pixel_height: 18,
+            },
+            |t| t.size,
+        );
+        self.active = self.sessions.len();
+        self.sessions
+            .push(Session::start(ctx.clone(), size, cwd.to_owned(), None));
+        self.focus();
+    }
+    pub(crate) fn pick_session(&mut self, ui: &mut egui::Ui) {
+        let Some(current) = self.sessions.get(self.active) else {
+            return;
+        };
+        let name = current.label.chars().take(24).collect::<String>();
+        ui.menu_button(format!("{}  {name}", crate::icons::TERMINAL), |ui| {
+            ui.set_min_width(160.);
+            for (ix, session) in self.sessions.iter().enumerate() {
+                if ui
+                    .selectable_label(ix == self.active, format!("{}  {}", ix + 1, session.label))
+                    .clicked()
+                {
+                    self.active = ix;
+                    self.focus_next = true;
+                    ui.close();
+                }
+            }
+        });
+    }
+    pub(crate) fn kill_active(&mut self) -> bool {
+        if self.active < self.sessions.len() {
+            let session = self.sessions.remove(self.active);
+            if let Some(id) = session.extension_id {
+                self.closed.push(id);
+            }
+            self.active = self.active.saturating_sub(1);
+            self.focus();
+        }
+        self.sessions.is_empty()
     }
 }
 
@@ -903,37 +1006,3 @@ mod tests {
         assert_eq!(shell.get_argv()[0], "/bin/sh");
     }
 }
-
-impl TerminalPanel {
-    pub(crate) fn new_shell(&mut self,ctx:&Context,cwd:&Path){
-        if self.sessions.len()>=64{return;}
-        let size=self.sessions.get(self.active).map_or(
-            PtySize{rows:24,cols:100,pixel_width:8,pixel_height:18},|t|t.size);
-        self.active=self.sessions.len();
-        self.sessions.push(Session::start(ctx.clone(),size,cwd.to_owned(),None));
-        self.focus();
-    }
-    pub(crate) fn pick_session(&mut self,ui:&mut egui::Ui){
-        let Some(current)=self.sessions.get(self.active) else{return;};
-        let name=current.label.chars().take(24).collect::<String>();
-        ui.menu_button(format!("{}  {name}",crate::icons::TERMINAL),|ui|{
-            ui.set_min_width(160.);
-            for (ix,session) in self.sessions.iter().enumerate(){
-                if ui.selectable_label(ix==self.active,format!("{}  {}",ix+1,session.label)).clicked(){
-                    self.active=ix;self.focus_next=true;
-                    ui.close();
-                }
-            }
-        });
-    }
-    pub(crate) fn kill_active(&mut self)->bool{
-        if self.active<self.sessions.len(){
-            let session=self.sessions.remove(self.active);
-            if let Some(id)=session.extension_id{self.closed.push(id);}
-            self.active=self.active.saturating_sub(1);
-            self.focus();
-        }
-        self.sessions.is_empty()
-    }
-}
-

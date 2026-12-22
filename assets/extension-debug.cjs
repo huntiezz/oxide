@@ -167,7 +167,8 @@ function createDebug(host, window, workspace, builtins, parseSettings) {
             return [...breakpoints.values()];
         },
         activeDebugConsole: { append: consoleOutput.append, appendLine: consoleOutput.appendLine },
-        registerDebugConfigurationProvider: (type, p, triggerKind = 1) => register(providers, type, p, triggerKind),
+        registerDebugConfigurationProvider: (type, p, triggerKind = 1) =>
+            register(providers, type, p, triggerKind),
         registerDebugAdapterDescriptorFactory: (type, p) => register(descriptors, type, p),
         registerDebugAdapterTrackerFactory: (type, p) => register(trackers, type, p),
         startDebugging,
@@ -295,7 +296,13 @@ function createDebug(host, window, workspace, builtins, parseSettings) {
         record.protocolBreakpoints = updated;
     }
     function createSession(folder, config, parent) {
-        const record = { pending: new Map(), protocolBreakpoints: new Map(), files: [], trackers: [], sequence: 0 };
+        const record = {
+            pending: new Map(),
+            protocolBreakpoints: new Map(),
+            files: [],
+            trackers: [],
+            sequence: 0
+        };
         const session = (record.session = {
             id: randomUUID(),
             type: config.type,
@@ -808,7 +815,11 @@ function createScm(host, window, workspace, builtins) {
     }
     const invoke = command => host.invoke(command.command, ...(command.arguments || []));
     async function show() {
-        const choices = [...sources].map(entry => ({ label: entry.source.label, description: entry.owner, entry }));
+        const choices = [...sources].map(entry => ({
+            label: entry.source.label,
+            description: entry.owner,
+            entry
+        }));
         const selected = choices.length === 1 ? choices[0] : await host.pick(choices, { title: 'Source Control' });
         if (!selected) return;
         const { source, groups } = selected.entry,
@@ -888,7 +899,8 @@ function createComments(host, window, workspace, builtins) {
             label,
             createCommentThread(uri, range, comments) {
                 if (!controllers.has(entry)) throw new Error('Comment controller disposed');
-                if (!uri?.scheme || !Array.isArray(comments)) throw new TypeError('Expected URI and comment array');
+                if (!uri?.scheme || !Array.isArray(comments))
+                    throw new TypeError('Expected URI and comment array');
                 const thread = {
                     uri,
                     range,
@@ -973,7 +985,12 @@ function createComments(host, window, workspace, builtins) {
                 );
                 const ranges = Array.isArray(result) ? result : result?.ranges;
                 if (ranges?.some(r => r.start.line <= selection.start.line && r.end.line >= selection.end.line))
-                    rows.push({ label: entry.controller.label, description: 'Selection', entry, range: selection });
+                    rows.push({
+                        label: entry.controller.label,
+                        description: 'Selection',
+                        entry,
+                        range: selection
+                    });
                 if (result?.enableFileComments)
                     rows.push({ label: entry.controller.label, description: 'File', entry });
             }
@@ -1032,14 +1049,16 @@ function createComments(host, window, workspace, builtins) {
             for (const reaction of comment.reactions || [])
                 options.push({
                     label: reaction.label,
-                    description: (reaction.authorHasReacted ? 'Remove reaction' : 'React') + ' · ' + reaction.count,
+                    description:
+                        (reaction.authorHasReacted ? 'Remove reaction' : 'React') + ' · ' + reaction.count,
                     reaction
                 });
         }
         if (!options.length) return host.message('info', body(comment));
         const action = await host.pick(options, { title: comment.author?.name, placeHolder: text });
         if (!action || !threads.has(thread) || !thread.comments.includes(comment)) return;
-        if (action.reaction) return host.runAs(owner, () => controller.reactionHandler?.(comment, action.reaction));
+        if (action.reaction)
+            return host.runAs(owner, () => controller.reactionHandler?.(comment, action.reaction));
         if (editing) {
             if (typeof comment.body === 'string') comment.body = text;
             else comment.body = new MarkdownString(text);

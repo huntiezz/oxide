@@ -567,6 +567,51 @@ fn manual_completion_during_service_startup_does_not_depend_on_quick_suggestions
 }
 
 #[test]
+fn user_folds_chords_and_navigation_use_the_actual_editor_focus() {
+    let mut editor = Editor::new("ranges.txt");
+    let text = "line 1\nline 2\nline 3\nline 4\nroot\n    child\nother\n    child";
+    editor.frame(vec![Event::Paste(text.into())]);
+    editor.app.doc_mut().b.select(0, 21);
+    let command = Modifiers::COMMAND;
+    let row = |editor: &Editor| {
+        editor
+            .app
+            .doc()
+            .b
+            .row_col(editor.app.doc().b.primary().head)
+            .0
+    };
+    editor.press(Key::K, command);
+    editor.press(Key::Comma, command);
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(row(&editor), 3);
+    editor.press(Key::ArrowUp, Modifiers::NONE);
+    editor.press(Key::K, command);
+    editor.press(Key::Period, command);
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(row(&editor), 1);
+    editor.command("Go to Next Folding Range");
+    assert_eq!(row(&editor), 4);
+    editor.press(Key::K, command);
+    editor.press(Key::Minus, command);
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(row(&editor), 5);
+    editor.command("Go to Parent Fold");
+    assert_eq!(row(&editor), 4);
+    editor.command("Go to Next Folding Range");
+    assert_eq!(row(&editor), 6);
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    assert_ne!(row(&editor), 7);
+    editor.app.doc_mut().go(4, 0);
+    editor.press(Key::K, command);
+    editor.press(Key::Equals, command);
+    editor.command("Go to Next Folding Range");
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(row(&editor), 7);
+    assert_eq!(editor.app.doc().b.text(), text);
+}
+
+#[test]
 fn language_mode_chord_and_fold_shortcuts_leave_the_buffer_unchanged() {
     let mut editor = Editor::new("shortcuts.txt");
     let text = "root\n    child\nother";

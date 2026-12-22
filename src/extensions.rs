@@ -1,20 +1,20 @@
 //! Native extension manager. Manifest reads and package I/O are separate from
 //! executing code. The optional child only sees explicitly enabled packages.
 use super::*;
-#[path = "extension_documents.rs"]
-mod documents;
+#[path = "market_state.rs"]
+mod browser;
 #[path = "extension_controls.rs"]
 mod controls;
-#[path="market_state.rs"]
-mod browser;
-#[path = "extension_prompt.rs"]
-mod prompt;
+#[path = "extension_documents.rs"]
+mod documents;
 #[path = "extension_output.rs"]
 mod output;
-pub use prompt::codicon;
+#[path = "extension_prompt.rs"]
+mod prompt;
 pub use browser::Tab;
 use documents::Payload;
 use packages::Package;
+pub use prompt::codicon;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -29,7 +29,7 @@ pub fn use_node(p: &Package) -> bool {
 }
 const LIMIT: usize = 2 * 1024 * 1024;
 type Reply = Result<(Vec<Package>, String), String>;
-type SearchResult = Result<marketplace::Page,String>;
+type SearchResult = Result<marketplace::Page, String>;
 type SyncKey = (PathBuf, u64, usize, usize, bool);
 
 pub enum Decision {
@@ -45,7 +45,7 @@ pub struct Manager {
     controls: controls::State,
     pub query: String,
     pub selected: Option<String>,
-    pub browser:browser::Browser,
+    pub browser: browser::Browser,
     pub focus: bool,
     pub decision: Option<Decision>,
     prompt: Option<prompt::Prompt>,
@@ -56,13 +56,13 @@ pub struct Manager {
     pub searched: Option<String>,
     pub has_more: bool,
     pub total: usize,
-    next_page:Option<usize>,
+    next_page: Option<usize>,
     pub hint: String,
     pub status: String,
     job: Option<Receiver<Reply>>,
     search: Option<Receiver<SearchResult>>,
     image_jobs: Vec<Receiver<(String, ColorImage)>>,
-    icon_generation:std::sync::Arc<()>,
+    icon_generation: std::sync::Arc<()>,
     started: bool,
     failed: bool,
     commands: Vec<(String, String)>,
@@ -80,8 +80,18 @@ struct Host {
 }
 impl Host {
     #[cfg(test)]
-    fn start(ctx:&Context,root:&Path,storage:&Path,enabled:Vec<Value>)->Result<Self,String>{
-        Self::start_workspace(ctx,&project::Workspace::single(root.to_owned(),true),storage,enabled)
+    fn start(
+        ctx: &Context,
+        root: &Path,
+        storage: &Path,
+        enabled: Vec<Value>,
+    ) -> Result<Self, String> {
+        Self::start_workspace(
+            ctx,
+            &project::Workspace::single(root.to_owned(), true),
+            storage,
+            enabled,
+        )
     }
     fn start_workspace(
         ctx: &Context,
@@ -89,29 +99,60 @@ impl Host {
         storage: &Path,
         enabled: Vec<Value>,
     ) -> Result<Self, String> {
-        let root=workspace.primary();
-        let descriptor=workspace_actions::descriptor(workspace);
+        let root = workspace.primary();
+        let descriptor = workspace_actions::descriptor(workspace);
         let node = lsp::node().ok_or("Install Node.js to run JavaScript extensions.")?;
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let file = dir.path().join("extension-host.cjs");
         fs::write(&file, BRIDGE).map_err(|e| e.to_string())?;
         for (name, source) in [
-            ("extension-output.cjs", include_str!("../assets/extension-output.cjs")),
-            ("extension-quick-input.cjs", include_str!("../assets/extension-quick-input.cjs")),
-            ("extension-testing.cjs", include_str!("../assets/extension-testing.cjs")),
-            ("extension-webview.cjs", include_str!("../assets/extension-webview.cjs")),
-            ("extension-debug.cjs", include_str!("../assets/extension-debug.cjs")),
-            ("extension-chat.cjs", include_str!("../assets/extension-chat.cjs")),
-            ("extension-tasks.cjs", include_str!("../assets/extension-tasks.cjs")),
-            ("extension-types.cjs", include_str!("../assets/extension-types.cjs")),
-            ("extension-workspace.cjs", include_str!("../assets/extension-workspace.cjs")),
-            ("extension-providers.cjs", include_str!("../assets/extension-providers.cjs")),
+            (
+                "extension-output.cjs",
+                include_str!("../assets/extension-output.cjs"),
+            ),
+            (
+                "extension-quick-input.cjs",
+                include_str!("../assets/extension-quick-input.cjs"),
+            ),
+            (
+                "extension-testing.cjs",
+                include_str!("../assets/extension-testing.cjs"),
+            ),
+            (
+                "extension-webview.cjs",
+                include_str!("../assets/extension-webview.cjs"),
+            ),
+            (
+                "extension-debug.cjs",
+                include_str!("../assets/extension-debug.cjs"),
+            ),
+            (
+                "extension-chat.cjs",
+                include_str!("../assets/extension-chat.cjs"),
+            ),
+            (
+                "extension-tasks.cjs",
+                include_str!("../assets/extension-tasks.cjs"),
+            ),
+            (
+                "extension-types.cjs",
+                include_str!("../assets/extension-types.cjs"),
+            ),
+            (
+                "extension-workspace.cjs",
+                include_str!("../assets/extension-workspace.cjs"),
+            ),
+            (
+                "extension-providers.cjs",
+                include_str!("../assets/extension-providers.cjs"),
+            ),
         ] {
             fs::write(dir.path().join(name), source).map_err(|e| e.to_string())?;
         }
-        let product=json!({"nameShort":"Oxide","nameLong":"Oxide","applicationName":"oxide",
+        let product = json!({"nameShort":"Oxide","nameLong":"Oxide","applicationName":"oxide",
             "version":"1.151.1","oxideVersion":env!("CARGO_PKG_VERSION"),"enableTelemetry":false});
-        fs::write(dir.path().join("product.json"),product.to_string()).map_err(|e|e.to_string())?;
+        fs::write(dir.path().join("product.json"), product.to_string())
+            .map_err(|e| e.to_string())?;
         let mut command = Command::new(node);
         #[cfg(windows)]
         {
@@ -184,8 +225,17 @@ impl Host {
             child: Some(child),
             dir: Some(dir),
         };
-        let shell=if cfg!(windows) {std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(||PathBuf::from(r"C:\Windows")).join("System32/WindowsPowerShell/v1.0/powershell.exe")}
-            else{std::env::var_os("SHELL").map(PathBuf::from).filter(|p|p.is_absolute()).unwrap_or_else(||PathBuf::from("/bin/sh"))};
+        let shell = if cfg!(windows) {
+            std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+                .join("System32/WindowsPowerShell/v1.0/powershell.exe")
+        } else {
+            std::env::var_os("SHELL")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| PathBuf::from("/bin/sh"))
+        };
         host.send(json!({"op":"start","extensions":enabled,"storage":storage,"root":root,"document":null,"prompts":true,
             "folders":descriptor["folders"],"workspaceFile":descriptor["workspaceFile"],
             "portable":false,"newInstall":Settings::path().is_some_and(|p|!p.exists()),"language":"en","shell":shell,
@@ -222,12 +272,31 @@ impl Drop for Host {
 }
 
 impl Manager {
+    fn host_entries(&self) -> Vec<Value> {
+        if !self.packages.iter().any(|p| p.enabled && use_node(p)) {
+            return vec![];
+        }
+        self.packages
+            .iter()
+            .filter(|p| p.enabled)
+            .map(
+                |p| json!({"dir":p.path,"id":p.id,"version":p.version,"manifestOnly":!use_node(p)}),
+            )
+            .collect()
+    }
     /// Only enabled manifests are available to the workbench. Callers must
     /// additionally check workspace trust and confirm execution with the user.
-    pub(crate) fn debugger_contributions(&self)->Vec<(PathBuf,Value)>{
-        self.packages.iter().filter(|p|p.enabled).flat_map(|p|{
-            p.debuggers.iter().cloned().map(move |d|(p.path.clone(),d))
-        }).collect()
+    pub(crate) fn debugger_contributions(&self) -> Vec<(PathBuf, Value)> {
+        self.packages
+            .iter()
+            .filter(|p| p.enabled)
+            .flat_map(|p| {
+                p.debuggers
+                    .iter()
+                    .cloned()
+                    .map(move |d| (p.path.clone(), d))
+            })
+            .collect()
     }
     pub fn enabled_dir(&self, id: &str) -> Option<PathBuf> {
         self.packages
@@ -247,34 +316,41 @@ impl Manager {
         self.search = None;
         self.results.clear();
         self.has_more = false;
-        self.total=0;
-        self.next_page=None;
+        self.total = 0;
+        self.next_page = None;
         self.image_jobs.clear();
-        self.icon_generation=Default::default();
-        let selected=self.browser.remote.as_ref().map(|p|format!("market/{}",p.id));
-        self.icons.retain(|name, _| !name.starts_with("market/") || Some(name)==selected.as_ref());
+        self.icon_generation = Default::default();
+        let selected = self
+            .browser
+            .remote
+            .as_ref()
+            .map(|p| format!("market/{}", p.id));
+        self.icons
+            .retain(|name, _| !name.starts_with("market/") || Some(name) == selected.as_ref());
     }
     fn fetch_icons(&mut self, ctx: &Context, items: &[marketplace::Listing]) {
         // One short queue per worker bounds simultaneous downloads. When the
         // query changes, dropping the receivers cancels the outstanding queue.
         self.image_jobs.clear();
-        self.icon_generation=Default::default();
+        self.icon_generation = Default::default();
         for n in 0..3 {
-            let current=std::sync::Arc::downgrade(&self.icon_generation);
+            let current = std::sync::Arc::downgrade(&self.icon_generation);
             let task: Vec<_> = items.iter().skip(n).step_by(3).cloned().collect();
             let (send, recv) = mpsc::sync_channel(2);
             self.image_jobs.push(recv);
             let repaint = ctx.clone();
             thread::spawn(move || {
                 for item in task {
-                    if current.upgrade().is_none(){break;}
+                    if current.upgrade().is_none() {
+                        break;
+                    }
                     let Some(data) = marketplace::icon(&item) else {
                         continue;
                     };
-                    let Some(icon) = crate::art::decode(&data,128) else { continue; };
-                    if send.send((format!("market/{}",item.id), icon))
-                        .is_err()
-                    {
+                    let Some(icon) = crate::art::decode(&data, 128) else {
+                        continue;
+                    };
+                    if send.send((format!("market/{}", item.id), icon)).is_err() {
                         break;
                     }
                     repaint.request_repaint();
@@ -286,13 +362,13 @@ impl Manager {
         self.search.is_some()
     }
     pub(crate) fn invalidate_document(&mut self) {
-        self.sent=None;
+        self.sent = None;
     }
-    pub fn update_roots(&mut self,workspace:&project::Workspace){
+    pub fn update_roots(&mut self, workspace: &project::Workspace) {
         self.invalidate_controls(workspace);
-        self.tabs=Default::default();
-        self.sent=None;
-        self.diags.retain(|p,_|workspace.root_for(p).is_some());
+        self.tabs = Default::default();
+        self.sent = None;
+        self.diags.retain(|p, _| workspace.root_for(p).is_some());
         self.send(workspace_actions::descriptor(workspace));
     }
     pub fn stop(&mut self) {
@@ -382,10 +458,22 @@ impl Manager {
             self.cancel_search();
             self.has_more = false;
         }
-        let offset = if more {let Some(offset)=self.next_page else{return;};offset}else{0};
-        let parsed=marketplace::Query::parse(&query);
-        if parsed.local(){return;}
-        if let Some(error)=parsed.error{self.hint=error.into();return;}
+        let offset = if more {
+            let Some(offset) = self.next_page else {
+                return;
+            };
+            offset
+        } else {
+            0
+        };
+        let parsed = marketplace::Query::parse(&query);
+        if parsed.local() {
+            return;
+        }
+        if let Some(error) = parsed.error {
+            self.hint = error.into();
+            return;
+        }
         self.searched = Some(query.clone());
         self.hint.clear();
         let context = ctx.clone();
@@ -396,8 +484,8 @@ impl Manager {
             context.request_repaint();
         });
     }
-    pub fn offers(&self,id:&str)->bool{
-        self.running() && self.commands.iter().any(|(key,_)|key==id)
+    pub fn offers(&self, id: &str) -> bool {
+        self.running() && self.commands.iter().any(|(key, _)| key == id)
     }
     pub fn commands(&self) -> Vec<(String, String)> {
         let mut items = self.commands.clone();
@@ -411,7 +499,9 @@ impl Manager {
         items
     }
     pub fn language(&self, doc: &Doc) -> String {
-        if let Some(id) = &doc.language_id {return id.clone();}
+        if let Some(id) = &doc.language_id {
+            return id.clone();
+        }
         let id = doc.path.as_deref().and_then(|path| {
             self.packages
                 .iter()
@@ -446,7 +536,7 @@ impl Manager {
             self.send(json!({"op":"save","path":path}));
         }
     }
-    pub(crate) fn completion_host(&self)->Option<u32> {
+    pub(crate) fn completion_host(&self) -> Option<u32> {
         self.host.as_ref()?.child.as_ref().map(Child::id)
     }
     pub fn running(&self) -> bool {
@@ -476,9 +566,12 @@ impl App {
         self.extension_host_tick(ctx);
         self.host_controls_tick(ctx);
     }
-    pub fn poll_marketplace(&mut self,ctx:&Context) {
-        let mgr=&mut self.extensions;
-        mgr.automatic_search(ctx,self.sidebar && self.side==Side::Extensions && !self.zen && !mgr.modal());
+    pub fn poll_marketplace(&mut self, ctx: &Context) {
+        let mgr = &mut self.extensions;
+        mgr.automatic_search(
+            ctx,
+            self.sidebar && self.side == Side::Extensions && !self.zen && !mgr.modal(),
+        );
         mgr.browser.poll(mgr.selected.as_deref());
         if let Some(search) = &mgr.search {
             let res = search.try_recv();
@@ -486,10 +579,14 @@ impl App {
                 mgr.search = None;
                 match res {
                     Ok(Ok(page)) => {
-                        mgr.total=page.total;
-                        mgr.next_page=page.next;
-                        mgr.has_more=page.next.is_some();
-                        let items=page.items.into_iter().filter(|item|!mgr.results.iter().any(|e|e.id==item.id)).collect::<Vec<_>>();
+                        mgr.total = page.total;
+                        mgr.next_page = page.next;
+                        mgr.has_more = page.next.is_some();
+                        let items = page
+                            .items
+                            .into_iter()
+                            .filter(|item| !mgr.results.iter().any(|e| e.id == item.id))
+                            .collect::<Vec<_>>();
                         mgr.fetch_icons(ctx, &items);
                         mgr.results.extend(items);
                     }
@@ -507,8 +604,8 @@ impl App {
             }
         }
     }
-    fn extension_host_tick(&mut self,ctx:&Context) {
-        let mgr=&mut self.extensions;
+    fn extension_host_tick(&mut self, ctx: &Context) {
+        let mgr = &mut self.extensions;
         if let Some(job) = &mgr.job {
             let res = job.try_recv();
             if !matches!(res, Err(TryRecvError::Empty)) {
@@ -542,12 +639,7 @@ impl App {
             return;
         }
         if !mgr.running() && !mgr.failed && !mgr.busy() {
-            let wanted: Vec<_> = mgr
-                .packages
-                .iter()
-                .filter(|p| p.enabled && use_node(p))
-                .map(|p| json!({"dir":p.path,"id":p.id}))
-                .collect();
+            let wanted = mgr.host_entries();
             if !wanted.is_empty()
                 && let Some(base) =
                     Settings::path().and_then(|p| p.parent().map(|p| p.join("extension-storage")))
@@ -595,13 +687,23 @@ impl App {
         }
         ctx.request_repaint();
     }
-    pub(crate) fn completion_accepted(&mut self,host:u32,key:u64)->bool{
-        if self.extensions.completion_host()!=Some(host) || !self.extension_document_visible(){return false;}
+    pub(crate) fn completion_accepted(&mut self, host: u32, key: u64) -> bool {
+        if self.extensions.completion_host() != Some(host) || !self.extension_document_visible() {
+            return false;
+        }
         self.sync_extensions();
-        let d=self.doc();
-        self.extensions.sent.as_ref().is_some_and(|(path,v,_,h,_)|{
-            d.host_path()==Some(path.as_path()) && *v==d.b.revision && *h==d.b.primary().head
-        }) && self.extensions.send(json!({"op":"completionAccepted","key":key}))
+        let d = self.doc();
+        self.extensions
+            .sent
+            .as_ref()
+            .is_some_and(|(path, v, _, h, _)| {
+                d.host_path() == Some(path.as_path())
+                    && *v == d.b.revision
+                    && *h == d.b.primary().head
+            })
+            && self
+                .extensions
+                .send(json!({"op":"completionAccepted","key":key}))
     }
     pub fn extension_provider(&mut self, op: &str, head: usize) -> bool {
         if !self.extensions.running() || !self.extension_document_visible() {
@@ -614,7 +716,9 @@ impl App {
             .sent
             .as_ref()
             .is_some_and(|(path, v, _, h, _)| {
-                d.host_path() == Some(path.as_path()) && *v == d.b.revision && *h == d.b.primary().head
+                d.host_path() == Some(path.as_path())
+                    && *v == d.b.revision
+                    && *h == d.b.primary().head
             })
         {
             return false;
@@ -625,12 +729,23 @@ impl App {
 
     fn extension_event(&mut self, v: &Value) {
         let op = v["op"].as_str().unwrap_or_default();
-        if self.host_control_request(op,v) {return;}
+        if self.host_control_request(op, v) {
+            return;
+        }
         if op == "decorations" {
             self.extension_decorations(v);
             return;
         }
-        if matches!(op, "clipboard" | "document" | "workspaceEdits" | "dialog" | "edit" | "snippet" | "diagnostics") {
+        if matches!(
+            op,
+            "clipboard"
+                | "document"
+                | "workspaceEdits"
+                | "dialog"
+                | "edit"
+                | "snippet"
+                | "diagnostics"
+        ) {
             if op == "diagnostics" {
                 self.extension_diagnostics(v);
                 return;
@@ -642,7 +757,9 @@ impl App {
                     Ok(value) => json!({"op":"reply","key":key,"value":value}),
                     Err(error) => json!({"op":"reply","key":key,"value":false,"error":error}),
                 };
-                if !self.extensions.send(reply) { self.notice("Could not acknowledge extension request."); }
+                if !self.extensions.send(reply) {
+                    self.notice("Could not acknowledge extension request.");
+                }
             } else if let Err(message) = result {
                 self.notice(message);
             }
@@ -676,7 +793,7 @@ impl App {
                 return;
             }
             "prompt" | "promptUpdate" | "cancelPrompt" => {
-                self.extensions.quick_message(op,v);
+                self.extensions.quick_message(op, v);
                 return;
             }
             _ => {}
@@ -694,7 +811,10 @@ impl App {
         }
         let b = &d.b;
         if Some(b.revision) != v["version"].as_u64()
-            || v["language"].as_str().is_some_and(|id|id!=self.extensions.language(d)) {
+            || v["language"]
+                .as_str()
+                .is_some_and(|id| id != self.extensions.language(d))
+        {
             return;
         }
         let rope = &b.rope;
@@ -706,13 +826,16 @@ impl App {
                     && self.suggest.origin == Some(origin)
                     && offset(rope, &v["offset"]) == Some(head) =>
             {
-                let Some(host)=self.extensions.completion_host() else{return;};
-                let at=lsp::completion::Snapshot::extension(rope,&path,b.revision,head,host);
-                let items=intelligence::extension_completions(&at,&v["items"]);
-                self.merge_completions(items,true);
+                let Some(host) = self.extensions.completion_host() else {
+                    return;
+                };
+                let at = lsp::completion::Snapshot::extension(rope, &path, b.revision, head, host);
+                let items = intelligence::extension_completions(&at, &v["items"]);
+                self.merge_completions(items, true);
             }
             "select" => {
-                let (Some(a), Some(h)) = (offset(rope, &v["anchor"]), offset(rope, &v["head"])) else {
+                let (Some(a), Some(h)) = (offset(rope, &v["anchor"]), offset(rope, &v["head"]))
+                else {
                     return;
                 };
                 let d = self.doc_mut();
@@ -761,6 +884,30 @@ mod tests {
         assert_eq!(offset(&text, &json!(2)), None);
         assert_eq!(offset(&text, &json!(3)), Some(2));
         assert_eq!(offset(&text, &json!(5)), None);
+    }
+    #[test]
+    fn enabled_manifest_only_dependencies_do_not_start_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"publisher":"fixture","name":"support","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut package = Package::parse(dir.path(), true).unwrap();
+        let mut manager = Manager::default();
+        package.enabled = true;
+        manager.packages.push(package);
+        assert!(manager.host_entries().is_empty());
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello-oxide");
+        let mut action = Package::parse(&demo, false).unwrap();
+        action.enabled = true;
+        manager.packages.push(action);
+        let enabled = manager.host_entries();
+        assert_eq!(enabled.len(), 2);
+        assert_eq!(enabled[0]["manifestOnly"], true);
+        assert_eq!(enabled[1]["manifestOnly"], false);
+        manager.packages[0].enabled = false;
+        assert_eq!(manager.host_entries().len(), 1);
     }
     #[test]
     fn extensions_cannot_edit_other_tabs_or_overwrite_newer_text() {

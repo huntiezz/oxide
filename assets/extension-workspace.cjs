@@ -1051,7 +1051,8 @@ function createWorkspace(host) {
         const operation = { create: 'CreateFiles', rename: 'RenameFiles', delete: 'DeleteFiles' }[kind];
         const files = kind === 'rename' ? [{ oldUri: uri, newUri }] : [uri];
         if (kind === 'delete' && opts.ignoreIfNotExists && !(await exists(uri))) return true;
-        if (kind !== 'delete' && !opts.overwrite && opts.ignoreIfExists && (await exists(destination))) return true;
+        if (kind !== 'delete' && !opts.overwrite && opts.ignoreIfExists && (await exists(destination)))
+            return true;
         if (!(await fireWill(operation, { files }))) return false;
         if (kind === 'create') {
             const payload = opts.contents;
@@ -1637,7 +1638,12 @@ function createWorkspace(host) {
     }
     function createExecution(record, cell) {
         const notebook = cell.notebook;
-        if (!notebook || notebook.isClosed || cell.index < 0 || notebook.notebookType !== record.value.notebookType)
+        if (
+            !notebook ||
+            notebook.isClosed ||
+            cell.index < 0 ||
+            notebook.notebookType !== record.value.notebookType
+        )
             throw new Error('Invalid notebook cell');
         if (running.has(cell)) throw new Error('The cell already has a running execution');
         if (selected.get(notebook) !== record) throw new Error('Select this notebook controller first');

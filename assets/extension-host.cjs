@@ -331,7 +331,11 @@ const documents = require('./extension-workspace.cjs')(bridge);
 const providers = require('./extension-providers.cjs')(bridge, documents);
 const { workspace } = documents;
 const { languages, query, cancelQueries, builtins } = providers;
-const quick = require('./extension-quick-input.cjs')(bridge, () => ++promptKey, () => supportsPrompt && !stopping);
+const quick = require('./extension-quick-input.cjs')(
+    bridge,
+    () => ++promptKey,
+    () => supportsPrompt && !stopping
+);
 const prompts = new Map();
 async function prompt(kind, options, items = [], token) {
     if (supports('quickInput')) return quick.prompt(kind, options, items, token);
@@ -340,17 +344,15 @@ async function prompt(kind, options, items = [], token) {
     if (options.password) throw new Error('Password prompts are unavailable in this host');
     const key = ++promptKey;
     const value = await new Promise(resolve => {
-        const choices = items
-            .slice(0, 1000)
-            .map(item =>
-                typeof item === 'string'
-                    ? { label: item, description: '', detail: '' }
-                    : {
-                          label: item.label ?? item.title ?? '',
-                          description: item.description ?? '',
-                          detail: item.detail ?? ''
-                      }
-            );
+        const choices = items.slice(0, 1000).map(item =>
+            typeof item === 'string'
+                ? { label: item, description: '', detail: '' }
+                : {
+                      label: item.label ?? item.title ?? '',
+                      description: item.description ?? '',
+                      detail: item.detail ?? ''
+                  }
+        );
         const cancel = token?.onCancellationRequested?.(() => reply({ key, value: null }));
         prompts.set(key, v => {
             cancel?.dispose();
@@ -388,40 +390,114 @@ const showMessage =
         if (items.length && supportsPrompt) return prompt('pick', { title: text }, items);
         message(level, text);
     };
-const status = new Map();
+// Visible status entries keep their commands and arguments in the host. A
+// replacement command, a hidden entry or a disposed button invalidates old clicks.
+const status = new Map(),
+    statusActions = new Map();
+let nextStatusKey = 1,
+    statusPending = false;
 function displayStatus() {
-    const entries = [...status].sort(([a], [b]) => (b.priority || 0) - (a.priority || 0));
+    const rich = supports('statusBar');
+    const entries = [...status]
+        .filter(([item]) => item.text)
+        .sort(([a], [b]) => (b.priority || 0) - (a.priority || 0))
+        .slice(0, 100);
     const text = entries
-        .map(([, v]) => v.replace(/\$\([^)]+\)/g, '').trim())
+        .map(([item]) => item.text.replace(/\$\([^)]+\)/g, '').trim())
         .filter(Boolean)
-        .join('   ');
-    send('status', { text: text.slice(0, 512) });
+        .join('   ')
+        .slice(0, 512);
+    if (!rich) return send('status', { text });
+    statusActions.clear();
+    const string = (x, limit = 128) => (typeof x === 'string' ? x.slice(0, limit) : undefined);
+    const items = entries.map(([item, state]) => {
+        const command = typeof item.command === 'string' ? item.command : item.command?.command;
+        const enabled = typeof command === 'string' && command.length > 0;
+        if (enabled) statusActions.set(state.key, state);
+        return {
+            key: state.key,
+            enabled,
+            text: string(item.text, 256),
+            right: item.alignment === 2,
+            color: string(item.color?.id ?? item.color),
+            background: string(item.backgroundColor?.id),
+            name: string(item.name ?? item.accessibilityInformation?.label),
+            extension: state.owner,
+            tooltip: string(item.tooltip?.value ?? item.tooltip, 2048)
+        };
+    });
+    send('status', { text, items });
+}
+function changedStatus() {
+    if (!supports('statusBar')) return displayStatus();
+    if (statusPending) return;
+    statusPending = true;
+    queueMicrotask(() => {
+        statusPending = false;
+        if (!stopping) displayStatus();
+    });
+}
+async function runStatusCommand(key) {
+    const state = statusActions.get(key);
+    if (!state || key !== state.key) return;
+    const command = state.command;
+    return caller.run(state.owner, () =>
+        typeof command === 'string'
+            ? commands.executeCommand(command)
+            : commands.executeCommand(command.command, ...(command.arguments || []))
+    );
 }
 function createStatusBarItem(...args) {
     const id = typeof args[0] === 'string' ? args.shift() : randomUUID();
-    let value = '';
-    return {
+    let disposed = false;
+    const state = { owner: bridge.owner(), key: 0, text: '' };
+    const item = {
         id,
         alignment: args[0] ?? 1,
         priority: args[1],
-        get text() {
-            return value;
-        },
-        set text(text) {
-            value = String(text);
-            if (status.has(this)) this.show();
-        },
         show() {
-            status.set(this, value);
-            displayStatus();
+            if (disposed || status.has(item)) return;
+            state.key = nextStatusKey++;
+            status.set(item, state);
+            changedStatus();
         },
         hide() {
-            if (status.delete(this)) displayStatus();
+            if (!status.delete(item)) return;
+            statusActions.delete(state.key);
+            changedStatus();
         },
         dispose() {
-            this.hide();
+            disposed = true;
+            item.hide();
         }
     };
+    for (const prop of [
+        'text',
+        'command',
+        'name',
+        'color',
+        'backgroundColor',
+        'accessibilityInformation',
+        'tooltip'
+    ]) {
+        Object.defineProperty(item, prop, {
+            enumerable: true,
+            get: () => state[prop],
+            set(value) {
+                if (disposed) return;
+                if (prop === 'text') value = String(value ?? '');
+                if (typeof value !== 'object' && state[prop] === value) return;
+                state[prop] = value;
+                if (!status.has(item)) return;
+                if (prop === 'command' || !state.text) {
+                    statusActions.delete(state.key);
+                    state.key = nextStatusKey++;
+                }
+                if (prop === 'text' || supports('statusBar')) changedStatus();
+            }
+        });
+    }
+    return item;
 }
 function setStatusBarMessage(text, timeout) {
     const item = createStatusBarItem();
@@ -815,6 +891,7 @@ function advertisedCommands() {
     const all = new Map(providers.palette()),
         hidden = new Set();
     for (const ext of registry.values()) {
+        if (ext.manifestOnly) continue;
         const palette = ext.packageJSON.contributes?.menus?.commandPalette || [];
         for (const c of [].concat(ext.packageJSON.contributes?.commands || [])) {
             const rules = palette.filter(row => row.command === c.command);
@@ -1488,11 +1565,16 @@ function contextFor(ext) {
         languageModelAccessInformation: chatService.accessFor(ext.id)
     };
 }
-function loadManifest({ id, dir }) {
+function loadManifest({ id, dir, version, manifestOnly = false }) {
     if (!path.isAbsolute(dir) || !/^[\w-]+\.[\w.-]+$/.test(id)) throw new Error('Invalid enabled extension');
     dir = fs.realpathSync(dir);
     id = id.toLowerCase();
-    const readJSON = name => fs.readFileSync(path.join(dir, name), 'utf8').replace(/^\uFEFF/, '');
+    const readJSON = name => {
+        const file = fs.realpathSync(path.join(dir, name));
+        if (!within(dir, file) || fs.statSync(file).size > 4 * 1024 * 1024)
+            throw new Error('Invalid extension manifest location or size');
+        return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    };
     let strings;
     try {
         strings = JSON.parse(readJSON('package.nls.json'));
@@ -1505,10 +1587,13 @@ function loadManifest({ id, dir }) {
         const translation = Object.hasOwn(strings, key) ? strings[key] : undefined;
         return translation?.message ?? translation ?? value;
     });
-    if ((manifest.publisher + '.' + manifest.name).toLowerCase() !== id)
+    if (
+        (manifest.publisher + '.' + manifest.name).toLowerCase() !== id ||
+        (version && manifest.version !== version)
+    )
         throw new Error('The enabled extension no longer matches its manifest.');
     const events = new Set(manifest.activationEvents || []);
-    contributeViews(manifest.contributes, events);
+    if (!manifestOnly) contributeViews(manifest.contributes, events);
     for (const { type } of manifest.contributes?.taskDefinitions || []) events.add('onTaskType:' + type);
     for (const { type } of manifest.contributes?.notebooks || []) events.add('onNotebook:' + type);
     for (const { id } of manifest.contributes?.authentication || []) events.add('onAuthenticationRequest:' + id);
@@ -1534,7 +1619,8 @@ function loadManifest({ id, dir }) {
         extensionPath: dir,
         extensionUri: Uri.file(dir),
         extensionKind: 2,
-        isActive: false,
+        manifestOnly,
+        isActive: !!manifestOnly,
         exports: undefined,
         events,
         activate: () => activate(ext)
@@ -1555,7 +1641,7 @@ function loadManifest({ id, dir }) {
         }
     }
     registry.set(id, ext);
-    chatService.contribute(ext);
+    if (!manifestOnly) chatService.contribute(ext);
 }
 async function activate(ext, chain = []) {
     if (ext.isActive) return ext.exports;
@@ -1636,7 +1722,8 @@ async function start(req) {
     const project = createHash('sha256').update(identity).digest('hex').slice(0, 24);
     workspaceStorage = path.join(storage, 'workspace', project);
     supportsPrompt = req.prompts === true;
-    if (/^[A-Za-z]{2,3}(?:-[a-zA-Z0-9]+)*$/.test(req.language || '')) api.env.language = req.language.toLowerCase();
+    if (/^[A-Za-z]{2,3}(?:-[a-zA-Z0-9]+)*$/.test(req.language || ''))
+        api.env.language = req.language.toLowerCase();
     for (const ext of req.extensions) {
         try {
             loadManifest(ext);
@@ -1716,6 +1803,8 @@ async function dispatch(req) {
         if (req.op === 'sync') await activateLanguage();
     } else if (req.op === 'completionAccepted') {
         await providers.completionAccepted(req.key);
+    } else if (req.op === 'statusCommand' && supports('statusBar')) {
+        await runStatusCommand(req.key);
     } else if (req.op === 'command') {
         await commands.executeCommand(req.id, ...(req.args || []));
     } else if (queries.has(req.op)) {

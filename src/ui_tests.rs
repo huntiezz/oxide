@@ -355,7 +355,10 @@ fn restricted_mode_and_empty_window_have_no_implicit_workspace() {
     assert!(r.app.project.children(&dir).is_empty());
     r.click(pos2(382., 187.));
     assert!(!r.app.prefs.show_notes);
-    r.click(pos2(562., 45.));
+    // The Manage link follows the message, whose width varies by system font.
+    let manage=r.ctx.read_response(Id::new("Manage")).expect("trust link is visible").rect;
+    assert!((32.0..58.0).contains(&manage.center().y));
+    r.click(manage.center());
     assert!(r.app.trust_dialog);
     r.send(key(Key::Escape, Modifiers::NONE));
     assert!(!r.app.trust_dialog);

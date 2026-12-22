@@ -4,9 +4,9 @@ The Rust workbench starts this child only for explicitly enabled packages in a t
 
 ## Core transport
 
-The host runs alongside `extension-types.cjs`, `extension-workspace.cjs`, `extension-providers.cjs`, `extension-tasks.cjs`, `extension-testing.cjs`, `extension-debug.cjs`, `extension-webview.cjs` and `extension-chat.cjs`. Its `env.appRoot` is this runtime directory. A local `product.json` identifies Oxide, the compatible API version 1.151.1, the native Oxide version and disabled telemetry. The test harness supplies its own isolated runtime.
+The host runs alongside `extension-types.cjs`, `extension-workspace.cjs`, `extension-providers.cjs`, `extension-tasks.cjs`, `extension-testing.cjs`, `extension-debug.cjs`, `extension-webview.cjs`, `extension-quick-input.cjs`, `extension-output.cjs` and `extension-chat.cjs`. Its `env.appRoot` is this runtime directory. A local `product.json` identifies Oxide, the compatible API version 1.151.1, the native Oxide version and disabled telemetry. The test harness supplies its own isolated runtime.
 
-- Rust sends `start` once with absolute `root` and `storage` directories, an `extensions` array of `{id, dir}` values and `document` or null. Optional `prompts: true` enables interactive prompts. `features` is an optional array of supported protocol additions.
+- Rust sends `start` once with absolute `root` and `storage` directories, an `extensions` array of `{id, dir, version?, manifestOnly?}` values and `document` or null. Optional `prompts: true` enables interactive prompts. `features` is an optional array of supported protocol additions. The host checks identifiers and versions against the on-disk manifest. Enabled declarative packages use `manifestOnly` so other extensions can inspect contributions and resolve dependencies without loading code. A declarative-only set does not require the Node process.
 - Optional `portable`, `newInstall`, `language`, `shell`, `folders` and `workspaceFile` fields on `start` describe the local environment. A `configuration` event updates settings and optionally the shell path. A `save` event can include the saved document's `path`.
 - The host publishes `commands` with `commands: [{id,title}]`. It sends `ready` after startup activation. Rust sends `command` with `id` and optional `args`.
 - Rust sends `sync` with an active `document` or null. Each document includes `path`, `version`, `language`, `anchor`, `head`, `dirty`, `tabSize`, `insertSpaces` and `text`. Selection-only updates may omit text for the same path and version. `save` signals a completed save. Optional `uri`, `title` and `readOnly` describe virtual documents.
@@ -17,7 +17,7 @@ The host runs alongside `extension-types.cjs`, `extension-workspace.cjs`, `exten
 
 ## Negotiated features
 
-The full flag list is `tabs`, `document`, `workspaceEdits`, `editAck`, `saveAs`, `dialogs`, `decorations`, `clipboard`, `terminals`, `taskApproval`, `windowState`, `fileDecorations`, `contexts`, `reveal`, `webviewPreview`, `external`, `chat` and `workspaceFolders`. Set `prompts: true` separately.
+The full flag list is `tabs`, `document`, `workspaceEdits`, `editAck`, `saveAs`, `dialogs`, `decorations`, `clipboard`, `terminals`, `taskApproval`, `windowState`, `fileDecorations`, `contexts`, `reveal`, `webviewPreview`, `external`, `chat`, `workspaceFolders`, `quickInput`, `documentLanguage`, `output` and `terminalState`. Set `prompts: true` separately.
 
 Without any flags the original single-document protocol remains available. For operations with an acknowledgement, Rust sends updated snapshots before the boolean reply. The host processes those snapshots while an extension is awaiting a result.
 
@@ -25,6 +25,8 @@ Without any flags the original single-document protocol remains available. For o
 |---|---|
 | `tabs` | Rust sends `{op:"tabs",active:path-or-null,tabs:[{path,title,dirty,version,language?,text?,uri?,readOnly?}]}`. The active document still comes from sync. Include inactive text on change up to a 4 MiB aggregate budget. Omit unchanged text. Stale inactive text is discarded on version change. |
 | `document` | The host sends `{op:"document",key,action,path,version?,uri?,title?,text?,language?,readOnly?,line?,column?}`. Actions are `open`, `save`, `close`, `virtual` or `refresh`. File paths are absolute. Untitled and virtual documents use their URI string as a stable path. Opening or closing must respect dirty buffers. Refresh is for read-only provider content. |
+| `documentLanguage` | `{op:"document",key,action:"language",path,version,language}` changes the language of a specific active or inactive editor. Send fresh tab and document snapshots before acknowledging. The host closes and reopens the document under the same URI and activates the new language. |
+| `quickInput` | Native pickers use `prompt`, `promptUpdate` and `cancelPrompt`. Return `{op:"quickInput",key,revision,event,value}` for changes, the active item, selection, buttons, acceptance or cancellation. Item keys are opaque and events from superseded revisions are ignored. Password text is masked and sent only on explicit acceptance. |
 | `workspaceEdits` | The host sends `{op:"workspaceEdits",key,documents:[{path,version?,text?,edits}]}`. For an open file, version must match. For an unopened file, compare the raw decoded text including CRLF but excluding any leading encoding BOM. Validate all changes before updating any buffers. |
 | `saveAs` | Enables the `saveAs` action of `document`. Send the updated tab list, active document and a save event with the resulting path before acknowledging success. |
 | `dialogs` | `{op:"dialog",key,kind:"open" or "save",title,defaultPath?,files,folders,multiple,filters}` requests a local file or folder picker. Reply with an absolute path, an array of absolute paths or null to cancel. |
@@ -34,6 +36,8 @@ Without any flags the original single-document protocol remains available. For o
 | `contexts` | The host sends `{op:"context",key,value}` for custom extension shortcut contexts. Values are booleans, strings, numbers or null for removal. Keep built-in editor context precedence. This string key does not require an acknowledgement. |
 | `reveal` | The host sends `{op:"reveal",key,action:"explorer",path}` or `{op:"reveal",key,action:"range",path,version,start,end,mode}`. Check the workspace and document version. Reply with a boolean. Modes 0–3 mean default, center, center if outside and top. |
 | `terminals` | `{op:"terminal",key,id,action,extension,name?,cwd?,shellPath?,shellArgs?,preserveFocus?,text?,addNewLine?}` requests an operation on a host-created terminal. Actions are `create`, `show`, `hide`, `send` or `dispose`. Prompt before creation and sending text. Reply with true on success, optionally `{pid}` on creation. Rust sends `{op:"terminalClosed",id,exitCode?,reason?}`. Terminal output is not forwarded to the host. |
+| `terminalState` | Rust sends `{op:"terminalState",id,rows,columns}` when the selected extension terminal or size changes. A null ID clears the selection. Only the creating extension can control the approved terminal. |
+| `output` | The host announces channels and visibility through `output`. Rust sends `{op:"outputControl",action:"watch",id}` for the one visible channel, or null when hidden. The host sends a bounded `reset` followed by batched `append` updates. Actions `clear` and `level` change the channel. Debug Console uses `evaluate` for the selected session. Extension pseudoterminals can receive `terminalSize` and explicit `terminalInput` lines. |
 | `taskApproval` | `{op:"taskApproval",key,extension,mode,name,program,args,cwd}` requests permission for one task. Show the complete program, arguments and working directory. Only an explicit true reply launches a process, shell or custom task. Task processes are managed in Node. Environment overrides are rejected. |
 | `windowState` | Rust sends `{op:"windowState",focused,active}` on focus and activity changes. |
 | `fileDecorations` | Rust sends `{op:"fileDecorations",paths}` for visible local Explorer entries. The host replies with `{op:"fileDecorations",items:[{path,badge?,tooltip?,color?}]}` after a change. Treat this as a replacement set. |
@@ -51,6 +55,12 @@ Only the native workbench may approve new folders. Publishing an updated folder 
 The host stores global extension state at `global/<extension-id>/state.json` and workspace extension state at `workspace/<project-key>/<extension-id>/state.json` under the supplied storage directory. Folder-specific settings use `workspace/<project-key>/folders/<folder-key>/settings.json`. IDs are lowercase. The host keeps account sessions, test results, chat context and webview state out of these files.
 
 Debug sessions require approval of the resolved launch configuration. A local stdio adapter requires a second approval of its exact process and arguments. Debug server and named-pipe connections are unsupported. Browser previews use a sandboxed frame with local resource roots. The loopback listener closes on denial, timeout, disposal or host shutdown. The host provides no OS sandbox for installed code.
+
+## Native installation and privacy
+
+Open VSX downloads require a matching detached signature from a pinned registry key. Rust verifies Ed25519 over the VSIX bytes with `ring`. During staged extraction it verifies the SHA-256 digest and size of each file against the companion manifest before publishing the installation. Explicit local VSIX files without a signature can be installed disabled. An adjacent .sigzip is always checked. A verification receipt describes the installation, not later changes on disk. A new version needs a new enable decision.
+
+The host reports telemetry disabled, rotates its opaque session and machine values per launch and supplies common telemetry opt-out environment settings. Normal extension output remains local. The host does not prevent installed code from creating network connections. Channel logs stay in bounded memory, and native shell output is never sent through the channel protocol.
 
 ## Language features
 

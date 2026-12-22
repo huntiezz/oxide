@@ -112,6 +112,34 @@ pub(crate) struct Compiled {
     pub colors: Palette,
     pub syntax: Theme,
     pub code: CodeColors,
+    pub language: LanguageColors,
+}
+/// These surfaces have independent color tokens in VS Code themes.
+/// Keep them in the compiled theme to avoid lookups while drawing rows.
+#[derive(Clone, Copy)]
+pub(crate) struct LanguageColors {
+    pub bg: Color32,
+    pub fg: Color32,
+    pub border: Color32,
+    pub hover: Color32,
+    pub hover_border: Color32,
+    pub hover_text: Color32,
+    pub argument: Color32,
+    pub list_bg: Color32,
+    pub list_fg: Color32,
+    pub list_border: Color32,
+    pub selected: Color32,
+    pub selected_fg: Color32,
+    pub selected_icon: Option<Color32>,
+    pub outline: Color32,
+    pub highlight: Color32,
+    pub peek_bg: Color32,
+    pub peek_title: Color32,
+    pub peek_border: Color32,
+    pub peek_match: Color32,
+    pub peek_selected: Color32,
+    pub list_focus: Color32,
+    pub bulb: Color32,
 }
 pub(crate) struct CodeColors {
     pub keyword: Color32,
@@ -593,12 +621,77 @@ impl Data {
         }
     }
 
+    fn language_colors(&self, p: Palette) -> LanguageColors {
+        let get = |key: &str, fallback| self.get(&[key], fallback);
+        let bg = p.bg.blend(get("editorWidget.background", p.menu));
+        let fg = readable(bg, get("editorWidget.foreground", p.menu_fg));
+        let border = bg.blend(get("editorWidget.border", p.surface_edge));
+        let hover = bg.blend(get("editorHoverWidget.background", bg));
+        let list_bg = bg.blend(get("editorSuggestWidget.background", bg));
+        let list_fg = readable(list_bg, get("editorSuggestWidget.foreground", fg));
+        let selected = list_bg.blend(get(
+            "editorSuggestWidget.selectedBackground",
+            p.list_selected,
+        ));
+        let peek_bg = p.panel.blend(get("peekViewEditor.background", p.panel));
+        LanguageColors {
+            bg,
+            fg,
+            border,
+            hover,
+            hover_border: hover.blend(get("editorHoverWidget.border", border)),
+            hover_text: readable(hover, get("editorHoverWidget.foreground", fg)),
+            argument: readable(bg, get("editorHoverWidget.highlightForeground", p.link)),
+            list_bg,
+            list_fg,
+            list_border: list_bg.blend(get("editorSuggestWidget.border", border)),
+            selected,
+            selected_fg: readable(
+                selected,
+                get("editorSuggestWidget.selectedForeground", p.strong),
+            ),
+            selected_icon: self
+                .colors
+                .get("editorSuggestWidget.selectedIconForeground")
+                .copied(),
+            outline: selected.blend(self.get(
+                &[
+                    "editorSuggestWidget.focusOutline",
+                    "list.focusOutline",
+                    "focusBorder",
+                ],
+                p.focus,
+            )),
+            highlight: readable(
+                list_bg,
+                get("editorSuggestWidget.highlightForeground", p.link),
+            ),
+            peek_bg,
+            peek_title: get("peekViewTitle.background", p.current_line),
+            peek_border: get("peekView.border", border),
+            peek_match: peek_bg.blend(get(
+                "peekViewEditor.matchHighlightBackground",
+                p.link.gamma_multiply(0.25),
+            )),
+            peek_selected: peek_bg.blend(get(
+                "peekViewResult.selectionBackground",
+                p.link.gamma_multiply(0.12),
+            )),
+            list_focus: bg.blend(get("list.focusBackground", p.hover)),
+            bulb: get(
+                "editorLightBulb.foreground",
+                if p.dark { rgb(0xffcc00) } else { rgb(0x885900) },
+            ),
+        }
+    }
+
     fn finish(mut self, kind: Kind) -> Option<Arc<Compiled>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if self.colors.is_empty() && self.scopes.is_empty() {
             return None;
         }
         let colors = self.palette(kind);
+        let language = self.language_colors(colors);
         let fg = colors.editor_fg;
         let mut syntax = Theme::default();
         syntax.settings.foreground = Some(token(fg));
@@ -683,6 +776,7 @@ impl Data {
             colors,
             syntax,
             code,
+            language,
         }))
     }
 
@@ -1692,11 +1786,14 @@ mod tests {
             ..Default::default()
         };
         let ctx = Context::default();
-        let settings=crate::Settings{color_theme:"sample.themes/a".to_owned(),..Default::default()};
-        manager.sync(&ctx,&settings);
+        let settings = crate::Settings {
+            color_theme: "sample.themes/a".to_owned(),
+            ..Default::default()
+        };
+        manager.sync(&ctx, &settings);
         assert_eq!(style::palette().bg, rgb(0xffeedd));
         manager.extra.clear();
-        manager.sync(&ctx,&settings);
+        manager.sync(&ctx, &settings);
         assert_eq!(current_id(), default_theme().id);
     }
 
