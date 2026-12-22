@@ -1,0 +1,127 @@
+name: Build and verify Oxide Workbench
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Desktop build
+        type: choice
+        required: true
+        default: unix
+        options:
+          - unix
+          - standard
+          - windows-x64
+          - linux-x64
+          - macos-arm64
+          - macos-x64
+          - linux-arm64
+      gallery:
+        description: Verify a real, signed Open VSX theme download and installation
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.choose.outputs.matrix }}
+    steps:
+      - name: Choose native runners
+        id: choose
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          hosts = {
+              'windows-x64':'windows-2025-vs2026',
+              'linux-x64':'ubuntu-24.04',
+              'macos-arm64':'macos-15',
+              'macos-x64':'macos-15-intel',
+              'linux-arm64':'ubuntu-24.04-arm'
+          }
+          target = os.environ['TARGET']
+          selected = {'unix':list(hosts)[1:], 'standard':list(hosts)[:3]}.get(target, [target])
+          matrix = {'include': [{'target':key, 'os':hosts[key]} for key in selected]}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('matrix=' + json.dumps(matrix), file=output)
+          PY
+
+  workbench:
+    name: Workbench on ${{ matrix.target }}
+    needs: select
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      PYTHONUTF8: '1'
+      DO_NOT_TRACK: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      GIT_TERMINAL_PROMPT: "0"
+      CHECK_GALLERY: ${{ inputs.gallery }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '12.26.0'
+          run_install: false
+      - name: Install Linux build and headless GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential g++ pkg-config \
+            libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev libgtk-3-dev libgbm-dev \
+            libnss3 libasound2t64 libxss1 libxtst6 xauth xvfb unzip dbus-x11
+      - name: Check macOS tools
+        if: runner.os == 'macOS'
+        run: |
+          xcode-select -p
+          python -m pip install setuptools==80.9.0
+      - name: Build, extract and test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GODEBUG: winreadlinkvolume=1
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $env:vs2026_install = & $vswhere -products '*' -version '[18.0,19.0)' -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $env:vs2026_install) { throw 'Visual Studio 2026 C++ tools were not found.' }
+          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $tool) { throw 'Windows SDK was not found.' }
+          $env:PATH = "$($tool.DirectoryName);$env:PATH"
+          $options = @()
+          if ($env:CHECK_GALLERY -eq 'true') { $options += '--gallery' }
+          python -B compatibility/build.py --output workbench-release --build-parent $env:RUNNER_TEMP @options
+      - name: Build, extract and test on Linux or macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$CHECK_GALLERY" == true ]]; then options+=(--gallery); fi
+          python -B compatibility/build.py --output workbench-release --build-parent /tmp "${options[@]}"
+      - name: Keep the verified ZIP and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workbench-${{ matrix.target }}
+          path: |
+            workbench-release/*.zip
+            workbench-release/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -1,0 +1,19 @@
+{
+  "name": "hello-oxide",
+  "displayName": "Hello Oxide",
+  "publisher": "oxide-examples",
+  "description": "Insert a greeting or type oxhello for a snippet completion.",
+  "license": "MIT",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "hello-oxide.greet",
+        "title": "Hello Oxide: Insert Greeting"
+      }
+    ]
+  }
+}

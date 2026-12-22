@@ -1,0 +1,39 @@
+Oxide website
+=============
+
+The Oxide mark and wordmark are original SVGs. The workbench previews are screenshots of
+the native Rust application. This site stores its assets locally and makes
+no calls to analytics services.
+
+Type
+
+Geist and Geist Mono by Vercel
+https://github.com/vercel/geist-font
+SIL Open Font License 1.1
+assets/fonts/geist-LICENSE.txt
+assets/fonts/geist-mono-LICENSE.txt
+
+Latin variable font files distributed by Fontsource
+https://fontsource.org/
+
+Map
+
+Made with Natural Earth. Land at 1:110m sampled onto a dot grid.
+The Natural Earth dataset is in the public domain.
+https://www.naturalearthdata.com/
+https://github.com/nvkelso/natural-earth-vector
+
+Icons
+
+Apple, GitHub and Linux icons from Simple Icons (CC0 1.0).
+https://github.com/simple-icons/simple-icons
+
+The editor screenshots show Microsoft Codicons and Material Icon Theme.
+https://github.com/microsoft/vscode-codicons
+https://github.com/material-extensions/vscode-material-icon-theme
+
+See the Oxide distribution for the notices for the app, themes and icons.
+https://github.com/huntiezz/oxide/blob/main/THIRD-PARTY-NOTICES.txt
+
+Trademarks belong to their respective owners. Oxide is an independent
+project and is unaffiliated with Microsoft.

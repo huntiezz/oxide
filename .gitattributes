@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.woff2 -text
+*.ttf -text
+*.png -text
+*.ico -text
+*.webp -text
+*.jpg -text
+*.zip -text
+release/web-servers/** -text linguist-vendored=true
+assets/themes/** -text linguist-vendored=true
+assets/material.json -text linguist-generated=true
+assets/snippets.json -text linguist-generated=true
+*.ps1 text eol=crlf

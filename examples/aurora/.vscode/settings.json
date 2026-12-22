@@ -1,0 +1,14 @@
+{
+    "workbench.colorTheme": "Dark 2026",
+    "workbench.startupEditor": "none",
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "workbench.editor.enablePreview": false,
+    "editor.fontFamily": "Consolas, 'Courier New', monospace",
+    "editor.fontSize": 14,
+    "editor.cursorBlinking": "solid",
+    "editor.tabSize": 4,
+    "editor.minimap.enabled": true,
+    "editor.stickyScroll.enabled": false,
+    "editor.guides.indentation": true
+}
+

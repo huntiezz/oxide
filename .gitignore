@@ -1,0 +1,17 @@
+/target/
+/oxide.exe
+/bench-*.json
+*.pdb
+/dist/
+/runtime/
+/workbench/
+/site/.vercel/
+/.vercel/
+__pycache__/
+*.pyc
+.DS_Store
+/target-*/
+*.log
+.env
+.env.*
+!.env.example

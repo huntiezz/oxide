@@ -1,0 +1,43 @@
+Oxide Workbench
+================
+
+This optional desktop component uses Code - OSS 1.151.1.
+https://github.com/microsoft/vscode/tree/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d
+Copyright (c) Microsoft Corporation. Distributed under the MIT license.
+The upstream license and dependency notices are in LICENSE.txt and
+ThirdPartyNotices.txt next to this file.
+
+The Oxide overlay changes the application identity, bundled extensions,
+gallery, privacy defaults, launch bridge and file icon theme.
+https://github.com/huntiezz/oxide/tree/main/compatibility
+The bridge license is in extensions/oxide-defaults/LICENSE.txt.
+
+Material Icon Theme 5.41.0
+Copyright (c) 2025 Material Extensions. Distributed under the MIT license.
+https://github.com/material-extensions/vscode-material-icon-theme
+The original theme manifest and 1,261 SVG icons are bundled with permission
+under extensions/oxide-defaults/MATERIAL-LICENSE.txt. No theme extension
+JavaScript is loaded.
+
+Open VSX signature verification
+-------------------------------
+The adapter uses the unmodified offline signature and ZIP verification modules
+from Eclipse Open VSX CLI (ovsx) 1.5.0. Copyright (c) 2026 Contributors to the
+Eclipse Foundation. The modules are distributed under the Eclipse Public
+License 2.0. Their source and license accompany the verifier under
+node_modules/oxide-ovsx-sign/ovsx/src and node_modules/oxide-ovsx-sign/ovsx/LICENSE.
+https://github.com/eclipse-openvsx/openvsx/tree/main/cli
+https://registry.npmjs.org/ovsx/-/ovsx-1.5.0.tgz
+
+The public key is pinned to the Open VSX production registry.
+https://open-vsx.org/api/-/public-key/14ccb407-4e79-41ed-be5a-6d608325c45a
+The ZIP reader and native CRC32 module are supplied by yauzl-promise 4.0.0
+and @node-rs/crc32 1.10.8. Their original MIT licenses, dependency metadata
+and platform-specific packages reside in node_modules/oxide-ovsx-sign.
+No account, user token or connection to a signature service is required
+for the offline verification step.
+
+The Electron and Chromium license files accompany the desktop application.
+Original names, project logos and trademarks belong to their respective
+owners. Oxide Workbench is independent of Microsoft and the Visual Studio
+Code product.

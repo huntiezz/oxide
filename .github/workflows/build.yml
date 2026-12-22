@@ -1,0 +1,95 @@
+name: Build Oxide
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            host: x86_64-pc-windows-msvc
+            python: python
+            executable: oxide.exe
+            file: Oxide-Windows-x64.zip
+          - runner: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            python: python3
+            executable: oxide
+            file: Oxide-Linux-x64.tar.gz
+          - runner: ubuntu-24.04-arm
+            host: aarch64-unknown-linux-gnu
+            python: python3
+            executable: oxide
+            file: Oxide-Linux-arm64.tar.gz
+          - runner: macos-15
+            host: aarch64-apple-darwin
+            python: python3
+            executable: oxide
+            file: Oxide-macOS-arm64.zip
+          - runner: macos-15-intel
+            host: x86_64-apple-darwin
+            python: python3
+            executable: oxide
+            file: Oxide-macOS-x64.zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      RUST_TARGET: ${{ matrix.host }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHON: ${{ matrix.python }}
+      EXE: ${{ matrix.executable }}
+      PACKAGE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
+
+      - name: Check native Rust targets against Cargo.lock
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo check --release --locked --all-targets --target "$RUST_TARGET"
+
+      - name: Check bundled TypeScript and run extension and Rust tests in a temporary profile
+        run: |
+          "$PYTHON" release/check.py "$RUST_TARGET" "$RUNNER_TEMP/oxide-downloads"
+
+      - name: Build and verify the native archive
+        run: |
+          cargo build --frozen --release --target "$RUST_TARGET"
+          "$PYTHON" release/package.py "$RUST_TARGET" "target/$RUST_TARGET/release/$EXE" \
+            --runtime-cache "$RUNNER_TEMP/oxide-downloads" --output "dist/$PACKAGE"
+          cat "dist/$PACKAGE.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      # Raw files can be downloaded directly as release assets. This workflow
+      # never creates, modifies or publishes a GitHub release.
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/${{ matrix.file }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload SHA-256 checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/${{ matrix.file }}.sha256
+          archive: false
+          if-no-files-found: error

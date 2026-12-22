@@ -1,0 +1,47 @@
+{
+  "name": "oxide-integration-tests",
+  "displayName": "Oxide Integration Tests",
+  "publisher": "oxide",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./extension.cjs",
+  "contributes": {
+    "configuration": {
+      "title": "Oxide test fixture",
+      "properties": {
+        "oxideProbe.feedback": {
+          "type": "string",
+          "default": "off",
+          "scope": "resource"
+        }
+      }
+    },
+    "notebooks": [
+      {
+        "type": "oxide-probe",
+        "displayName": "Oxide test notebook",
+        "selector": [{ "filenamePattern": "*.oxidebook" }]
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "oxide-probe",
+        "label": "Oxide inline test adapter",
+        "languages": ["plaintext"]
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "oxide-probe",
+        "required": ["name"],
+        "properties": { "name": { "type": "string" } }
+      }
+    ]
+  }
+}

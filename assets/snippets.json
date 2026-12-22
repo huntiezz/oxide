@@ -1,0 +1,1108 @@
+{
+  "batchfile": [
+    [
+      "#region",
+      "Folding Region Start",
+      "::#region"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "::#endregion"
+    ]
+  ],
+  "coffeescript": [
+    [
+      "#region",
+      "Folding Region Start",
+      "#region"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "#endregion"
+    ]
+  ],
+  "c": [
+    [
+      "#region",
+      "Folding Region Start",
+      "#pragma region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "#pragma endregion"
+    ]
+  ],
+  "cpp": [
+    [
+      "#region",
+      "Folding Region Start",
+      "#pragma region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "#pragma endregion"
+    ]
+  ],
+  "csharp": [
+    [
+      "#region",
+      "Folding Region Start",
+      "#region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "#endregion"
+    ]
+  ],
+  "fsharp": [
+    [
+      "#region",
+      "Folding Region Start",
+      "//#region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "//#endregion"
+    ]
+  ],
+  "groovy": [
+    [
+      "replace",
+      "Replace(...)",
+      "replace(dir:\"${1:dirName}\", includes:\"${2:*.*}\", token:\"${3:tokenName}\", value:\"\\${${4:value}}\")$0"
+    ],
+    [
+      "doc",
+      "Doc block comment",
+      "/**\n * $0\n */"
+    ],
+    [
+      "key",
+      "key: \"value\" (Hash Pair)",
+      "${1:key}: ${2:\"${3:value}\"}"
+    ],
+    [
+      "thread",
+      "Thread.start { ... }",
+      "Thread.start {\n\t$0\n}"
+    ],
+    [
+      "thread",
+      "Thread.startDaemon { ... }",
+      "Thread.startDaemon {\n\t$0\n}"
+    ],
+    [
+      "case",
+      "case ... break",
+      "case ${1:CASE_NAME}:\n\t$2\nbreak$0"
+    ],
+    [
+      "instance",
+      "Singleton instance + Getter",
+      "private static $1 instance\n\nstatic $1 getInstance(${2:args}) { \n\tif (!instance) instance = new $1(${2:args})\n\treturn instance\n}"
+    ],
+    [
+      "tc",
+      "GroovyTestCase class",
+      "class $1 extends GroovyTestCase {\n\n\t$0\n}"
+    ],
+    [
+      "copy",
+      "Copy file",
+      "copy(file:\"${1:sourceFile}\", tofile:\"${2:targetFile}\")"
+    ],
+    [
+      "copy",
+      "Copy fileset todir w/ include/exclude",
+      "copy(todir:\"${1:targetDir}\") {\n\tfileset(dir:\"${2:sourceDir}\") {\n\t\tinclude(name:\"${3:includeName}\")\n\t\texclude(name:\"${4:excludeName}\")\n\t}\n}"
+    ],
+    [
+      "copy",
+      "Copy fileset todir",
+      "copy(todir:\"${1:targetDir}\") {\n\tfileset(dir:\"${2:sourceDir}\")\n}"
+    ],
+    [
+      "cv",
+      "Closure block",
+      "def ${1:closureName} = { ${2:args} ->\n\t$0\n}"
+    ],
+    [
+      "forin",
+      "For-loop",
+      "for (${1:element} in ${2:collection}) {\n\t$0\n}"
+    ],
+    [
+      "mkdir",
+      "mkdir",
+      "mkdir(dir:\"${1:dirName}\")"
+    ],
+    [
+      "p",
+      "print",
+      "print $0"
+    ],
+    [
+      "pl",
+      "println",
+      "println $0"
+    ],
+    [
+      "runa",
+      "runAfter()  { ... }",
+      "runAfter(${1:delay}) {\n\t$0\n}"
+    ],
+    [
+      "setup",
+      "setup() { ... }",
+      "void setUp() {\n\t$0\n}"
+    ],
+    [
+      "sleep",
+      "sleep with interrupt",
+      "sleep(${1:secs}) {\n\t${2:// on interrupt do}\n}"
+    ],
+    [
+      "sleep",
+      "sleep",
+      "sleep(${1:secs})"
+    ],
+    [
+      "sort",
+      "sort",
+      "sort { \n\t$0\n}"
+    ],
+    [
+      "main",
+      "main method",
+      "static main(args) {\n\t$0\n}"
+    ],
+    [
+      "switch",
+      "Switch-Case block",
+      "switch(${1:value}) {\n\tcase ${2:CASE}:\n\t\t$3\n\tbreak$0\n}"
+    ],
+    [
+      "switch",
+      "Switch-Case-Default block",
+      "switch(${1:value}) {\n\tcase ${3:CASE}:\n\t\t$4\n\tbreak$0\n\tdefault:\n\t\t$2\n\tbreak\n}"
+    ],
+    [
+      "tear",
+      "tearDown() { ... }",
+      "void tearDown() {\n\t$0\n}"
+    ],
+    [
+      "t",
+      "test method",
+      "void test$1() {\n\t$0\n}"
+    ],
+    [
+      "v",
+      "var",
+      "${1:def} ${2:var}${3: = ${0:null}}"
+    ]
+  ],
+  "html": [
+    [
+      "html",
+      "HTML Document",
+      "<!DOCTYPE html>\n<html>\n<head>\n\t<meta charset=\"UTF-8\" />\n\t<title>${1:title}</title>\n</head>\n<body>\n\t$0\n</body>\n</html>"
+    ]
+  ],
+  "java": [
+    [
+      "#region",
+      "Folding Region Start",
+      "//#region"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "//#endregion"
+    ]
+  ],
+  "javascript": [
+    [
+      "ctor",
+      "Constructor",
+      "/**\n *\n */\nconstructor() {\n\tsuper();\n\t$0\n}"
+    ],
+    [
+      "class",
+      "Class Definition",
+      "class ${1:name} {\n\tconstructor(${2:parameters}) {\n\t\t$0\n\t}\n}"
+    ],
+    [
+      "method",
+      "Method Definition",
+      "/**\n * \n */\n${1:name}() {\n\t$0\n}"
+    ],
+    [
+      "import",
+      "Import external module",
+      "import { $0 } from \"${1:module}\";"
+    ],
+    [
+      "log",
+      "Log to the console",
+      "console.log($1);\n$0"
+    ],
+    [
+      "warn",
+      "Log warning to the console",
+      "console.warn($1);\n$0"
+    ],
+    [
+      "error",
+      "Log error to the console",
+      "console.error($1);\n$0"
+    ],
+    [
+      "throw",
+      "Throw Exception",
+      "throw new Error(\"$1\");\n$0"
+    ],
+    [
+      "for",
+      "For Loop",
+      "for (let ${1:index} = 0; ${1:index} < ${2:array}.length; ${1:index}++) {\n\tconst ${3:element} = ${2:array}[${1:index}];\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "foreach =>",
+      "For-Each Loop using =>",
+      "${1:array}.forEach(${2:element} => {\n\t$TM_SELECTED_TEXT$0\n});"
+    ],
+    [
+      "forin",
+      "For-In Loop",
+      "for (const ${1:key} in ${2:object}) {\n\tif (!Object.hasOwn(${2:object}, ${1:key})) continue;\n\t\n\tconst ${3:element} = ${2:object}[${1:key}];\n\t\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "forof",
+      "For-Of Loop",
+      "for (const ${1:element} of ${2:object}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "forawaitof",
+      "For-Await-Of Loop",
+      "for await (const ${1:element} of ${2:object}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "function",
+      "Function Statement",
+      "function ${1:name}(${2:params}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "if",
+      "If Statement",
+      "if (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "ifelse",
+      "If-Else Statement",
+      "if (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n} else {\n\t\n}"
+    ],
+    [
+      "new",
+      "New Statement",
+      "const ${1:name} = new ${2:type}(${3:arguments});$0"
+    ],
+    [
+      "switch",
+      "Switch Statement",
+      "switch (${1:key}) {\n\tcase ${2:value}:\n\t\t$0\n\t\tbreak;\n\n\tdefault:\n\t\tbreak;\n}"
+    ],
+    [
+      "while",
+      "While Statement",
+      "while (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "dowhile",
+      "Do-While Statement",
+      "do {\n\t$TM_SELECTED_TEXT$0\n} while (${1:condition});"
+    ],
+    [
+      "trycatch",
+      "Try-Catch Statement",
+      "try {\n\t$TM_SELECTED_TEXT$0\n} catch (${1:error}) {\n\t\n}"
+    ],
+    [
+      "settimeout",
+      "Set Timeout Function",
+      "setTimeout(() => {\n\t$TM_SELECTED_TEXT$0\n}, ${1:timeout});"
+    ],
+    [
+      "setinterval",
+      "Set Interval Function",
+      "setInterval(() => {\n\t$TM_SELECTED_TEXT$0\n}, ${1:interval});"
+    ],
+    [
+      "#region",
+      "Folding Region Start",
+      "//#region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "//#endregion"
+    ],
+    [
+      "newpromise",
+      "Create a new Promise",
+      "new Promise((resolve, reject) => {\n\t$TM_SELECTED_TEXT$0\n})"
+    ],
+    [
+      "async function",
+      "Async Function Statement",
+      "async function ${1:name}(${2:params}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "async arrow function",
+      "Async Function Expression",
+      "async (${1:params}) => {\n\t$TM_SELECTED_TEXT$0\n}"
+    ]
+  ],
+  "markdown": [
+    [
+      "bold",
+      "Insert bold text",
+      "**${1:${TM_SELECTED_TEXT}}**$0"
+    ],
+    [
+      "italic",
+      "Insert italic text",
+      "*${1:${TM_SELECTED_TEXT}}*$0"
+    ],
+    [
+      "quote",
+      "Insert quoted text",
+      "${1:${TM_SELECTED_TEXT/^/> /gm}}"
+    ],
+    [
+      "code",
+      "Insert inline code",
+      "`${1:${TM_SELECTED_TEXT}}`$0"
+    ],
+    [
+      "fenced codeblock",
+      "Insert fenced code block",
+      "```${1|python,c,c++,c#,ruby,go,java,php,htm,css,javascript,json,markdown,console|}\n${TM_SELECTED_TEXT}$0\n```"
+    ],
+    [
+      "heading1",
+      "Insert heading level 1",
+      "# ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "heading2",
+      "Insert heading level 2",
+      "## ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "heading3",
+      "Insert heading level 3",
+      "### ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "heading4",
+      "Insert heading level 4",
+      "#### ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "heading5",
+      "Insert heading level 5",
+      "##### ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "heading6",
+      "Insert heading level 6",
+      "###### ${1:${TM_SELECTED_TEXT}}"
+    ],
+    [
+      "unordered list",
+      "Insert unordered list",
+      "- ${1:first}\n- ${2:second}\n- ${3:third}\n$0"
+    ],
+    [
+      "ordered list",
+      "Insert ordered list",
+      "1. ${1:first}\n2. ${2:second}\n3. ${3:third}\n$0"
+    ],
+    [
+      "horizontal rule",
+      "Insert horizontal rule",
+      "----------\n"
+    ],
+    [
+      "link",
+      "Insert link",
+      "[${TM_SELECTED_TEXT:${1:text}}](${2:https://})$0"
+    ],
+    [
+      "image",
+      "Insert image",
+      "![${TM_SELECTED_TEXT:${1:alt}}](${2:https://})$0"
+    ],
+    [
+      "strikethrough",
+      "Insert strikethrough",
+      "~~${1:${TM_SELECTED_TEXT}}~~"
+    ],
+    [
+      "inline math",
+      "Insert inline math",
+      "$${1:${TM_SELECTED_TEXT}}$"
+    ],
+    [
+      "fenced math",
+      "Insert fenced math",
+      "$$\n${1:${TM_SELECTED_TEXT}}\n$$"
+    ]
+  ],
+  "php": [
+    [
+      "if?",
+      "Ternary conditional assignment",
+      "$${1:retVal} = (${2:condition}) ? ${3:a} : ${4:b} ;"
+    ],
+    [
+      "array",
+      "Array initializer",
+      "$${1:arrayName} = array($0);"
+    ],
+    [
+      "shorray",
+      "Array initializer",
+      "$${1:arrayName} = [$0];"
+    ],
+    [
+      "keyval,kvp",
+      "Key-Value pair",
+      "'$1' => $2$0"
+    ],
+    [
+      "spaceship",
+      "Spaceship equality check",
+      "(${1:\\$a} <=> ${2:\\$b} === ${3|0,1,-1|})"
+    ],
+    [
+      "attr",
+      "Attribute",
+      "#[\\\\Attribute]\nclass ${1:My}Attribute${2: extends ${3:MyOther}Attribute} {\n\t$0\n}"
+    ],
+    [
+      "attr_target",
+      "attribute target",
+      "\\Attribute::${1|TARGET_ALL,TARGET_CLASS,TARGET_FUNCTION,TARGET_METHOD,TARGET_PROPERTY,TARGET_CLASS_CONSTANT,TARGET_PARAMETER,IS_REPEATABLE|}$0"
+    ],
+    [
+      "attr_with_target",
+      "Attribute - Chain targets with attr_target snippet",
+      "#[\\\\Attribute(\\Attribute::${1|TARGET_ALL,TARGET_CLASS,TARGET_FUNCTION,TARGET_METHOD,TARGET_PROPERTY,TARGET_CLASS_CONSTANT,TARGET_PARAMETER,IS_REPEATABLE|}$2)]\nclass ${3:My}Attribute${4: extends ${5:MyOther}Attribute} {\n\t$0\n}"
+    ],
+    [
+      "case",
+      "Case Block",
+      "case '${1:value}':\n\t${0:# code...}\n\tbreak;"
+    ],
+    [
+      "class",
+      "Class definition",
+      "${1:${2|final ,readonly |}}class ${3:${TM_FILENAME_BASE}}${4: extends ${5:AnotherClass}} ${6:implements ${7:Interface}}\n{\n\t$0\n}\n"
+    ],
+    [
+      "construct",
+      "class __construct",
+      "${1|public,private,protected|} function __construct(${2:${3:Type} $${4:var}${5: = ${6:null}}}$7) {\n\t\\$this->${4:var} = $${4:var};$0\n}"
+    ],
+    [
+      "class_fun",
+      "Function for classes, traits and enums",
+      "${1|public ,private ,protected |}${2: static }function ${3:FunctionName}(${4:${5:${6:Type} }$${7:var}${8: = ${9:null}}}$10) : ${11:Returntype}\n{\n\t${0:# code...}\n}"
+    ],
+    [
+      "const",
+      "Constant for classes, traits, enums",
+      "${1|public ,private ,protected |}const ${2:NAME} = $3;"
+    ],
+    [
+      "enum",
+      "enum",
+      "enum $1 {\n\tcase $2;$0\n}"
+    ],
+    [
+      "def",
+      "Definition",
+      "define('$1', ${2:'$3'});\n$0"
+    ],
+    [
+      "do",
+      "Do-While loop",
+      "do {\n\t${0:# code...}\n} while (${1:$${2:a} <= ${3:10}});"
+    ],
+    [
+      "else",
+      "Else block",
+      "else {\n\t${0:# code...}\n}"
+    ],
+    [
+      "elseif",
+      "Elseif block",
+      "elseif (${1:condition}) {\n\t${0:# code...}\n}"
+    ],
+    [
+      "for",
+      "For-loop",
+      "for ($${1:i}=${2:0}; $${1:i} < $3; $${1:i}++) { \n\t${0:# code...}\n}"
+    ],
+    [
+      "foreach",
+      "Foreach loop",
+      "foreach ($${1:variable} as $${2:key}${3: => $${4:value}}) {\n\t${0:# code...}\n}"
+    ],
+    [
+      "fun",
+      "Function - use param snippet for parameters",
+      "function ${1:FunctionName}($2)${3: : ${4:Returntype}} {\n\t$0\n}"
+    ],
+    [
+      "fun_anonymous",
+      "Anonymous Function",
+      "function ($1)${2: use ($${3:var})} {\n\t$0\n}"
+    ],
+    [
+      "if",
+      "If block",
+      "if (${1:condition}) {\n\t${0:# code...}\n}"
+    ],
+    [
+      "ifelse",
+      "If Else block",
+      "if (${1:condition}) {\n\t${2:# code...}\n} else {\n\t${3:# code...}\n}\n$0"
+    ],
+    [
+      "match",
+      "Match expression; like switch with identity checks. Use keyval snippet to chain expressions",
+      "match (${1:expression}) {\n\t$2 => $3,\n\t$4 => $5,$0\n}"
+    ],
+    [
+      "param",
+      "Parameter definition",
+      "${1:Type} $${2:var}${3: = ${4:null}}$5"
+    ],
+    [
+      "property",
+      "Property",
+      "${1|public ,private ,protected |}${2|static ,readonly |}${3:Type} $${4:var}${5: = ${6:null}};$0"
+    ],
+    [
+      "doc_class",
+      "Documented Class Declaration",
+      "/**\n * ${8:undocumented class}\n */\n${1:${2|final ,readonly |}}class ${3:${TM_FILENAME_BASE}}${4: extends ${5:AnotherClass}} ${6:implements ${7:Interface}}\n{\n\t$0\n}\n"
+    ],
+    [
+      "doc_fun",
+      "Documented function",
+      "/**\n * ${1:undocumented function summary}\n *\n * ${2:Undocumented function long description}\n *\n${3: * @param ${4:Type} $${5:var} ${6:Description}}\n${7: * @return ${8:type}}\n${9: * @throws ${10:conditon}}\n **/\n${11:public }function ${12:FunctionName}(${13:${14:${4:Type} }$${5:var}${15: = ${16:null}}}17)\n{\n\t${0:# code...}\n}"
+    ],
+    [
+      "doc_param",
+      "Paramater documentation",
+      "* @param ${1:Type} ${2:var} ${3:Description}$0"
+    ],
+    [
+      "doc_trait",
+      "Trait",
+      "/**\n * $1\n */\ntrait ${2:TraitName}\n{\n\t$0\n}\n"
+    ],
+    [
+      "doc_var",
+      "Documented Class Variable",
+      "/** @var ${1:Type} $${2:var} ${3:description} */\n${4:protected} $${2:var}${5: = ${6:null}};$0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "#endregion"
+    ],
+    [
+      "#region",
+      "Folding Region Start",
+      "#region"
+    ],
+    [
+      "switch",
+      "Switch block",
+      "switch (\\$${1:variable}) {\n\tcase '${2:value}':\n\t\t${3:# code...}\n\t\tbreak;\n\t$0\n\tdefault:\n\t\t${4:# code...}\n\t\tbreak;\n}"
+    ],
+    [
+      "this",
+      "$this->...",
+      "\\$this->$0;"
+    ],
+    [
+      "throw",
+      "Throw exception",
+      "throw new $1Exception(${2:\"${3:Error Processing Request}\"}${4:, ${5:1}});\n$0"
+    ],
+    [
+      "trait",
+      "Trait",
+      "trait ${1:TraitName}\n{\n\t$0\n}\n"
+    ],
+    [
+      "try",
+      "Try catch block",
+      "try {\n\t${1://code...}\n} catch (${2:\\Throwable} ${3:\\$th}) {\n\t${4://throw \\$th;}\n}"
+    ],
+    [
+      "use_fun",
+      "use function",
+      "use function $1;"
+    ],
+    [
+      "use_const",
+      "use const",
+      "use const $1;"
+    ],
+    [
+      "use_group",
+      "Use grouping imports",
+      "use${1| const , function |}$2\\{\n\t$0,\n}"
+    ],
+    [
+      "use_as",
+      "Use as alias",
+      "use${1| const , function |}$2 as $3;"
+    ],
+    [
+      "while",
+      "While-loop",
+      "while (${1:$${2:a} <= ${3:10}}) {\n\t${0:# code...}\n}"
+    ]
+  ],
+  "swift": [
+    [
+      "print",
+      "print(\"...\")",
+      "print(\"$1\")\n$0"
+    ],
+    [
+      "printv",
+      "print(\"\\(...)\")",
+      "print(\"\\($1)\")\n$0"
+    ],
+    [
+      "while",
+      "while statement",
+      "while ${1:condition} {\n\t$0\n}"
+    ],
+    [
+      "repeat",
+      "repeat-while statement",
+      "repeat {\n\t$0\n} while ${1:condition}"
+    ],
+    [
+      "for",
+      "for-in statement",
+      "for ${1:item} in ${2:collection} {\n\t$0\n}"
+    ],
+    [
+      "if",
+      "if statement",
+      "if ${1:condition} {\n\t$0\n}"
+    ],
+    [
+      "elif",
+      "else clause with a nested if statement",
+      "else if ${1:condition} {\n\t$0\n}"
+    ],
+    [
+      "else",
+      "else clause",
+      "else {\n\t$0\n}"
+    ],
+    [
+      "iflet",
+      "if statement with optional binding",
+      "if let ${1:value} = ${2:optional} {\n\t$0\n}"
+    ],
+    [
+      "guard",
+      "guard statement",
+      "guard ${1:condition} else {\n\t$0\n}"
+    ],
+    [
+      "guardlet",
+      "guard statement with optional binding",
+      "guard let ${1:value} = ${2:optional} else {\n\t$0\n}"
+    ],
+    [
+      "switch",
+      "switch statement",
+      "switch ${1:value} {\ncase ${2:pattern}:\n\t$0\ndefault:\n\t\n}"
+    ],
+    [
+      "do",
+      "do statement",
+      "do {\n\t$0\n} catch ${1:error} {\n\t$2\n}"
+    ],
+    [
+      "func",
+      "function declaration",
+      "func ${1:name}(${2:parameters}) -> ${3:Type} {\n\t$0\n}"
+    ],
+    [
+      "struct",
+      "struct declaration",
+      "struct ${1:Name} {\n\n\t$0\n}"
+    ],
+    [
+      "enum",
+      "enum declaration",
+      "enum ${1:Name} {\n\n\tcase $0\n}"
+    ],
+    [
+      "class",
+      "class declaration",
+      "class ${1:Name} {\n\n\t$0\n}"
+    ],
+    [
+      "protocol",
+      "protocol declaration",
+      "protocol ${1:Name} {\n\n\t$0\n}"
+    ],
+    [
+      "extension",
+      "extension declaration",
+      "extension ${1:Type} {\n\n\t$0\n}"
+    ]
+  ],
+  "typescript": [
+    [
+      "ctor",
+      "Constructor",
+      "/**\n *\n */\nconstructor() {\n\tsuper();\n\t$0\n}"
+    ],
+    [
+      "class",
+      "Class Definition",
+      "class ${1:name} {\n\tconstructor(${2:parameters}) {\n\t\t$0\n\t}\n}"
+    ],
+    [
+      "public method",
+      "Public Method Definition",
+      "/**\n * ${1:name}\n */\npublic ${1:name}() {\n\t$0\n}"
+    ],
+    [
+      "private method",
+      "Private Method Definition",
+      "private ${1:name}() {\n\t$0\n}"
+    ],
+    [
+      "import",
+      "Import external module",
+      "import { $0 } from \"${1:module}\";"
+    ],
+    [
+      "get",
+      "Property getter",
+      "\npublic get ${1:value}() : ${2:string} {\n\t${3:return $0}\n}\n"
+    ],
+    [
+      "log",
+      "Log to the console",
+      "console.log($1);\n$0"
+    ],
+    [
+      "warn",
+      "Log warning to the console",
+      "console.warn($1);\n$0"
+    ],
+    [
+      "error",
+      "Log error to the console",
+      "console.error($1);\n$0"
+    ],
+    [
+      "prop",
+      "Define a full property",
+      "\nprivate _${1:value} : ${2:string};\npublic get ${1:value}() : ${2:string} {\n\treturn this._${1:value};\n}\npublic set ${1:value}(v : ${2:string}) {\n\tthis._${1:value} = v;\n}\n"
+    ],
+    [
+      "ref",
+      "Triple-slash reference",
+      "/// <reference path=\"$1\" />\n$0"
+    ],
+    [
+      "set",
+      "Property setter",
+      "\npublic set ${1:value}(v : ${2:string}) {\n\tthis.$3 = v;\n}\n"
+    ],
+    [
+      "throw",
+      "Throw Exception",
+      "throw new Error(\"$1\");\n$0"
+    ],
+    [
+      "for",
+      "For Loop",
+      "for (let ${1:index} = 0; ${1:index} < ${2:array}.length; ${1:index}++) {\n\tconst ${3:element} = ${2:array}[${1:index}];\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "foreach =>",
+      "For-Each Loop using =>",
+      "${1:array}.forEach(${2:element} => {\n\t$TM_SELECTED_TEXT$0\n});"
+    ],
+    [
+      "forin",
+      "For-In Loop",
+      "for (const ${1:key} in ${2:object}) {\n\tif (!Object.hasOwn(${2:object}, ${1:key})) continue;\n\t\n\tconst ${3:element} = ${2:object}[${1:key}];\n\t\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "forof",
+      "For-Of Loop",
+      "for (const ${1:element} of ${2:object}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "forawaitof",
+      "For-Await-Of Loop",
+      "for await (const ${1:element} of ${2:object}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "function",
+      "Function Statement",
+      "function ${1:name}(${2:params}:${3:type}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "if",
+      "If Statement",
+      "if (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "ifelse",
+      "If-Else Statement",
+      "if (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n} else {\n\t\n}"
+    ],
+    [
+      "new",
+      "New Statement",
+      "const ${1:name} = new ${2:type}(${3:arguments});$0"
+    ],
+    [
+      "switch",
+      "Switch Statement",
+      "switch (${1:key}) {\n\tcase ${2:value}:\n\t\t$0\n\t\tbreak;\n\n\tdefault:\n\t\tbreak;\n}"
+    ],
+    [
+      "while",
+      "While Statement",
+      "while (${1:condition}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "dowhile",
+      "Do-While Statement",
+      "do {\n\t$TM_SELECTED_TEXT$0\n} while (${1:condition});"
+    ],
+    [
+      "trycatch",
+      "Try-Catch Statement",
+      "try {\n\t$TM_SELECTED_TEXT$0\n} catch (${1:error}) {\n\t\n}"
+    ],
+    [
+      "settimeout",
+      "Set Timeout Function",
+      "setTimeout(() => {\n\t$TM_SELECTED_TEXT$0\n}, ${1:timeout});"
+    ],
+    [
+      "setinterval",
+      "Set Interval Function",
+      "setInterval(() => {\n\t$TM_SELECTED_TEXT$0\n}, ${1:interval});"
+    ],
+    [
+      "#region",
+      "Folding Region Start",
+      "//#region $0"
+    ],
+    [
+      "#endregion",
+      "Folding Region End",
+      "//#endregion"
+    ],
+    [
+      "newpromise",
+      "Create a new Promise",
+      "new Promise<${1:void}>((resolve, reject) => {\n\t$TM_SELECTED_TEXT$0\n})"
+    ],
+    [
+      "async function",
+      "Async Function Statement",
+      "async function ${1:name}(${2:params}:${3:type}) {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "async arrow function",
+      "Async Function Expression",
+      "async (${1:params}:${2:type}) => {\n\t$TM_SELECTED_TEXT$0\n}"
+    ]
+  ],
+  "vb": [
+    [
+      "for",
+      "For Next Loop",
+      "For ${1:index} As ${2:ObjectType} = ${3:lower} To ${4:Upper}\n\t$0\nNext ${1:index}"
+    ],
+    [
+      "fore",
+      "For Each...Next",
+      "For Each ${1:Variable} As ${2:ObjectType} In ${3:Collection}\n\t$0\nNext"
+    ],
+    [
+      "fori",
+      "For i...Next i",
+      "For i As ${1:Integer} = ${2:Lower} To ${3:Upper}\n\t$0\nNext i"
+    ],
+    [
+      "forj",
+      "For j...Next j",
+      "For j As ${1:Integer} = ${2:Lower} To ${3:Upper}\n\t$0\nNext j"
+    ],
+    [
+      "pf",
+      "Public Function...",
+      "Public Function ${1:FunctionName}(${2:ParameterList}) As ${3:ReturnType}\n\tTry\n\t\t$0\n\tCatch ex As Exception\n\tEnd Try\n\tReturn ${3:ReturnValue}\nEnd Function"
+    ],
+    [
+      "ps",
+      "Public Sub ...",
+      "Public Sub ${1:ProcedureName}(${2:ParameterList})\n\tTry\n\t\t$0\n\tCatch ex As Exception\n\tEnd Try\nEnd Sub"
+    ],
+    [
+      "while",
+      "While ... End While",
+      "While ${1:Boolean}\n\t$0\nEnd While"
+    ],
+    [
+      "#Region",
+      "Folding Region Start",
+      "#Region $0"
+    ],
+    [
+      "#End Region",
+      "Folding Region End",
+      "#End Region"
+    ]
+  ],
+  "rust": [
+    [
+      "fn",
+      "Function",
+      "fn ${1:name}(${2:args}) -> ${3:Result<(), Error>} {\n\t$0\n}"
+    ],
+    [
+      "main",
+      "Entry point",
+      "fn main() {\n\t$0\n}"
+    ],
+    [
+      "test",
+      "Unit test",
+      "#[test]\nfn ${1:name}() {\n\t$0\n}"
+    ],
+    [
+      "struct",
+      "Struct",
+      "struct ${1:${TM_FILENAME_BASE}} {\n\t$0\n}"
+    ],
+    [
+      "impl",
+      "Implementation",
+      "impl ${1:Type} {\n\t$0\n}"
+    ],
+    [
+      "match",
+      "Match expression",
+      "match ${1:value} {\n\t${2:pattern} => ${3:result},\n\t_ => $0,\n}"
+    ],
+    [
+      "for",
+      "For loop",
+      "for ${1:item} in ${2:items} {\n\t$TM_SELECTED_TEXT$0\n}"
+    ],
+    [
+      "println",
+      "Print line",
+      "println!(\"{:?}\", ${1:value});$0"
+    ],
+    [
+      "iflet",
+      "Conditional destructuring",
+      "if let ${1:Some(value)} = ${2:expr} {\n\t$0\n}"
+    ],
+    [
+      "mod",
+      "Module",
+      "mod ${1:name} {\n\t$0\n}"
+    ]
+  ],
+  "python": [
+    [
+      "def",
+      "Function",
+      "def ${1:name}(${2:args}):\n\t${3:pass}$0"
+    ],
+    [
+      "class",
+      "Class",
+      "class ${1:Name}:\n\tdef __init__(self):\n\t\t${2:pass}$0"
+    ],
+    [
+      "main",
+      "Script entry point",
+      "if __name__ == \"__main__\":\n\t$0"
+    ],
+    [
+      "for",
+      "For loop",
+      "for ${1:item} in ${2:items}:\n\t${TM_SELECTED_TEXT:${3:pass}}$0"
+    ],
+    [
+      "if",
+      "If statement",
+      "if ${1:condition}:\n\t${TM_SELECTED_TEXT:${2:pass}}$0"
+    ],
+    [
+      "print",
+      "Print value",
+      "print(${1:value})$0"
+    ]
+  ],
+  "go": [
+    [
+      "func",
+      "Function",
+      "func ${1:name}(${2:args}) ${3:error} {\n\t$0\n}"
+    ],
+    [
+      "main",
+      "Entry point",
+      "func main() {\n\t$0\n}"
+    ],
+    [
+      "iferr",
+      "Return error",
+      "if err != nil {\n\treturn ${1:err}\n}$0"
+    ],
+    [
+      "for",
+      "Range loop",
+      "for ${1:i}, ${2:item} := range ${3:items} {\n\t$TM_SELECTED_TEXT$0\n}"
+    ]
+  ]
+}

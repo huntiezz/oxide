@@ -1,0 +1,133 @@
+{
+  "version": "1.151.1",
+  "declarationSha256LF": "2ed839b15a70a248cea4f01e88310a9d819f8a58ad6a07a1b5b33c09d8310d59",
+  "criterion": "Runtime names only. A present name does not imply behavior or UI parity.",
+  "features": [
+    "tabs",
+    "document",
+    "workspaceEdits",
+    "editAck",
+    "saveAs",
+    "dialogs",
+    "decorations",
+    "clipboard",
+    "terminals",
+    "taskApproval",
+    "windowState",
+    "fileDecorations",
+    "contexts",
+    "reveal",
+    "webviewPreview",
+    "external",
+    "chat",
+    "workspaceFolders"
+  ],
+  "notes": [
+    "Counts describe the native Node bridge, independent of the upstream compatibility workbench.",
+    "env.machineId and env.sessionId are independent, per-process random UUIDs. The host persists neither.",
+    "Telemetry is disabled. Authentication, tools and models require enabled providers and consent.",
+    "Tree, comments and timeline navigation use native pickers. A subset of editor decoration styles is supported.",
+    "Local tasks require approval. Shell events use OSC 633 markers on extension-owned pseudoterminals only.",
+    "Debugging uses inline or approved local stdio adapters. Webview content uses a separately approved browser preview.",
+    "Notebook cells use a text picker. Renderers can opt into a preview. Test history is held in memory.",
+    "MCP supports provider definition discovery only. No MCP clients or server processes are started."
+  ],
+  "classes": {
+    "available": 123,
+    "declared": 123,
+    "missing": []
+  },
+  "enums": {
+    "available": 65,
+    "declared": 65,
+    "missing": []
+  },
+  "methodsMissing": {},
+  "namespaceMembers": {
+    "available": 221,
+    "declared": 221,
+    "missing": []
+  },
+  "namespaces": {
+    "tasks": {
+      "available": 8,
+      "declared": 8,
+      "missing": []
+    },
+    "env": {
+      "available": 21,
+      "declared": 21,
+      "missing": []
+    },
+    "commands": {
+      "available": 4,
+      "declared": 4,
+      "missing": []
+    },
+    "window": {
+      "available": 57,
+      "declared": 57,
+      "missing": []
+    },
+    "workspace": {
+      "available": 48,
+      "declared": 48,
+      "missing": []
+    },
+    "languages": {
+      "available": 40,
+      "declared": 40,
+      "missing": []
+    },
+    "notebooks": {
+      "available": 3,
+      "declared": 3,
+      "missing": []
+    },
+    "scm": {
+      "available": 2,
+      "declared": 2,
+      "missing": []
+    },
+    "debug": {
+      "available": 18,
+      "declared": 18,
+      "missing": []
+    },
+    "extensions": {
+      "available": 3,
+      "declared": 3,
+      "missing": []
+    },
+    "comments": {
+      "available": 1,
+      "declared": 1,
+      "missing": []
+    },
+    "authentication": {
+      "available": 4,
+      "declared": 4,
+      "missing": []
+    },
+    "l10n": {
+      "available": 3,
+      "declared": 3,
+      "missing": []
+    },
+    "tests": {
+      "available": 1,
+      "declared": 1,
+      "missing": []
+    },
+    "chat": {
+      "available": 1,
+      "declared": 1,
+      "missing": []
+    },
+    "lm": {
+      "available": 7,
+      "declared": 7,
+      "missing": []
+    }
+  }
+}

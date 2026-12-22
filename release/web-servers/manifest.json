@@ -1,0 +1,13 @@
+{
+  "sha256": {
+    "LICENSE.txt": "cce33203a80863c22499035b1cfb6aba5df5f02e4ea2669cf5bc5730c1864236",
+    "ServerNotices.txt": "6fc2b448955e0815d856a6011b8b723f0c86c7664e3493fe204362d6aac4fa94",
+    "ThirdPartyNotices.txt": "51b3fd6b279f33c324ba7d32ed9f8849bb51cc2d7c61eaf13c2e8eba5efdd523",
+    "css-language-features/server/dist/node/cssServerMain.js": "836436950f14ed0d2cf325cdbb0a942b881147f552ed672a8d52475fe93082f2",
+    "html-language-features/server/dist/node/htmlServerMain.js": "5d23889bcdca8c4c3c83712822e522605a407348b3f25f4a14ede713541f371b",
+    "json-language-features/server/dist/node/jsonServerMain.js": "1e7c9af4d1b85950273ec8d7944655030c459fe30f528d6aac1b35896c60eedd",
+    "package.json": "89c47db7851f89caec72da4f215ebc21cf1e294aeef3b45d2583562d846ab035"
+  },
+  "upstream": "https://github.com/microsoft/vscode/tree/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d",
+  "version": "1.151.1"
+}

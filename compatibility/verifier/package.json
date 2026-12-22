@@ -1,0 +1,11 @@
+{
+  "name": "oxide-ovsx-sign",
+  "version": "1.0.0",
+  "description": "Open VSX signature verification for Oxide Workbench",
+  "license": "MIT",
+  "private": true,
+  "main": "./index.cjs",
+  "dependencies": {
+    "yauzl-promise": "4.0.0"
+  }
+}
