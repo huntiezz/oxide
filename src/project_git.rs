@@ -746,7 +746,7 @@ mod tests {
 
     fn wait(p: &mut Project) {
         let start = Instant::now();
-        while p.git_busy || p.indexing {
+        while p.git_busy || p.indexing || p.history_busy {
             assert!(
                 start.elapsed() < Duration::from_secs(30),
                 "Git worker timeout"
