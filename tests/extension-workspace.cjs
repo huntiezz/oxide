@@ -189,6 +189,138 @@ module.exports = createFixture => {
         await take('message', m => m.text === 'finished tabs');
         assert.equal(fs.readFileSync(disk, 'utf8'), 'original');
     });
+    test('split tabs share a document and preserve distinct view selections, identities and lifetimes', async t => {
+        const { doc, extension, start, send, take, reply } = createFixture(t);
+        extension(async (v, assert) => {
+            const w = v.window,
+                groups = w.tabGroups;
+            const first = w.activeTextEditor;
+            const document = first.document;
+            const opened = [],
+                closed = [],
+                focus = [],
+                visible = [],
+                columns = [];
+            const closedDocs = [];
+            groups.onDidChangeTabGroups(e => {
+                opened.push(...e.opened);
+                closed.push(...e.closed);
+            });
+            w.onDidChangeActiveTextEditor(e => focus.push(e));
+            w.onDidChangeVisibleTextEditors(e => visible.push(e.length));
+            w.onDidChangeTextEditorViewColumn(e => columns.push(e.viewColumn));
+            v.workspace.onDidCloseTextDocument(doc => closedDocs.push(doc));
+            let second, firstTab, secondTab;
+            v.commands.registerCommand('fixture.split', async () => {
+                firstTab = groups.activeTabGroup.activeTab;
+                second = await w.showTextDocument(document, v.ViewColumn.Beside, true);
+                assert.equal(w.activeTextEditor, first);
+                assert.equal(groups.all.length, 2);
+                assert.equal(opened.length, 1);
+                secondTab = opened[0].activeTab;
+                assert.equal(secondTab.group, groups.all[1]);
+                assert.equal(secondTab.group.isActive, false);
+                assert.equal(firstTab.group.isActive, true);
+                assert.equal(firstTab.isActive, true);
+                assert.equal(secondTab.isActive, true);
+                assert.equal(secondTab.isPreview, true);
+                assert.notEqual(firstTab, secondTab);
+                assert.equal(firstTab.input.uri.toString(), secondTab.input.uri.toString());
+                assert.equal(second.document, document);
+                assert.equal(v.workspace.textDocuments.length, 1);
+                assert.equal(first.viewColumn, 1);
+                assert.equal(second.viewColumn, 2);
+                assert.equal(first.selection.active.character, 5);
+                assert.equal(second.selection.active.line, 1);
+                assert.equal(second.selection.active.character, 3);
+                assert.equal(second.visibleRanges[0].start.line, 1);
+                assert.equal(w.visibleTextEditors[0], first);
+                assert.equal(w.visibleTextEditors[1], second);
+                assert.deepEqual(visible, [2]);
+                second.selection = new v.Selection(1, 0, 1, 1);
+                await second.revealRange(second.selection);
+                assert.equal(await second.edit(b => b.insert(new v.Position(1, 1), '!')), false);
+                assert.equal(first.selection.active.character, 5);
+                await w.showInformationMessage('split ready');
+            });
+            v.commands.registerCommand('fixture.focus', async () => {
+                assert.equal(groups.activeTabGroup, secondTab.group);
+                assert.equal(w.activeTextEditor, second);
+                assert.equal(focus.length, 1);
+                assert.equal(focus[0], second);
+                assert.equal(firstTab.group.activeTab, firstTab);
+                assert.deepEqual(visible, [2]);
+                assert.equal(await groups.close(firstTab, true), true);
+                assert.equal(groups.all.length, 1);
+                assert.equal(closed[0], firstTab.group);
+                assert.equal(w.activeTextEditor, second);
+                assert.equal(second.viewColumn, 1);
+                assert.deepEqual(columns, [1]);
+                assert.deepEqual(visible, [2, 1]);
+                assert.equal(closedDocs.length, 0);
+                assert.equal(await groups.close(firstTab), false);
+                assert.equal(await first.edit(b => b.insert(new v.Position(1, 1), '!')), false);
+                assert.equal(await groups.close(secondTab.group), true);
+                assert.equal(closedDocs.length, 1);
+                assert.equal(closedDocs[0], document);
+                assert.equal(document.isClosed, true);
+                assert.equal(w.activeTextEditor, undefined);
+                assert.equal(w.visibleTextEditors.length, 0);
+                await w.showInformationMessage('split closed');
+            });
+        });
+        start(doc, [...features, 'tabGroups', 'reveal']);
+        await take('ready');
+        const left = { id: 1, viewColumn: 1, active: doc.path, tabs: [{ path: doc.path, anchor: 2, head: 5 }] };
+        const right = {
+            id: 2,
+            viewColumn: 2,
+            active: doc.path,
+            tabs: [{ path: doc.path, anchor: 7, head: 10, preview: true, visible: [{ start: 7, end: 10 }] }]
+        };
+        const layout = (groups, activeGroup) =>
+            send({ op: 'tabs', tabs: [doc], active: doc.path, groups, activeGroup });
+        layout([left], 1);
+        send({ op: 'command', id: 'fixture.split' });
+        const show = await take('document', e => e.action === 'open');
+        assert.equal(show.viewColumn, -2);
+        assert.equal(show.preserveFocus, true);
+        layout([left, right], 1);
+        reply(show);
+        const selection = await take('select');
+        assert.equal(selection.group, 2);
+        assert.equal(selection.anchor, 7);
+        assert.equal(selection.head, 8);
+        const reveal = await take('reveal');
+        assert.equal(reveal.group, 2);
+        reply(reveal);
+        const edit = await take('edit');
+        assert.equal(edit.group, 2);
+        reply(edit, false);
+        await take('message', m => m.text === 'split ready');
+        layout([left, right], 2);
+        send({ op: 'sync', document: { ...doc, group: 2, anchor: 7, head: 8 } });
+        send({ op: 'command', id: 'fixture.focus' });
+        const closeFirst = await take('document');
+        assert.equal(closeFirst.group, 1);
+        assert.equal(closeFirst.action, 'close');
+        assert.equal(closeFirst.preserveFocus, true);
+        layout([{ ...right, viewColumn: 1 }], 2);
+        reply(closeFirst);
+        const closeSecond = await take('document');
+        assert.equal(closeSecond.group, 2);
+        assert.equal(closeSecond.preserveFocus, false);
+        send({
+            op: 'tabs',
+            tabs: [],
+            active: null,
+            groups: [{ id: 2, viewColumn: 1, active: null, tabs: [] }],
+            activeGroup: 2
+        });
+        send({ op: 'sync', document: null });
+        reply(closeSecond);
+        await take('message', m => m.text === 'split closed');
+    });
     test('virtual document provider refreshes read-only tabs and tears down subscriptions', async t => {
         const { extension, start, take, send, reply } = createFixture(t);
         extension(async (v, assert) => {
@@ -378,7 +510,10 @@ module.exports = createFixture => {
                 }
             });
             const data = await exec('vscode.executeDataToNotebook', 'demo', Buffer.from('first'));
-            assert.equal(Buffer.from(await exec('vscode.executeNotebookToData', 'demo', data)).toString(), 'first');
+            assert.equal(
+                Buffer.from(await exec('vscode.executeNotebookToData', 'demo', data)).toString(),
+                'first'
+            );
             const n = await w.openNotebookDocument('demo', data);
             assert.equal(v.languages.match({ notebookType: 'demo', language: 'abc' }, n.cellAt(0).document), 10);
             assert.equal(n.cellCount, 1);
@@ -855,7 +990,10 @@ module.exports = createFixture => {
         fs.writeFileSync(path.join(second, 'other.abc'), 'hello');
         fs.writeFileSync(path.join(third, 'third.abc'), 'third');
         fs.mkdirSync(path.join(second, '.vscode'));
-        fs.writeFileSync(path.join(second, '.vscode', 'settings.json'), JSON.stringify({ 'test.value': 'folder' }));
+        fs.writeFileSync(
+            path.join(second, '.vscode', 'settings.json'),
+            JSON.stringify({ 'test.value': 'folder' })
+        );
         f.extension(async (v, assert) => {
             const w = v.workspace,
                 [main, library] = w.workspaceFolders;

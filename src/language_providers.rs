@@ -17,6 +17,8 @@ pub enum Provider {
     DocumentSymbols,
     Rename(String),
     QuickFix,
+    Refactors,
+    ResolveRefactor(Refactor),
     FormatSelection { tab: usize, spaces: bool },
 }
 
@@ -44,18 +46,32 @@ pub struct Target {
     pub kind: u32,
     /// Full declaration for scope tracking. The four fields above still
     /// identify just the selection, so Go To Symbol can select the name.
-    pub scope: Option<(Point,Point)>,
+    pub scope: Option<(Point, Point)>,
+    /// Some providers describe siblings whose source ranges overlap, such as
+    /// the property declared by a TypeScript constructor parameter.
+    pub tree_depth: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileEdit {
     pub path: PathBuf,
+    pub create: bool,
     pub before: String,
     pub after: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refactor {
+    pub group: String,
+    pub command: String,
+    pub title: String,
+    pub kind: String,
+    pub target: Option<PathBuf>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditAction {
     pub title: String,
+    /// TypeScript sends the edits lazily, after an action is chosen.
+    pub refactor: Option<Refactor>,
     pub files: Vec<FileEdit>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +182,9 @@ impl ProviderRequest {
                     "textDocument":document, "range":range, "options":{"tabSize":(*tab).max(1),"insertSpaces":spaces}
                 }),
             ),
+            Provider::Refactors | Provider::ResolveRefactor(_) => {
+                return Err("This request requires TypeScript.");
+            }
             Provider::QuickFix => {
                 let relevant: Vec<_> = diagnostics
                     .iter()
@@ -213,6 +232,25 @@ impl ProviderRequest {
                     "file":path,"line":start.0+1,"offset":start.1+1,"endLine":end.0+1,"endOffset":end.1+1
                 }),
             ),
+            Provider::Refactors | Provider::ResolveRefactor(_) => {
+                if !self.trusted {
+                    return Err(FILE_UNAVAILABLE);
+                }
+                let mut args = json!({"file":path,"startLine":start.0+1,"startOffset":start.1+1,
+                    "endLine":end.0+1,"endOffset":end.1+1});
+                if let Provider::ResolveRefactor(action) = &self.kind {
+                    args["refactor"] = json!(action.group);
+                    args["action"] = json!(action.command);
+                    if let Some(target) = &action.target {
+                        args["interactiveRefactorArguments"] = json!({"targetFile":target});
+                    }
+                    ("getEditsForRefactor", args)
+                } else {
+                    args["triggerReason"] = json!("invoked");
+                    args["includeInteractiveActions"] = json!(true);
+                    ("getApplicableRefactors", args)
+                }
+            }
             Provider::QuickFix => {
                 let mut codes = Vec::new();
                 let mut span = None;
@@ -254,6 +292,9 @@ struct Snapshot {
     path: PathBuf,
     text: String,
     index: ropey::Rope,
+    // tsserver reads closed files from disk. Open buffers have already
+    // been synchronized using LF, independently of their save encoding.
+    crlf: Vec<bool>,
     version: Option<u64>,
 }
 
@@ -265,6 +306,26 @@ impl Snapshot {
         let start = self.index.line_to_byte(row);
         let end = self.index.line_to_byte(row + 1);
         Ok(self.text[start..end].trim_end_matches('\n'))
+    }
+
+    /// tsserver reports a deleted line ending as the final column of
+    /// the old line in some refactors, including the line break itself.
+    /// Accept exactly the start of the next row, never a position inside it.
+    fn edit_byte(&self, point: Point, wire: Wire) -> Answer<usize> {
+        if let Ok((_, _, byte)) = self.local(point) {
+            return Ok(byte);
+        }
+        let (row, units) = point;
+        if wire == Wire::TypeScript && row < self.index.len_lines().saturating_sub(1) {
+            let first = self.index.line_to_char(row);
+            let next = self.index.line_to_char(row + 1);
+            let length = self.index.char_to_utf16_cu(next) - self.index.char_to_utf16_cu(first);
+            let extra = usize::from(self.crlf.get(row).copied().unwrap_or(false));
+            if units == length + extra {
+                return Ok(self.index.char_to_byte(next));
+            }
+        }
+        Err(INVALID_POSITION)
     }
 
     // Thousands of references may share one minified line. Use the rope's
@@ -329,7 +390,7 @@ fn normalized(path: &Path) -> Answer<PathBuf> {
     }
 }
 
-pub(super) fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -357,6 +418,7 @@ impl Documents<'_> {
             if self.cache.len() >= MAX_FILES {
                 return Err(LIMIT);
             }
+            let mut crlf = Vec::new();
             let (path, text, version) = if let Some((path, text, version)) =
                 self.open.iter().find(|(p, _, _)| same_path(p, &key))
             {
@@ -390,6 +452,16 @@ impl Documents<'_> {
                 if data.len() > max || data.contains('\0') {
                     return Err(FILE_UNAVAILABLE);
                 }
+                if self.wire == Wire::TypeScript && data.contains("\r\n") {
+                    let bytes = data.as_bytes();
+                    for (i, &byte) in bytes.iter().enumerate() {
+                        if byte == b'\n' {
+                            crlf.push(i != 0 && bytes[i - 1] == b'\r');
+                        } else if byte == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+                            crlf.push(false);
+                        }
+                    }
+                }
                 let text = data
                     .strip_prefix('\u{feff}')
                     .unwrap_or(&data)
@@ -405,6 +477,7 @@ impl Documents<'_> {
                     path,
                     text,
                     index,
+                    crlf,
                     version,
                 },
             );
@@ -443,6 +516,7 @@ impl Documents<'_> {
             label,
             kind,
             scope: None,
+            tree_depth: None,
         })
     }
 
@@ -471,14 +545,17 @@ impl Documents<'_> {
     }
 
     fn scope(&mut self, target: &Target, span: &Value) -> Option<(Point, Point)> {
-        let start=point(&span["start"],self.wire)?;
-        let end=point(&span["end"],self.wire)?;
+        let start = point(&span["start"], self.wire)?;
+        let end = point(&span["end"], self.wire)?;
         let doc = self.source(&target.path).ok()?;
-        let (r1,c1,_)=doc.local(start).ok()?;
-        let (r2,c2,_)=doc.local(end).ok()?;
-        let from=(r1,c1);
-        let to=(r2,c2);
-        (from<= (target.line,target.column) && (target.end_line,target.end_column)<=to && from<to).then_some((from,to))
+        let (r1, c1, _) = doc.local(start).ok()?;
+        let (r2, c2, _) = doc.local(end).ok()?;
+        let from = (r1, c1);
+        let to = (r2, c2);
+        (from <= (target.line, target.column)
+            && (target.end_line, target.end_column) <= to
+            && from < to)
+            .then_some((from, to))
     }
 
     fn symbols(&mut self, items: &Value, out: &mut Vec<Target>, depth: usize) {
@@ -492,8 +569,9 @@ impl Documents<'_> {
             match self.wire {
                 Wire::Lsp => {
                     if let Ok(mut t) = self.lsp_location(item, true) {
-                        let span=item.get("range").unwrap_or(&item["location"]["range"]);
-                        t.scope=self.scope(&t,span);
+                        let span = item.get("range").unwrap_or(&item["location"]["range"]);
+                        t.scope = self.scope(&t, span);
+                        t.tree_depth = item.get("range").map(|_|depth);
                         out.push(t);
                     }
                     self.symbols(&item["children"], out, depth + 1);
@@ -504,8 +582,10 @@ impl Documents<'_> {
                         .filter(|v| v.is_object())
                         .unwrap_or(&item["spans"][0]);
                     let kind = ts_symbol(item["kind"].as_str().unwrap_or_default());
-                    if let Ok(mut t) = self.location(self.origin, span, item["text"].as_str(), kind) {
-                        t.scope=self.scope(&t,&item["spans"][0]);
+                    if let Ok(mut t) = self.location(self.origin, span, item["text"].as_str(), kind)
+                    {
+                        t.scope = self.scope(&t, &item["spans"][0]);
+                        t.tree_depth = Some(depth);
                         out.push(t);
                     }
                     self.symbols(&item["childItems"], out, depth + 1);
@@ -571,14 +651,14 @@ fn ts_symbol(kind: &str) -> u32 {
         "module" | "external module name" => 2,
         "namespace" => 3,
         "class" | "local class" => 5,
-        "method" | "getter" | "setter" => 6,
-        "property" => 7,
-        "member variable" => 8,
+        "method" => 6,
+        "property" | "member variable" | "getter" | "setter" => 7,
         "constructor" => 9,
         "enum" => 10,
         "interface" => 11,
         "function" | "local function" | "call" | "index" => 12,
-        "const" => 14,
+        // The TS document-symbol provider classifies const as a variable.
+        "const" => 13,
         "enum member" => 22,
         "type" | "type parameter" => 26,
         _ => 13,
@@ -620,8 +700,8 @@ impl Changes {
             };
             let start = point(&span["start"], wire).ok_or(INVALID_EDIT)?;
             let end = point(&span["end"], wire).ok_or(INVALID_EDIT)?;
-            let a = doc.local(start)?.2;
-            let b = doc.local(end)?.2;
+            let a = doc.edit_byte(start, wire)?;
+            let b = doc.edit_byte(end, wire)?;
             if a > b {
                 return Err(INVALID_EDIT);
             }
@@ -717,6 +797,7 @@ impl Changes {
                 .checked_sub(before.len() + after.len())
                 .ok_or(LIMIT)?;
             files.push(FileEdit {
+                create: false,
                 path,
                 before: before.clone(),
                 after,
@@ -724,6 +805,7 @@ impl Changes {
         }
         docs.output_left = budget;
         Ok((!files.is_empty()).then(|| EditAction {
+            refactor: None,
             title: title.chars().take(240).collect(),
             files,
         }))
@@ -755,6 +837,86 @@ impl Documents<'_> {
         changes.finish(self, title)
     }
 
+    /// TS sends a zero-based sentinel for the first insertion of a
+    /// proposed file. Only a selected "move to new file" action can use
+    /// this form. Return an empty-baseline edit and leave creation to Save.
+    fn moved_file(&self, path: &Path, change: &Value) -> Answer<FileEdit> {
+        let path = normalized(path)?;
+        let root = self.root.ok_or(FILE_UNAVAILABLE)?;
+        let parent = path.parent().ok_or(FILE_UNAVAILABLE)?;
+        if !path.ancestors().any(|a| same_path(a, root))
+            || !parent.is_dir()
+            || !parent
+                .canonicalize()
+                .map_err(|_| FILE_UNAVAILABLE)?
+                .starts_with(root.canonicalize().map_err(|_| FILE_UNAVAILABLE)?)
+            || !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs")
+            )
+            || !path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            || self.open.iter().any(|(p, _, _)| same_path(p, &path))
+        {
+            return Err(FILE_UNAVAILABLE);
+        }
+        let start = &change["start"];
+        if start != &change["end"]
+            || !matches!(
+                (start["line"].as_u64(), start["offset"].as_u64()),
+                (Some(0), Some(0)) | (Some(1), Some(1))
+            )
+        {
+            return Err(INVALID_EDIT);
+        }
+        let raw = change["newText"].as_str().ok_or(INVALID_EDIT)?;
+        if raw.is_empty() || raw.len() > 2 * MIB || raw.contains('\0') {
+            return Err(INVALID_EDIT);
+        }
+        Ok(FileEdit {
+            path,
+            create: true,
+            before: String::new(),
+            after: raw.replace("\r\n", "\n").replace('\r', "\n"),
+        })
+    }
+
+    fn resolve_refactor(&mut self, refactor: &Refactor, result: &Value) -> Answer<ProviderResult> {
+        if self.root.is_none() || self.wire != Wire::TypeScript {
+            return Err(FILE_UNAVAILABLE);
+        }
+        if let Some(reason) = result["notApplicableReason"].as_str() {
+            return Ok(ProviderResult::Error(reason.chars().take(400).collect()));
+        }
+        let mut changes = Changes::default();
+        let mut created = None;
+        let edits = result["edits"].as_array().ok_or(INVALID_EDIT)?;
+        if edits.len() > MAX_FILES {
+            return Err(LIMIT);
+        }
+        for group in edits {
+            let path = Path::new(group["fileName"].as_str().ok_or(INVALID_EDIT)?);
+            let items = &group["textChanges"];
+            if group["isNewFile"] == true || items[0]["start"]["line"] == 0 {
+                if created.is_some()
+                    || !matches!(refactor.kind.as_str(), "refactor.move.newFile")
+                    || items.as_array().is_none_or(|a| a.len() != 1)
+                {
+                    return Err(INVALID_EDIT);
+                }
+                created = Some(self.moved_file(path, &items[0])?);
+            } else {
+                changes.append(self, path, None, items, None)?;
+            }
+        }
+        let mut action = changes.finish(self, &refactor.title)?.ok_or(INVALID_EDIT)?;
+        if let Some(created) = created {
+            action.files.push(created);
+        }
+        Ok(ProviderResult::Actions(vec![action]))
+    }
+
     fn respond(&mut self, request: &ProviderRequest, result: &Value) -> Answer<ProviderResult> {
         let mut changes = Changes::default();
         let action = match &request.kind {
@@ -777,6 +939,62 @@ impl Documents<'_> {
                 }
                 changes.finish(self, &format!("Rename to {name}"))?
             }
+            Provider::Refactors => {
+                if self.root.is_none() || self.wire != Wire::TypeScript {
+                    return Err(FILE_UNAVAILABLE);
+                }
+                let mut actions = Vec::new();
+                for group in result.as_array().into_iter().flatten().take(MAX_ACTIONS) {
+                    let Some(group_name) = group["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty() && s.len() <= 256)
+                    else {
+                        continue;
+                    };
+                    for candidate in group["actions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(MAX_ACTIONS)
+                    {
+                        if actions.len() >= MAX_ACTIONS {
+                            break;
+                        }
+                        let Some(command) = candidate["name"]
+                            .as_str()
+                            .filter(|s| !s.is_empty() && s.len() <= 256)
+                        else {
+                            continue;
+                        };
+                        if candidate["notApplicableReason"].is_string()
+                            || candidate["isInteractive"] == true && command != "Move to file"
+                        {
+                            continue;
+                        }
+                        let kind = candidate["kind"].as_str().unwrap_or("refactor");
+                        let title: String = candidate["description"]
+                            .as_str()
+                            .unwrap_or(command)
+                            .chars()
+                            .take(240)
+                            .collect();
+                        let refactor = Refactor {
+                            group: group_name.into(),
+                            command: command.into(),
+                            title: title.clone(),
+                            kind: kind.chars().take(120).collect(),
+                            target: None,
+                        };
+                        actions.push(EditAction {
+                            title,
+                            files: Vec::new(),
+                            refactor: Some(refactor),
+                        });
+                    }
+                }
+                return Ok(ProviderResult::Actions(actions));
+            }
+            Provider::ResolveRefactor(refactor) => return self.resolve_refactor(refactor, result),
             Provider::QuickFix => {
                 let mut actions = Vec::new();
                 let mut error = None;
@@ -869,6 +1087,57 @@ mod tests {
             iter::once((path, "🙂abc", Some(3))),
             &result,
         )
+    }
+
+    #[test]
+    fn ts_refactor_accepts_exact_line_break_end_but_never_half_crlf_or_half_surrogate() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("main.ts");
+        let closed = root.path().join("helpers.ts");
+        let moved = root.path().join("result.ts");
+        let original = "🙂a\r\nb\nc";
+        fs::write(&closed, original).unwrap();
+        let mut req = request(Provider::ResolveRefactor(Refactor {
+            group: "Move to a new file".into(),
+            command: "Move to a new file".into(),
+            title: "Move".into(),
+            kind: "refactor.move.newFile".into(),
+            target: None,
+        }));
+        let response = |line: usize, end: usize| {
+            json!({"edits":[
+                {"fileName":closed,"textChanges":[{"start":{"line":line,"offset":1},
+                    "end":{"line":line,"offset":end},"newText":""}]},
+                {"fileName":moved,"textChanges":[{"start":{"line":0,"offset":0},
+                    "end":{"line":0,"offset":0},"newText":"export class Moved {}\r\n"}]}
+            ]})
+        };
+        let run = |req: &ProviderRequest, line, end| {
+            reply(&path, req, Wire::TypeScript, response(line, end))
+        };
+        assert!(matches!(run(&req, 1, 6), ProviderResult::Error(_)));
+        req.trusted = true;
+        for (line, end) in [(1, 2), (1, 5), (1, 7), (2, 4), (3, 3)] {
+            assert!(
+                matches!(run(&req, line, end), ProviderResult::Error(_)),
+                "{line}:{end}"
+            );
+        }
+        for (line, end, expected) in [(1, 6, "b\nc"), (2, 3, "🙂a\nc")] {
+            let ProviderResult::Actions(actions) = run(&req, line, end) else {
+                panic!()
+            };
+            let files = &actions[0].files;
+            assert_eq!(files.len(), 2);
+            assert_eq!(files[0].after, expected);
+            assert!(files[1].create && files[1].before.is_empty());
+            assert_eq!(files[1].after, "export class Moved {}\n");
+        }
+        assert!(!moved.exists());
+        fs::write(&moved, "concurrent").unwrap();
+        assert!(matches!(run(&req, 1, 6), ProviderResult::Error(_)));
+        assert_eq!(fs::read_to_string(&moved).unwrap(), "concurrent");
+        assert_eq!(fs::read_to_string(&closed).unwrap(), original);
     }
 
     #[test]
@@ -988,8 +1257,8 @@ mod tests {
         };
         assert_eq!(items.len(), 3);
         assert_eq!(items[2].label, "foo");
-        assert_eq!(items[0].scope,Some(((0,0),(0,4))));
-        assert_eq!(items[2].scope,None);
+        assert_eq!(items[0].scope, Some(((0, 0), (0, 4))));
+        assert_eq!(items[2].scope, None);
         assert_eq!(items[1].kind, 12);
         let tree = json!({"childItems":[
             {"text":"Bar","kind":"class","nameSpan":ts_span(3,6),"childItems":[
@@ -1000,7 +1269,7 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].column, 1);
         assert_eq!(items[1].kind, 6);
-        assert_eq!(items[1].scope,Some(((0,2),(0,3))));
+        assert_eq!(items[1].scope, Some(((0, 2), (0, 3))));
     }
 
     #[test]

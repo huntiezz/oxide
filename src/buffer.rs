@@ -54,8 +54,19 @@ impl Cursor {
     }
 }
 
+/// Only allocated for a file open in both editor groups. Text, history and
+/// diagnostics live once, but each group owns its selection and viewport.
+#[derive(Clone)]
+struct Companion {
+    session:u64,
+    right:bool,
+    parked:Vec<Cursor>,
+}
+
 #[derive(Clone)]
 struct Snapshot {
+    companion:Option<Box<Companion>>,
+    batch: Option<Batch>,
     rope: Rope,
     cursors: Vec<Cursor>,
     closers: Vec<(usize, usize)>,
@@ -92,11 +103,18 @@ pub(crate) struct LineChange {
     pub char_delta: isize,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) struct Batch {
+    pub id: u64,
+    pub count: usize,
+}
 #[derive(Clone)]
 pub struct Buffer {
+    batch: Option<Batch>,
     pub read_only: bool,
     pub rope: Rope,
     pub cursors: Vec<Cursor>,
+    companion:Option<Box<Companion>>,
     pub crlf: bool,
     pub bom: bool,
     pub tab_size: usize,
@@ -258,12 +276,14 @@ impl Buffer {
             read_only: false,
             rope: Rope::from_str(&text),
             cursors: vec![Cursor::at(0)],
+            companion:None,
             crlf,
             bom,
             spaces,
             tab_size,
             revision: 0,
             line_changes: None,
+            batch: None,
             version: 0,
             saved: (0, crlf, bom),
             undo: VecDeque::new(),
@@ -356,8 +376,39 @@ impl Buffer {
         self.cursors[0]
     }
 
+    pub(crate) fn show_group(&mut self, right:bool) {
+        use std::sync::atomic::{AtomicU64,Ordering};
+        static NEXT:AtomicU64=AtomicU64::new(1);
+        let other=self.companion.get_or_insert_with(|| Box::new(Companion{
+            session:NEXT.fetch_add(1,Ordering::Relaxed), right, parked:self.cursors.clone(),
+        }));
+        if other.right!=right {
+            std::mem::swap(&mut self.cursors,&mut other.parked);
+            other.right=right;
+        }
+    }
+
+    pub(crate) fn group_cursor(&self, right:bool) -> Cursor {
+        match &self.companion {
+            Some(other) if right!=other.right=>other.parked.first().copied().unwrap_or_default(),
+            _=>self.primary()
+        }
+    }
+
+    pub(crate) fn exit_group(&mut self) {
+        self.companion=None;
+        self.stop_group();
+    }
+
+    pub(crate) fn focus_group(&mut self) {
+        self.stop_group();
+        self.validate_pairs();
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            companion:self.companion.clone(),
+            batch: self.batch,
             rope: self.rope.clone(),
             cursors: self.cursors.clone(),
             closers: self.closers.clone(),
@@ -367,13 +418,44 @@ impl Buffer {
     fn restore(&mut self, snapshot: Snapshot) {
         self.rope = snapshot.rope;
         self.cursors = snapshot.cursors;
+        if let Some(current)=&mut self.companion {
+            if let Some(mut other)=snapshot.companion.filter(|bank|bank.session==current.session) {
+                if current.right!=other.right {
+                    std::mem::swap(&mut self.cursors,&mut other.parked);
+                }
+                current.parked=other.parked;
+            }else{
+                // History from before this split cannot resurrect a closed
+                // pane or leave a stale cursor past the end of the buffer.
+                let end=self.rope.len_chars();
+                for c in &mut current.parked{*c=c.mapped(|p|p.min(end));}
+            }
+        }
         self.closers = snapshot.closers;
         self.version = snapshot.version;
+        self.batch = snapshot.batch;
         if let Some(changes) = &mut self.line_changes {
             changes.clear();
         }
         self.revision += 1;
         self.stop_group();
+    }
+    /// Link exactly one history edge across the affected workspace
+    /// documents. Normal typing creates a new, ungrouped edge.
+    pub(crate) fn tag_batch(&mut self, batch: Batch) {
+        self.stop_group();
+        self.batch = Some(batch);
+    }
+    pub(crate) fn pending_batch(&self, redo: bool) -> Option<Batch> {
+        if self.read_only {
+            return None;
+        }
+        if redo {
+            self.redo.last()?.batch
+        } else {
+            self.undo.back()?;
+            self.batch
+        }
     }
     pub fn undo(&mut self) {
         if !self.read_only
@@ -506,6 +588,7 @@ impl Buffer {
         self.redo.clear();
         self.revision += 1;
         self.version = self.revision;
+        self.batch = None;
         self.stop_group();
         self.group = group;
 
@@ -524,6 +607,11 @@ impl Buffer {
             } else {
                 c.mapped(remap)
             };
+        }
+        if let Some(other)=&mut self.companion {
+            for c in &mut other.parked {
+                *c=c.mapped(remap);
+            }
         }
         self.closers.retain_mut(|(end, start)| {
             let deleted = |p| prior(p).is_some_and(|e| p < e.range.end);

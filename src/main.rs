@@ -5,15 +5,19 @@ mod agent_install;
 mod agent_ui;
 mod art;
 mod breadcrumbs;
+mod outline;
+mod groups;
 mod buffer;
 #[cfg(feature = "visual-tests")]
 mod capture;
+mod cli;
 mod commands;
 mod decorations;
 mod debug;
 mod diagnostic_nav;
 mod diff;
 mod document;
+mod document_highlights;
 mod editor;
 mod extension_keys;
 mod extension_ui;
@@ -22,6 +26,7 @@ mod icons;
 mod import;
 mod intelligence;
 mod language_ui;
+mod parameter_hints;
 #[cfg(test)]
 mod intelligence_tests;
 mod keymap;
@@ -46,6 +51,7 @@ mod registry;
 mod registry_ui;
 mod mcp_ui;
 mod search;
+mod semantic;
 mod shell;
 mod snippet;
 mod status_menu;
@@ -147,8 +153,7 @@ impl Default for Settings {
 }
 impl Settings {
     fn path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "Oxide", "Oxide")
-            .map(|d| d.config_local_dir().join("settings.json"))
+        cli::profile().config().map(|d| d.join("settings.json"))
     }
     fn load() -> Self {
         let mut s: Self = Self::path()
@@ -218,7 +223,7 @@ struct Language {
     mouse: mouse_tools::MouseTools,
     auto: intelligence::Auto,
     client: Option<intelligence::Client>,
-    pending: Option<(usize, u64, usize, f64, bool)>,
+    pending: Option<(usize, u64, usize, f64)>,
     requested: Option<(usize, u64, usize)>,
     waiting: Option<Instant>,
     ext: String,
@@ -229,6 +234,10 @@ struct Language {
     args: String,
     format_request: Option<(PathBuf, u64)>,
     hover: Option<(usize, u64, usize, String)>,
+    hints:parameter_hints::Session,
+    semantic:Option<semantic::Flight>,
+    signature:Option<lsp::SignatureHelp>,
+    verbosity:Option<lsp::Verbosity>,
 }
 struct Bench {
     file: PathBuf,
@@ -298,6 +307,7 @@ struct App {
     active: usize,
     second: Option<usize>,
     focus_right: bool,
+    groups_below: bool,
     multiple: Option<multi::Multi>,
     expanded: HashSet<PathBuf>,
     side: Side,
@@ -319,8 +329,8 @@ struct App {
     language: Language,
     ts_partial: Option<bool>,
     status: Option<(String, Instant)>,
-    outline: Vec<(usize, String, String)>,
-    outline_source: Option<(usize, u64)>,
+    outline: Vec<outline::Symbol>,
+    outline_source: Option<(usize, u64, bool)>,
     untitled: usize,
     focus_tab: bool,
     closing: bool,
@@ -362,7 +372,7 @@ impl App {
         mut prefs: Settings,
     ) -> Self {
         chrome(ctx);
-        if has_folder {
+        if has_folder && !cli::profile().skip_recent && bench.is_none() {
             prefs.recent.retain(|p| p != &root);
             prefs.recent.insert(0, root.clone());
             prefs.recent.truncate(12);
@@ -416,6 +426,7 @@ impl App {
             active: 0,
             second: None,
             focus_right: false,
+            groups_below: false,
             multiple: None,
             expanded: Default::default(),
             side: Side::Explorer,
@@ -512,13 +523,19 @@ impl App {
             self.find.source = None;
             self.suggest = Default::default();
             self.language.pending = None;
+            self.language.dismiss_hints();
             self.language.hover = None;
         }
     }
     fn update_outline(&mut self) {
-        let key = (self.current(), self.doc().b.revision);
+        let doc = self.doc();
+        let symbols = doc.navigation.current_symbols(doc.b.revision);
+        let key = (self.current(), doc.b.revision, symbols.is_some());
         if self.outline_source != Some(key) {
-            self.outline = syntax::symbols(&self.doc().b.rope);
+            self.outline = match symbols {
+                Some(items) => outline::from_provider(items),
+                None => outline::local(doc),
+            };
             self.outline_source = Some(key);
         }
     }
@@ -551,8 +568,9 @@ impl App {
         }
         self.activate(n);
     }
-    fn add(&mut self, doc: Doc) -> usize {
-        if self.docs.len() == 1
+    fn add(&mut self, mut doc: Doc) -> usize {
+        doc.group.right=self.focus_right;
+        if self.second.is_none() && self.docs.len() == 1
             && self.docs[0].path.is_none()
             && self.docs[0].uri.as_deref().is_none_or(|uri| uri.starts_with("untitled:"))
             && self.docs[0].b.is_empty()
@@ -586,23 +604,27 @@ impl App {
         self.extensions.selected = None;
         self.welcome = false;
         self.review = None;
+        if self.second.is_some() && !self.docs[n].listed && !self.docs[n].dirty() {
+            self.docs[n].group.right=self.focus_right;
+        }
         self.docs[n].listed = true;
         self.language.pending = None;
         self.suggest = Default::default();
         self.snippet = None;
         if self.current() != n {
+            self.language.dismiss_hints();
+            self.language.semantic=None;
             self.remember();
             self.vim.reset()
         }
         self.multiple = None;
-        if Some(n) == self.second {
-            self.focus_right = true;
-        } else if n == self.active {
-            self.focus_right = false;
-        } else if self.focus_right {
-            self.second = Some(n)
+        if self.second.is_some() {
+            self.docs[n].attach_group(self.focus_right);
+        }
+        if self.focus_right {
+            self.second=Some(n);
         } else {
-            self.active = n;
+            self.active=n;
         }
         let current = self.current();
         for (i, d) in self.docs.iter_mut().enumerate() {
@@ -740,6 +762,10 @@ impl App {
         }
     }
     fn close(&mut self, n: usize) {
+        if self.second.is_some() {
+            self.close_split_view(n);
+            return;
+        }
         if !self.can_close(n) {
             return;
         }
@@ -934,8 +960,13 @@ impl App {
                 ui.set_clip_rect(frame);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 if self.terminal_open && self.panel.maximized{return;}
+                if self.second.is_some() && self.multiple.is_none() && self.review.is_none()
+                    && !self.welcome && self.extensions.selected.is_none(){
+                    self.groups_ui(ui);
+                    return;
+                }
                 if !self.zen {
-                    self.tabs(ui);
+                    self.group_tabs(ui,None);
                 }
                 if self.extensions.selected.is_some() {
                     self.extension_details(ui);
@@ -958,19 +989,6 @@ impl App {
                         self.activate(n);
                         clear_focus(ctx);
                     }
-                } else if let Some(second) = self.second {
-                    let avail = ui.available_rect_before_wrap();
-                    let mid = self.split_divider(ui, avail);
-                    let mut left = avail;
-                    left.max.x = mid - 1.;
-                    let mut right = avail;
-                    right.min.x = mid + 1.;
-                    for (id, rect, ix) in [("left", left, self.active), ("right", right, second)] {
-                        ui.scope_builder(UiBuilder::new().id_salt(id).max_rect(rect), |ui| {
-                            ui.set_clip_rect(rect);
-                            self.editor(ui, ix);
-                        });
-                    }
                 } else if self.prefs.centered {
                     let mut rect = ui.available_rect_before_wrap();
                     // Keep about 100 monospace columns plus the gutter and minimap.
@@ -981,47 +999,14 @@ impl App {
                     rect = rect.shrink2(vec2(margin, 0.));
                     ui.scope_builder(UiBuilder::new().id_salt("center").max_rect(rect), |ui| {
                         ui.set_clip_rect(rect);
-                        self.editor(ui, self.active);
+                        self.editor_view(ui, self.active,true);
                     });
                 } else {
-                    self.editor(ui, self.active)
+                    self.editor_view(ui, self.active,true)
                 }
             });
         self.mouse_tools(ctx);
-        if let Some((ix, revision, head, info)) = &self.language.hover {
-            let b = &self.doc().b;
-            let visible =
-                *ix == self.current() && *revision == b.revision && *head == b.primary().head;
-            if visible {
-                let mut pos = self.doc().view.screen_cursor;
-                pos.x = pos.x.min(ctx.content_rect().right() - 450.).max(4.);
-                pos.y = pos.y.min(ctx.content_rect().bottom() - 160.);
-                Area::new(Id::new("hover"))
-                    .fixed_pos(pos)
-                    .order(Order::Foreground)
-                    .show(ctx, |ui| {
-                        Frame::popup(ui.style())
-                            .fill(Color32::from_gray(37))
-                            .corner_radius(3)
-                            .inner_margin(9)
-                            .show(ui, |ui| {
-                                ui.set_width(410.);
-                                ScrollArea::vertical().max_height(135.).show(ui, |ui| {
-                                    let mut rows = info.lines();
-                                    if let Some(signature) = rows.next() {
-                                        ui.label(RichText::new(signature).monospace().color(colors().text));
-                                    }
-                                    for row in rows.take(100) {
-                                        ui.label(row);
-                                    }
-                                });
-                            });
-                    });
-            }
-            if !visible {
-                self.language.hover = None;
-            }
-        }
+        self.language_popup(ctx);
         self.utility_windows(ctx);
         self.extension_dialogs(ctx);
         self.agent_dialogs(ctx);
@@ -1046,50 +1031,29 @@ impl App {
 }
 fn main() -> eframe::Result {
     let start = Instant::now();
-    let mut args = std::env::args_os().skip(1).peekable();
+    let args = std::env::args_os().skip(1);
+    #[cfg(feature = "visual-tests")]
+    let mut args=args.peekable();
     #[cfg(feature = "visual-tests")]
     if args.peek().is_some_and(|s| s == "--screenshot-suite") {
         args.next();
         let out: PathBuf = args.next().expect("Output directory required").into();
         return capture::run(out);
     }
-    let bench = if args.peek().is_some_and(|s| s == "--benchmark") {
-        args.next();
-        args.next().map(|p| Bench {
-            file: p.into(),
-            start,
-            prev: None,
-            keys: 0,
-            samples: vec![],
-            first: None,
-        })
-    } else {
-        None
+    let launch=match cli::start(args) {
+        Ok(Some(launch)) => launch,
+        Ok(None) => return Ok(()),
+        Err(message) => cli::fail(&message),
     };
-    let mut root = None;
-    let mut files = vec![];
-    let mut go = None;
-    let mut parse_flags=true;
-    while let Some(mut arg) = args.next() {
-        if parse_flags && arg=="--" {parse_flags=false;continue;}
-        if parse_flags && (arg=="--goto" || arg=="-g") {
-            let Some(target)=args.next() else {break;};
-            if let Some(target)=target.to_str() {
-                let (file,pos)=widgets::file_location(target);
-                go=pos;
-                arg=file.into();
-            }else{arg=target;}
-        } else if parse_flags && matches!(arg.to_str(), Some("--new-window"|"-n"|"--disable-telemetry")) {
-            continue;
-        }
-        if let Ok(p) = std::path::absolute(arg) {
-            if p.is_dir() || workspace_actions::is_workspace_file(&p) {
-                root = Some(p)
-            } else {
-                files.push(p)
-            }
-        }
-    }
+    let bench=launch.benchmark.map(|file| Bench {
+        file,start,prev:None,keys:0,samples:vec![],first:None,
+    });
+    let mut folders=launch.folders.into_iter();
+    let root=folders.next();
+    let files=launch.files;
+    let go=launch.location;
+    let compare=launch.compare;
+    let stdin=launch.input;
     let base = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -1108,6 +1072,9 @@ fn main() -> eframe::Result {
     } else {
         Settings::load()
     };
+    let title=if let Some(profile)=cli::profile().name() {
+        format!("{title} [{profile}]")
+    }else{title};
     let native = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(
@@ -1122,6 +1089,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size([780., 480.])
             .with_decorations(false),
         vsync: prefs.vsync,
+        // Preserve the workbench's solid color surfaces pixel for pixel.
+        dithering: false,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -1137,7 +1106,29 @@ fn main() -> eframe::Result {
                 folder_open,
                 prefs,
             );
+            if folders.len()>0 {
+                let mut workspace=app.project.workspace.clone();
+                for extra in folders {
+                    if let Err(message)=workspace.add_folder(extra){app.notice(message);}
+                }
+                app.install_workspace(workspace,false);
+            }
             if let Some((line,col))=go {app.doc_mut().go(line,col);}
+            if let Some(before)=compare {
+                let result=Doc::open(&before).map_err(|e|e.to_string())
+                    .and_then(|left|diff::Diff::files(app.doc(),left));
+                match result{
+                    Ok(view)=>{app.review=Some(view);app.welcome=false;}
+                    Err(error)=>app.notice(error),
+                }
+            }
+            if let Some(text)=stdin {
+                let mut doc=Doc::untitled(app.untitled);
+                doc.b.insert(&text);
+                let ix=app.add(doc);
+                app.activate(ix);
+                app.doc_mut().go(0,0);
+            }
             Ok(Box::new(app))
         }),
     )

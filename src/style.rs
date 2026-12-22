@@ -286,10 +286,19 @@ fn button_focus(ui:&Ui,response:&Response,rect:Rect){
     }
 }
 pub fn action_button(ui:&mut Ui,label:&str,primary:bool)->Response{
+    button_with_width(ui,label,primary,None)
+}
+
+pub fn wide_primary_button(ui:&mut Ui,label:&str,width:f32)->Response{
+    button_with_width(ui,label,true,Some(width.max(0.)))
+}
+
+fn button_with_width(ui:&mut Ui,label:&str,primary:bool,width:Option<f32>)->Response{
     let theme=palette();
     let fg=if primary{theme.button_fg}else{theme.strong};
-    let text=ui.painter().layout_no_wrap(label.into(),FontId::proportional(13.),fg);
-    let (r,response)=ui.allocate_exact_size(vec2(text.size().x+22.,26.),Sense::click());
+    let font=if width.is_some(){semibold(12.)}else{FontId::proportional(13.)};
+    let text=ui.painter().layout_no_wrap(label.into(),font,fg);
+    let (r,response)=ui.allocate_exact_size(vec2(width.unwrap_or_else(||text.size().x+22.),26.),Sense::click());
     let response=response.on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(||WidgetInfo::labeled(WidgetType::Button,ui.is_enabled(),label));
     if ui.is_rect_visible(r){
@@ -302,7 +311,7 @@ pub fn action_button(ui:&mut Ui,label:&str,primary:bool)->Response{
             ui.painter().rect_stroke(visible,4,Stroke::new(1f32,theme.input_edge),StrokeKind::Inside);
         }
         let origin=r.center()-text.size()*0.5+vec2(0.,press*0.7);
-        ui.painter().galley(origin,text,fg);
+        ui.painter_at(r).galley(origin,text,fg);
         button_focus(ui,&response,r);
     }
     response

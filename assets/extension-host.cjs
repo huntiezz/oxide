@@ -172,6 +172,7 @@ async function request(op, body) {
                 'clipboard',
                 'terminal',
                 'taskApproval',
+                'messageAction',
                 'preview',
                 'external',
                 'workspaceFolders'
@@ -386,7 +387,28 @@ function reply({ key, value }) {
 const showMessage =
     level =>
     async (text, ...items) => {
-        if (items[0] && typeof items[0] === 'object' && !items[0].title) items.shift();
+        const options = items[0] && typeof items[0] === 'object' && !items[0].title ? items.shift() : {};
+        if (supportsPrompt && supports('messageActions') && (items.length || options.modal)) {
+            const actions = items.map(item => {
+                const title = typeof item === 'string' ? item : item?.title;
+                if (typeof title !== 'string' || !title.trim() || title.length > 2048)
+                    throw new TypeError('Expected a message action title');
+                return { title, close: !!item?.isCloseAffordance };
+            });
+            if (actions.length > 128) throw new RangeError('Too many message actions');
+            const selected = await request('messageAction', {
+                level,
+                text: String(text).slice(0, 8192),
+                extension: bridge.owner(),
+                modal: !!options.modal,
+                detail:
+                    options.modal && typeof options.detail === 'string'
+                        ? options.detail.slice(0, 32768)
+                        : undefined,
+                actions
+            });
+            return Number.isInteger(selected) ? items[selected] : undefined;
+        }
         if (items.length && supportsPrompt) return prompt('pick', { title: text }, items);
         message(level, text);
     };
@@ -599,9 +621,19 @@ function quickInput(kind) {
     };
     return control;
 }
+const colorThemeChanged = new EventEmitter();
+let activeColorTheme = Object.freeze({ kind: 2 });
+function setColorTheme(theme, notify) {
+    if (!supports('colorTheme') || ![1, 2, 3, 4].includes(theme?.kind)) return;
+    if (!previews.setTheme(theme)) return;
+    activeColorTheme = Object.freeze({ kind: theme.kind });
+    if (notify) colorThemeChanged.fire(activeColorTheme);
+}
 const window = {
-    activeColorTheme: { kind: 2 },
-    onDidChangeActiveColorTheme: never,
+    get activeColorTheme() {
+        return activeColorTheme;
+    },
+    onDidChangeActiveColorTheme: colorThemeChanged.event,
     createOutputChannel,
     setStatusBarMessage,
     createStatusBarItem,
@@ -630,6 +662,7 @@ const window = {
 };
 Object.defineProperties(window, Object.getOwnPropertyDescriptors(documents.window));
 const taskService = require('./extension-tasks.cjs')(bridge, window, workspace, builtins);
+const links = require('./extension-links.cjs')(bridge, window);
 const previews = require('./extension-webview.cjs')(bridge, window, workspace, builtins, documents.notebookApi);
 const debugging = require('./extension-debug.cjs')(bridge, window, workspace, builtins, documents.parseSettings);
 const chatService = require('./extension-chat.cjs')(bridge, window, builtins);
@@ -1177,6 +1210,7 @@ builtins.set('setContext', (key, value) => {
     if (typeof key !== 'string' || !key || key.length > 256) throw new TypeError('Expected a context key');
     if (value == null) contexts.delete(key);
     else contexts.set(key, value);
+    links.refresh();
     if (supports('contexts')) {
         const primitive =
             (typeof value === 'string' && value.length <= 4096) ||
@@ -1276,6 +1310,7 @@ function enableWorkbenchFeatures(req) {
     configureLog();
     output.enable(api.env, debugging.debug);
     taskService.enable();
+    links.enable();
     previews.enable();
     debugging.enable();
     providers.enable(window);
@@ -1324,7 +1359,8 @@ function enableWorkbenchFeatures(req) {
         builtins.set('workbench.action.closeActiveEditor', () =>
             window.tabGroups.close(window.tabGroups.activeTabGroup.activeTab)
         );
-        builtins.set('workbench.action.closeAllEditors', () =>
+        builtins.set('workbench.action.closeAllEditors', () => window.tabGroups.close(window.tabGroups.all));
+        builtins.set('workbench.action.closeEditorsInGroup', () =>
             window.tabGroups.close(window.tabGroups.activeTabGroup)
         );
         for (const [command, step] of [
@@ -1713,6 +1749,7 @@ async function start(req) {
     root = req.root;
     storage = req.storage;
     for (const flag of req.features || []) features.add(flag);
+    setColorTheme(req.theme, false);
     setFolders(req, true);
     const identity = workspaceFile
         ? Uri.file(canonicalFolder(workspaceFile.fsPath)).toString()
@@ -1745,6 +1782,8 @@ async function start(req) {
 const queries = new Set([
     'complete',
     'signature',
+    'semanticTokens',
+    'documentHighlights',
     'hover',
     'definition',
     'format',
@@ -1757,9 +1796,21 @@ const queries = new Set([
     'rename',
     'formatSelection'
 ]);
-const lifecycle = new Set(['sync', 'tabs', 'save', 'configuration', 'windowState', 'fileDecorations', 'folders']);
+const lifecycle = new Set([
+    'sync',
+    'tabs',
+    'save',
+    'configuration',
+    'windowState',
+    'fileDecorations',
+    'folders',
+    'colorTheme'
+]);
 function update(req) {
     switch (req.op) {
+        case 'colorTheme':
+            setColorTheme(req.theme, true);
+            break;
         case 'folders':
             if (supports('workspaceFolders')) setFolders(req);
             break;
@@ -1818,6 +1869,7 @@ function cancelRequests() {
 }
 async function stop() {
     stopping = true;
+    links.dispose();
     previews.dispose();
     debugging.dispose();
     chatService.dispose();

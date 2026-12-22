@@ -41,7 +41,7 @@ fn index(v: &Value) -> Option<usize> {
     usize::try_from(v.as_u64()?).ok()
 }
 
-fn offset(rope: &Rope, v: &Value) -> Option<usize> {
+pub(crate) fn offset(rope: &Rope, v: &Value) -> Option<usize> {
     let n = index(v)?;
     if n > rope.len_utf16_cu() {
         return None;
@@ -66,7 +66,7 @@ fn point(rope: &Rope, v: &Value, ts: bool) -> Option<usize> {
     let c = line.utf16_cu_to_char(col);
     (line.char_to_utf16_cu(c) == col).then(|| rope.line_to_char(row) + c)
 }
-fn span(rope: &Rope, v: &Value, ts: bool) -> Option<Range<usize>> {
+pub(crate) fn span(rope: &Rope, v: &Value, ts: bool) -> Option<Range<usize>> {
     let start = point(rope, &v["start"], ts)?;
     let end = point(rope, &v["end"], ts)?;
     (start <= end).then_some(start..end)
@@ -199,6 +199,32 @@ impl<'a> Snapshot<'a> {
             };
         }
         plan.checked(self.rope)
+    }
+
+    /// Monaco compares each item against the text it would replace up
+    /// to the caret. At `target.|name` the default span starts at the
+    /// caret, whereas a bracket accessor also matches the preceding dot.
+    /// When no default span exists the dot is shared by every member.
+    pub fn matches_accessor(&self, entry: &Value, body: &Value) -> bool {
+        let Some(explicit) = entry.get("replacementSpan") else {
+            return false;
+        };
+        let head = self.origin.head;
+        head != 0
+            && body["isMemberCompletion"] == true
+            && span(self.rope, &body["optionalReplacementSpan"], true)
+                .is_some_and(|r| r.start == head)
+            && span(self.rope, explicit, true).is_some_and(|r| {
+                r.start < head
+                    && r.end >= head
+                    && self
+                        .rope
+                        .slice(r.start..head)
+                        .chars()
+                        .take(128)
+                        .find(|c| !matches!(c, '?' | ' ' | '\t'))
+                        == Some('.')
+            })
     }
 
     pub fn typescript(&self, entry: &Value, body: &Value) -> Option<Box<Plan>> {

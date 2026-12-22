@@ -173,6 +173,8 @@ impl App {
             Instant::now(),
         ));
         self.language.mouse.clear();
+        self.language.dismiss_hints();
+        self.language.verbosity = None;
         self.language.hover = Some((index, doc.b.revision, start, text));
         self.diagnostic_nav.0 = Some(Visit {
             path,
@@ -188,6 +190,7 @@ mod tests {
 
     fn marker(from: Position, to: Position, message: &str) -> Diagnostic {
         Diagnostic {
+            source: "fixture".into(),
             line: from.0,
             column: from.1,
             end_line: to.0,

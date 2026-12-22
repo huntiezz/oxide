@@ -343,7 +343,6 @@ impl Workbench {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("Missing button '{label}'"));
-        eprintln!("press {label} at {pos:?}");
         self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {
             self.frame(vec![Event::PointerButton {
@@ -423,7 +422,10 @@ fn real_debugpy_native_controls_evaluate_and_revoke_trust() {
     w.key(Key::F5, Modifiers::NONE);
     assert!(w.app.debug.modal());
     w.press("Start Debugging");
-    assert!(w.app.debug.active(),"modal {} status {:?} error {:?}",w.app.debug.modal(),w.app.status,w.app.debug.error);
+    assert!(
+        w.app.debug.active(),
+        "No session after starting the reviewed configuration"
+    );
     let deadline = Instant::now() + Duration::from_secs(22);
     while !w
         .app
@@ -490,3 +492,624 @@ fn real_debugpy_native_controls_evaluate_and_revoke_trust() {
         "The debuggee continued running after trust was revoked"
     );
 }
+
+#[test]
+#[ignore = "Set OXIDE_TEST_DEBUGPY to an isolated interpreter with debugpy installed"]
+fn real_debugpy_conditions_logpoints_and_live_watches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("loop.py");
+    fs::write(
+        &file,
+        "for i in range(5):\n    payload = {'n': i}\n    value = i * 2\n    print(value)\n",
+    )
+    .unwrap();
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    let lines = Arc::make_mut(points.entry(file.clone()).or_default());
+    let mut logpoint = Point::new();
+    logpoint.rule.log = "Loop {i}".into();
+    lines.insert(1, logpoint);
+    let mut condition = Point::new();
+    condition.rule.condition = "i == 2".into();
+    lines.insert(2, condition);
+    let mut session = Session::new(launch_python(tmp.path(), &file), &ctx).unwrap();
+    session.add_watch("payload['n'] * 3").unwrap();
+    session.add_watch("i").unwrap();
+    session.add_watch("i").unwrap();
+    assert_eq!(session.watches.len(), 2);
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.paused()
+            && s.variables.values().flatten().any(|v| v.name == "payload")
+            && s.watches[0]
+                .result
+                .as_ref()
+                .is_some_and(|r| r.as_ref().is_ok_and(|v| v.value == "6"))
+    });
+    assert!(
+        session
+            .console
+            .lines
+            .iter()
+            .any(|row| row.text.trim() == "Loop 1")
+    );
+    assert_eq!(session.frames[0].row, 2);
+    let reference = session
+        .variables
+        .values()
+        .flatten()
+        .find(|v| v.name == "payload")
+        .unwrap()
+        .reference;
+    session.expand(reference, false).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.variables
+            .get(&reference)
+            .is_some_and(|items| items.iter().any(|v| v.value == "2"))
+    });
+    let lines = Arc::make_mut(points.get_mut(&file).unwrap());
+    lines.get_mut(&2).unwrap().rule.condition = "i == 3".into();
+    lines.get_mut(&1).unwrap().enabled = false;
+    session.sync_points(&file, &mut points).unwrap();
+    session.control(Command::Start).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.paused()
+            && s.watches[0]
+                .result
+                .as_ref()
+                .is_some_and(|r| r.as_ref().is_ok_and(|v| v.value == "9"))
+    });
+    assert!(
+        !session
+            .console
+            .lines
+            .iter()
+            .any(|row| row.text.trim() == "Loop 3")
+    );
+    session.control(Command::Start).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.phase == Phase::Finished
+    });
+    assert_eq!(session.exit_code, Some(0));
+    assert!(session.watches.iter().all(|w| w.result.is_none()));
+}
+
+#[test]
+fn javascript_target_requests_cannot_relaunch_or_inject_programs() {
+    let valid = json!({"request":"launch","configuration":{"type":"pwa-node","name":"demo","__pendingTargetId":"1234"}});
+    assert_eq!(session::target_info(&valid).unwrap().2, "1234");
+    for key in [
+        "program",
+        "runtimeExecutable",
+        "args",
+        "env",
+        "cwd",
+        "__proto__",
+        "request",
+    ] {
+        let mut bad = valid.clone();
+        bad["configuration"][key] = json!("unexpected");
+        assert!(session::target_info(&bad).is_err());
+    }
+    let mut invalid = valid.clone();
+    invalid["configuration"]["__pendingTargetId"] = json!("");
+    assert!(session::target_info(&invalid).is_err());
+    invalid = valid;
+    invalid["configuration"]["type"] = json!("another-adapter");
+    assert!(session::target_info(&invalid).is_err());
+}
+
+#[test]
+fn current_file_suggestions_only_choose_recognized_runtimes() {
+    let root = tempfile::tempdir().unwrap();
+    for file in [
+        "main.js",
+        "module.cjs",
+        "sample.ts",
+        "test.mts",
+        "test.cts",
+        "MODULE.MJS",
+    ] {
+        let file = root.path().join(file);
+        let configs = config::load(root.path(), Some(&file)).unwrap();
+        assert_eq!(configs[0].kind, "node");
+    }
+    for file in ["README.md", "notes.txt", "launch.json"] {
+        assert!(
+            config::load(root.path(), Some(&root.path().join(file)))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+fn node_flow(typescript: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(if typescript {
+        "program.ts"
+    } else {
+        "program with spaces.cjs"
+    });
+    let annotation = if typescript { ": number" } else { "" };
+    fs::write(&file,format!("function scale(value{annotation}){annotation} {{\n  const scaled = value * 2;\n  return scaled;\n}}\nconst number{annotation} = 21;\nconst answer = scale(number);\nconsole.log('answer', answer);\n")).unwrap();
+    if !typescript {
+        let path = config::open_or_create(tmp.path(), Some(&file)).unwrap();
+        fs::write(
+            path,
+            json!({"version":"0.2.0","configurations":[{
+                "name":"Node: example","type":"pwa-node","request":"launch",
+                "program":"${file}","cwd":"${workspaceFolder}","console":"integratedTerminal",
+                "sourceMaps":true,"skipFiles":["<node_internals>/**"]
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let config = config::load(tmp.path(), Some(&file)).unwrap();
+    let launch = config[0].resolve(&[]).unwrap();
+    assert!(launch.js_debug);
+    assert_eq!(launch.console_changed, !typescript);
+    assert_eq!(launch.arguments["console"], "internalConsole");
+    assert_eq!(launch.arguments["program"], json!(file));
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    Arc::make_mut(points.entry(file.clone()).or_default()).insert(5, Point::new());
+    let mut session = Session::new(launch, &ctx).unwrap();
+    session.add_watch("number + 1").unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.paused()
+            && target
+                .variables
+                .values()
+                .flatten()
+                .any(|v| v.name == "number" && v.value == "21")
+            && target.watches.first().is_some_and(|w| {
+                w.result
+                    .as_ref()
+                    .is_some_and(|r| r.as_ref().is_ok_and(|v| v.value == "22"))
+            })
+    });
+    let target = session.focused();
+    assert_eq!(target.frames[0].row, 5);
+    assert_eq!(
+        target.frames[0]
+            .file
+            .as_ref()
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        file.canonicalize().unwrap()
+    );
+    assert!(points[&file][&5].verified);
+    assert!(!target.scopes.is_empty() && !target.threads.is_empty());
+    session.evaluate("number * 3").unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.console
+            .lines
+            .iter()
+            .any(|line| line.channel == Channel::Value && line.text.contains("63"))
+    });
+    session.control(Command::StepInto).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.frames.first().is_some_and(|f| f.row == 1)
+            && target
+                .variables
+                .values()
+                .flatten()
+                .any(|v| v.name == "value" && v.value == "21")
+    });
+    session.control(Command::StepOver).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.frames.first().is_some_and(|f| f.row == 2)
+            && target
+                .variables
+                .values()
+                .flatten()
+                .any(|v| v.name == "scaled" && v.value == "42")
+    });
+    session.control(Command::StepOut).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.focused().frames.first().is_some_and(|f| f.row >= 5)
+    });
+    points.remove(&file);
+    session.sync_points(&file, &mut points).unwrap();
+    session.control(Command::Start).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.phase == Phase::Finished
+    });
+    assert!(
+        session
+            .console
+            .lines
+            .iter()
+            .any(|line| line.text.contains("answer 42"))
+    );
+    assert!(
+        !session
+            .console
+            .lines
+            .iter()
+            .any(|line| line.text.contains("telemetry"))
+    );
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_javascript() {
+    node_flow(false)
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_typescript() {
+    node_flow(true)
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_native_review_pause_and_stop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("loop.cjs");
+    fs::write(&source,"const fs = require('node:fs');\nlet count = 0;\nconsole.log('ready');\nconst timer = setInterval(() => {\n  count++;\n  if(count >= 90) { fs.writeFileSync('escaped.txt', 'done'); clearInterval(timer); }\n}, 30);\n").unwrap();
+    let mut w = Workbench::new(tmp.path(), &source);
+    w.key(Key::F5, Modifiers::NONE);
+    assert!(w.app.debug.modal() && !w.app.debug.active());
+    w.press("Start Debugging");
+    let deadline = Instant::now() + Duration::from_secs(22);
+    while !w
+        .app
+        .debug
+        .session
+        .as_ref()
+        .is_some_and(|s| s.console.lines.iter().any(|r| r.text.contains("ready")))
+    {
+        assert!(
+            Instant::now() < deadline && w.app.debug.active(),
+            "Node did not start"
+        );
+        w.frame(vec![]);
+        thread::sleep(Duration::from_millis(12));
+    }
+    w.key(Key::F6, Modifiers::NONE);
+    while !w
+        .app
+        .debug
+        .session
+        .as_ref()
+        .is_some_and(|s| s.focused().paused() && !s.focused().frames.is_empty())
+    {
+        assert!(
+            Instant::now() < deadline && w.app.debug.active(),
+            "Node did not pause"
+        );
+        w.frame(vec![]);
+        thread::sleep(Duration::from_millis(12));
+    }
+    w.frame(vec![]);
+    w.key(Key::F5, Modifiers::NONE);
+    while !w
+        .app
+        .debug
+        .session
+        .as_ref()
+        .is_some_and(|s| s.focused().phase == Phase::Running)
+    {
+        assert!(
+            Instant::now() < deadline && w.app.debug.active(),
+            "Node did not resume"
+        );
+        w.frame(vec![]);
+        thread::sleep(Duration::from_millis(12));
+    }
+    w.key(Key::F5, Modifiers::SHIFT);
+    while w.app.debug.active() {
+        assert!(Instant::now() < deadline, "Node debugger failed to stop");
+        w.frame(vec![]);
+        thread::sleep(Duration::from_millis(12));
+    }
+    thread::sleep(Duration::from_secs(3));
+    assert!(
+        !tmp.path().join("escaped.txt").exists(),
+        "The debuggee was orphaned when stopping the session"
+    );
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_worker_breakpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("workers.cjs");
+    fs::write(&file,"const {Worker, isMainThread, parentPort} = require('node:worker_threads');\nif (isMainThread) {\n  const worker = new Worker(__filename);\n  worker.on('message', n => console.log('worker',n));\n} else {\n  const number = 21;\n  const answer = number * 2;\n  parentPort.postMessage(answer);\n}\n").unwrap();
+    let config = config::load(tmp.path(), Some(&file)).unwrap();
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    Arc::make_mut(points.entry(file.clone()).or_default()).insert(6, Point::new());
+    let mut session = Session::new(config[0].resolve(&[]).unwrap(), &ctx).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.paused()
+            && target.frames.first().is_some_and(|f| f.row == 6)
+            && target
+                .variables
+                .values()
+                .flatten()
+                .any(|v| v.name == "number" && v.value == "21")
+    });
+    let mut list = Vec::new();
+    session.target_list(&mut list);
+    let worker = session.focused().target_id().unwrap().to_owned();
+    let parent = list
+        .iter()
+        .find(|(id, _, _)| *id != worker)
+        .expect("The main process is available while its worker is paused")
+        .0
+        .to_owned();
+    assert!(!session.select_target("missing-js-worker"));
+    assert_eq!(session.focused().target_id(), Some(worker.as_str()));
+    assert!(session.select_target(&parent));
+    assert_eq!(session.focused().target_id(), Some(parent.as_str()));
+    assert!(session.select_target(&worker));
+    assert!(session.focused().paused());
+    session.control(Command::Start).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.phase == Phase::Finished
+    });
+    assert!(
+        session
+            .console
+            .lines
+            .iter()
+            .any(|row| row.text.contains("worker 42"))
+    );
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_attach_detaches_without_killing_target() {
+    // Own the fixture process even if an assertion fails. Only its local
+    // inspector port is used, with no external server or running editor.
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("attach.cjs");
+    fs::write(
+        &file,
+        r#"const inspector = require('node:inspector');
+const fs = require('node:fs');
+inspector.open(0, '127.0.0.1');
+fs.writeFileSync('ready', new URL(inspector.url()).port);
+let count = 0;
+const timer = setInterval(() => {
+  const doubled = count * 2;
+  count++;
+  if (fs.existsSync('finish')) {
+    clearInterval(timer);
+    fs.writeFileSync('resumed', String(doubled));
+  }
+}, 50);
+"#,
+    )
+    .unwrap();
+    let launch = config::load(tmp.path(), Some(&file)).unwrap()[0]
+        .resolve(&[])
+        .unwrap();
+    assert!(launch.js_debug);
+    let mut command = std::process::Command::new(launch.program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = Running(
+        command
+            .arg(&file)
+            .current_dir(tmp.path())
+            .env_remove("NODE_OPTIONS")
+            .env_remove("VSCODE_INSPECTOR_OPTIONS")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let port = loop {
+        if let Ok(value) = fs::read_to_string(tmp.path().join("ready"))
+            && let Ok(port) = value.parse::<u16>()
+            && port > 0
+        {
+            break port;
+        }
+        assert!(
+            Instant::now() < deadline && child.0.try_wait().unwrap().is_none(),
+            "Node inspector did not start"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    let config = config::open_or_create(tmp.path(), Some(&file)).unwrap();
+    fs::write(
+        config,
+        json!({"version":"0.2.0","configurations":[{"type":"node","request":"attach",
+            "name":"Attach to fixture","address":"127.0.0.1","port":port,"restart":false
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let launch = config::load(tmp.path(), Some(&file)).unwrap()[0]
+        .resolve(&[])
+        .unwrap();
+    assert_eq!(launch.request, "attach");
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    Arc::make_mut(points.entry(file.clone()).or_default()).insert(7, Point::new());
+    let mut session = Session::new(launch, &ctx).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.focused().paused()
+            && s.focused().frames.first().is_some_and(|f| f.row == 7)
+            && s.focused()
+                .variables
+                .values()
+                .flatten()
+                .any(|v| v.name == "doubled")
+    });
+    session.stop();
+    wait_until(&ctx, &mut session, &mut points, |s| !s.active());
+    assert!(
+        child.0.try_wait().unwrap().is_none(),
+        "Detach killed the target"
+    );
+    fs::write(tmp.path().join("finish"), "ok").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(exit) = child.0.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Detach left the target suspended"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        fs::read_to_string(tmp.path().join("resumed"))
+            .unwrap()
+            .parse::<u64>()
+            .is_ok()
+    );
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_compiled_typescript_source_map() {
+    // Output from TypeScript 6.0.3 targeting ES2022 CommonJS, with inline
+    // sources and a separate map. Generated JS line 3 is source TS line 6.
+    let tmp = tempfile::Builder::new()
+        .prefix("TypeScript map ")
+        .tempdir()
+        .unwrap();
+    let file = tmp.path().join("source.ts");
+    let source = "interface Input {\n  count: number;\n}\n\nconst data: Input = { count: 21 };\nconst answer = data.count * 2;\nconsole.log('mapped', answer);\n";
+    fs::write(&file, source).unwrap();
+    fs::write(tmp.path().join("source.js"),"\"use strict\";\nconst data = { count: 21 };\nconst answer = data.count * 2;\nconsole.log('mapped', answer);\n//# sourceMappingURL=source.js.map").unwrap();
+    fs::write(tmp.path().join("source.js.map"),json!({
+        "version":3,"file":"source.js","sourceRoot":"","sources":["source.ts"],"names":[],
+        "mappings":";AAIA,MAAM,IAAI,GAAU,EAAE,KAAK,EAAE,EAAE,EAAE,CAAC;AAClC,MAAM,MAAM,GAAG,IAAI,CAAC,KAAK,GAAG,CAAC,CAAC;AAC9B,OAAO,CAAC,GAAG,CAAC,QAAQ,EAAE,MAAM,CAAC,CAAC",
+        "sourcesContent":[source]
+    }).to_string()).unwrap();
+    let config = config::open_or_create(tmp.path(), Some(&file)).unwrap();
+    fs::write(
+        config,
+        json!({"version":"0.2.0","configurations":[{
+            "type":"node","request":"launch","name":"Compiled TypeScript",
+            "program":"${workspaceFolder}/source.js","outFiles":["${workspaceFolder}/*.js"]
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let launch = config::load(tmp.path(), Some(&file)).unwrap()[0]
+        .resolve(&[])
+        .unwrap();
+    assert_eq!(launch.arguments["sourceMaps"], true);
+    assert_eq!(
+        launch.arguments["runtimeSourcemapPausePatterns"][0],
+        url::Url::from_file_path(tmp.path().join("source.js"))
+            .unwrap()
+            .as_str()
+    );
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    Arc::make_mut(points.entry(file.clone()).or_default()).insert(5, Point::new());
+    let mut session = Session::new(launch, &ctx).unwrap();
+    session.add_watch("data.count").unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.paused()
+            && target.frames.first().is_some_and(|f| f.row == 5)
+            && target.watches.first().is_some_and(|w| {
+                w.result
+                    .as_ref()
+                    .is_some_and(|r| r.as_ref().is_ok_and(|v| v.value == "21"))
+            })
+    });
+    let target = session.focused();
+    assert_eq!(
+        target.frames[0]
+            .file
+            .as_ref()
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+        file.canonicalize().unwrap()
+    );
+    assert!(points[&file][&5].verified);
+    session.control(Command::StepOver).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        let target = s.focused();
+        target.frames.first().is_some_and(|f| f.row == 6) && !target.scopes.is_empty()
+    });
+    let target = session.focused_mut();
+    let module = target.scopes[0].reference;
+    // Standalone js-debug marks module scopes as expensive. Expanding one
+    // should populate its values without requesting the entire global scope.
+    target.expand(module, false).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.focused()
+            .variables
+            .get(&module)
+            .is_some_and(|items| items.iter().any(|v| v.name == "answer" && v.value == "42"))
+    });
+    session.control(Command::Start).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| !s.active());
+    assert!(
+        session
+            .console
+            .lines
+            .iter()
+            .any(|line| line.text.contains("mapped 42"))
+    );
+}
+
+#[test]
+#[ignore = "Set OXIDE_JS_DEBUG_SERVER to the staged Microsoft dapDebugServer.js and provide Node 24.12+"]
+fn real_js_debug_workspace_close_reaps_launch() {
+    // Drop the session without calling Stop or polling another UI frame.
+    // The test program would write a marker and exit if it survived closing.
+    let tmp=tempfile::tempdir().unwrap();
+    let file=tmp.path().join("closing.cjs");
+    fs::write(&file,r#"const fs = require('node:fs');
+console.log('running-fixture');
+const deadline = Date.now() + 12000;
+const timer = setInterval(() => {
+  if (fs.existsSync('may-finish')) {
+    fs.writeFileSync('escaped', 'alive');
+    clearInterval(timer);
+  } else if (Date.now() >= deadline) {
+    clearInterval(timer);
+  }
+}, 30);
+"#).unwrap();
+    let config=config::load(tmp.path(),Some(&file)).unwrap();
+    let ctx=Context::default();
+    let mut points=Breakpoints::new();
+    let mut session=Session::new(config[0].resolve(&[]).unwrap(),&ctx).unwrap();
+    wait_until(&ctx,&mut session,&mut points,|s|{
+        s.console.lines.iter().any(|r|r.text.contains("running-fixture"))
+    });
+    let started=Instant::now();
+    drop(session);
+    assert!(started.elapsed()<Duration::from_secs(5),"Supervisor shutdown exceeded the bound");
+    fs::write(tmp.path().join("may-finish"),"ok").unwrap();
+    thread::sleep(Duration::from_millis(450));
+    assert!(!tmp.path().join("escaped").exists(),"Workspace close left a launched Node process running");
+}
+

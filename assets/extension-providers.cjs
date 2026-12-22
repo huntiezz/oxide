@@ -36,6 +36,74 @@ const textOf = value =>
 const asList = result => (result == null ? [] : Array.isArray(result) ? result : [result]);
 const idOf = uri => uri.toString();
 
+// Preserve LSP's UTF-16 label offsets instead of guessing which occurrence
+// of an argument name the provider meant. Cap the entire response as well as
+// individual fields so a large overload list cannot stall the workbench.
+function signatureReply(result) {
+    const small = (value, limit) => {
+        const s = textOf(value).slice(0, limit);
+        return s.toWellFormed ? s.toWellFormed() : s.replace(/[\ud800-\udfff]/gu, '\ufffd');
+    };
+    const index = n => (Number.isSafeInteger(n) && n >= 0 ? n : undefined);
+    const signatures = [];
+    let remaining = 2 * 1024 * 1024;
+    for (const sig of asList(result?.signatures).slice(0, 64)) {
+        if (typeof sig?.label !== 'string') continue;
+        const label = small(sig.label, 8192);
+        const parameters = asList(sig.parameters)
+            .slice(0, 128)
+            .map(p => {
+                const pair = p?.label;
+                const offsets =
+                    Array.isArray(pair) &&
+                    pair.length === 2 &&
+                    pair.every(n => index(n) !== undefined) &&
+                    pair[0] <= pair[1] &&
+                    pair[1] <= label.length;
+                return {
+                    label: offsets ? pair : typeof pair === 'string' ? small(pair, 1024) : '',
+                    documentation: small(p?.documentation, 2048)
+                };
+            });
+        const entry = {
+            label,
+            documentation: small(sig.documentation, 8192),
+            parameters,
+            activeParameter: index(sig.activeParameter)
+        };
+        remaining -= Buffer.byteLength(JSON.stringify(entry));
+        if (remaining < 0) break;
+        signatures.push(entry);
+    }
+    const selected = index(result?.activeSignature) ?? 0;
+    return {
+        signatures,
+        activeSignature: selected < signatures.length ? selected : 0,
+        activeParameter: index(result?.activeParameter) ?? 0
+    };
+}
+
+// A legend belongs to one provider. Mixing a fallback provider's data with
+// the first registration's legend silently assigns the wrong styles.
+function tokenReply(legend, value) {
+    const names = (items, max) =>
+        Array.isArray(items) &&
+        items.length <= max &&
+        items.every(item => typeof item === 'string' && item.length > 0 && item.length <= 256);
+    if (!names(legend?.tokenTypes, 256) || !names(legend?.tokenModifiers, 32)) return;
+    const data = value?.data;
+    if (!(data instanceof Uint32Array || Array.isArray(data)) || data.length > 250000 || data.length % 5) return;
+    for (let i = 0; i < data.length; i++) {
+        if (!Number.isInteger(data[i]) || data[i] < 0 || data[i] > 0xffffffff) return;
+        if (i % 5 === 2 && !data[i]) return;
+        if (i % 5 === 3 && data[i] >= legend.tokenTypes.length) return;
+    }
+    return {
+        legend: { tokenTypes: legend.tokenTypes, tokenModifiers: legend.tokenModifiers },
+        data: Array.from(data)
+    };
+}
+
 function createProviders(host, documents) {
     const { Disposable, EventEmitter, CancellationTokenSource, failure, send, message } = host;
     const { workspace, events, identity } = documents;
@@ -155,6 +223,64 @@ function createProviders(host, documents) {
             return new Disposable(() => set.delete(entry));
         };
     }
+    let tokenRefresh;
+    function registerTokens(method) {
+        return (selector, provider, legend) => {
+            const registration = register(method)(selector, provider, legend);
+            if (!host.supports('semanticTokens')) return registration;
+            const refresh = () => {
+                const doc = documents.editor?.document;
+                if (!doc || !match(selector, doc) || tokenRefresh) return;
+                tokenRefresh = setTimeout(() => {
+                    tokenRefresh = undefined;
+                    if (doc === documents.editor?.document)
+                        send('refreshSemanticTokens', { ...identity(doc), language: doc.languageId });
+                }, 70).unref();
+            };
+            const changes = provider.onDidChangeSemanticTokens?.(refresh);
+            refresh();
+            return new Disposable(() => {
+                changes?.dispose();
+                registration.dispose();
+                refresh();
+            });
+        };
+    }
+
+    async function semanticTokens(doc, request, token) {
+        const size = doc.getText().length;
+        const rangeOnly = request.start !== undefined || request.end !== undefined;
+        const start = request.start ?? 0;
+        const end = request.end ?? size;
+        if (
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            start >= end ||
+            end > size ||
+            end - start > 100000
+        )
+            return;
+        const range = new Range(doc.positionAt(start), doc.positionAt(end));
+        const methods = ['provideDocumentRangeSemanticTokens'];
+        if (!rangeOnly) methods.unshift('provideDocumentSemanticTokens');
+        for (const method of methods) {
+            const args = method === 'provideDocumentSemanticTokens' ? [doc, token] : [doc, range, token];
+            for (const { provider, options } of entries(method, doc)) {
+                if (token.isCancellationRequested) return;
+                try {
+                    const value = await provider[method](...args);
+                    if (token.isCancellationRequested) return;
+                    const result = tokenReply(options[0], value);
+                    if (result) return result;
+                } catch (error) {
+                    if (token.isCancellationRequested) return;
+                    if (!['Canceled', 'CancellationError'].includes(error?.name)) failure(error, method);
+                }
+            }
+        }
+    }
+
     function languageStatus(id, selector) {
         const status = host.statusItem(id);
         const update = () => {
@@ -244,8 +370,8 @@ function createProviders(host, documents) {
         registerLinkedEditingRangeProvider: register('provideLinkedEditingRanges'),
         registerCallHierarchyProvider: register('prepareCallHierarchy'),
         registerTypeHierarchyProvider: register('prepareTypeHierarchy'),
-        registerDocumentSemanticTokensProvider: register('provideDocumentSemanticTokens'),
-        registerDocumentRangeSemanticTokensProvider: register('provideDocumentRangeSemanticTokens'),
+        registerDocumentSemanticTokensProvider: registerTokens('provideDocumentSemanticTokens'),
+        registerDocumentRangeSemanticTokensProvider: registerTokens('provideDocumentRangeSemanticTokens'),
         registerDocumentDropEditProvider: register('provideDocumentDropEdits'),
         registerDocumentPasteEditProvider: register('provideDocumentPasteEdits')
     };
@@ -702,7 +828,11 @@ function createProviders(host, documents) {
         const info = {
             ...identity(doc),
             language: doc.languageId,
-            offset: req.offset ?? doc.offsetAt(editor.selection.active)
+            offset: req.offset ?? doc.offsetAt(editor.selection.active),
+            ...(['signature', 'semanticTokens', 'documentHighlights'].includes(op) &&
+            Number.isSafeInteger(req.ticket)
+                ? { ticket: req.ticket }
+                : {})
         };
         const pos = doc.positionAt(info.offset);
         const source = new CancellationTokenSource(),
@@ -726,11 +856,48 @@ function createProviders(host, documents) {
                 if (items.length && valid()) send('complete', { ...info, items });
                 return;
             }
+            if (op === 'documentHighlights' && host.supports('documentHighlights')) {
+                // A provider returning [] explicitly requests no highlights.
+                // Fall through to the next provider only on a missing result.
+                const result = await collect('provideDocumentHighlights', doc, [doc, pos], t, single);
+                if (!valid()) return;
+                const items = [];
+                if (Array.isArray(result))
+                    for (const item of result.slice(0, 4096)) {
+                        const range = item?.range;
+                        if (!range?.start || !range?.end) continue;
+                        const start = doc.offsetAt(range.start),
+                            end = doc.offsetAt(range.end);
+                        if (
+                            !(start < end) ||
+                            !doc.positionAt(start).isEqual(range.start) ||
+                            !doc.positionAt(end).isEqual(range.end)
+                        )
+                            continue;
+                        items.push({ start, end, kind: item.kind === 1 || item.kind === 2 ? item.kind : 0 });
+                    }
+                send(op, { ...info, handled: Array.isArray(result), items });
+                return;
+            }
+            if (op === 'semanticTokens' && host.supports('semanticTokens')) {
+                const result = await semanticTokens(doc, req, t);
+                if (valid())
+                    send(op, {
+                        ...info,
+                        handled: !!result,
+                        ...(result ?? { legend: { tokenTypes: [], tokenModifiers: [] }, data: [] })
+                    });
+                return;
+            }
             if (op === 'signature') {
                 const triggered = entries('provideSignatureHelp', doc).some(
                     e => e.options.includes(trigger) || e.options[0]?.triggerCharacters?.includes(trigger)
                 );
                 const result = await signature(doc, pos, triggered ? trigger : undefined, t);
+                if (host.supports('signatureHelp')) {
+                    if (valid()) send('signature', { ...info, ...signatureReply(result) });
+                    return;
+                }
                 const sig = result?.signatures?.[result.activeSignature ?? 0];
                 if (!sig || !valid()) return;
                 const param = sig.parameters?.[sig.activeParameter ?? result.activeParameter ?? 0];
@@ -832,6 +999,19 @@ function createProviders(host, documents) {
                 if (op !== 'definition' && !targets.length) return message('info', 'No matching locations found.');
                 await jump(targets, info, t, op);
             }
+        } catch (error) {
+            if ((op === 'documentHighlights' || op === 'semanticTokens') && host.supports(op)) {
+                if (!valid()) return;
+                const empty = op === 'documentHighlights' ? {items:[]} : {legend:{tokenTypes:[],tokenModifiers:[]},data:[]};
+                send(op, {...info,handled:false,...empty});
+                if (error?.name === 'Canceled' || error?.name === 'CancellationError') return;
+            }
+            if (op === 'signature' && host.supports('signatureHelp')) {
+                if (!valid()) return;
+                send('signature', { ...info, ...signatureReply() });
+                if (error?.name === 'Canceled' || error?.name === 'CancellationError') return;
+            }
+            throw error;
         } finally {
             if (pending.get(op) === source) pending.delete(op);
             source.dispose();
@@ -852,7 +1032,21 @@ function createProviders(host, documents) {
         'editor.action.quickFix': 'codeActions',
         'workbench.action.gotoSymbol': 'symbols'
     }))
-        builtins.set(command, () => query({ op }));
+        builtins.set(command, () => {
+            if (op === 'signature' && host.supports('signatureHelp')) {
+                const editor = documents.editor;
+                if (editor) {
+                    const doc = editor.document;
+                    send('requestSignature', {
+                        ...identity(doc),
+                        language: doc.languageId,
+                        offset: doc.offsetAt(editor.selection.active)
+                    });
+                }
+                return;
+            }
+            return query({ op });
+        });
     const decorations = new Set(),
         timelines = new Map(),
         workspaceTimelines = new Map();
@@ -1041,6 +1235,7 @@ function createProviders(host, documents) {
     }
     function dispose() {
         if (scheduled) clearTimeout(scheduled);
+        if (tokenRefresh) clearTimeout(tokenRefresh);
         explorerSource?.cancel();
     }
     return {

@@ -581,12 +581,7 @@ impl App {
                 });
                 ui.add_space(1.);
                 let text = if saved { "Add Folder" } else { "Open Folder" };
-                let (rect,button)=ui.allocate_exact_size(vec2(ui.available_width(),26.),Sense::click());
-                let (hover,press)=button_motion(ui,&button);
-                button.widget_info(||WidgetInfo::labeled(WidgetType::Button,true,text));
-                ui.painter().rect_filled(rect.shrink2(vec2(press,0.5*press)),4,colors().blue.lerp_to_gamma(colors().button_hover,hover));
-                ui.painter().text(rect.center()+vec2(0.,press*0.7),Align2::CENTER_CENTER,text,semibold(12.),colors().button_fg);
-                if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                if wide_primary_button(ui,text,ui.available_width()).clicked() {
                     self.action(ui.ctx(), if saved { AddFolder } else { Folder });
                 }
                 ui.add_space(1.);

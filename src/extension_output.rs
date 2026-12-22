@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::ops::Range;
+#[path = "extension_output_header.rs"]
+mod header;
+pub(super) use header::Native;
 
 const MAX_BYTES: usize = 512 * 1024;
 const LEVELS: [&str; 6] = ["Off", "Trace", "Debug", "Info", "Warning", "Error"];
@@ -36,6 +39,7 @@ struct Lines {
     text: String,
     rows: Vec<Range<usize>>,
     stale: bool,
+    last_filter: String,
     escape: Escape,
     carriage: bool,
     truncated: bool,
@@ -111,26 +115,55 @@ impl Lines {
         self.stale = true;
     }
     fn refresh(&mut self, filter: &str) {
-        if !self.stale {
+        if !self.stale && self.last_filter == filter {
             return;
         }
+        self.last_filter.clear();
+        self.last_filter.push_str(filter);
         self.rows.clear();
         let lower = filter.trim().to_lowercase();
-        let predicates: Vec<_> = lower
-            .split_whitespace()
-            .map(|s| match s.strip_prefix('!') {
-                Some(rest) if !rest.is_empty() => (rest, false),
-                _ => (s, true),
-            })
-            .collect();
+        let mut include = Vec::new();
+        let mut exclude = Vec::new();
+        let mut quote = false;
+        let mut start = 0;
+        for (index, ch) in lower
+            .char_indices()
+            .chain(std::iter::once((lower.len(), ',')))
+        {
+            if ch == '"' {
+                quote = !quote;
+            }
+            let legacy_exclusion = ch == '!' && index > 0 && lower.as_bytes()[index - 1] == b' ';
+            if index != lower.len() && (quote || (ch != ',' && !legacy_exclusion)) {
+                continue;
+            }
+            let mut term = lower[start..index].trim();
+            let negative = term.starts_with('!');
+            if negative {
+                term = term[1..].trim_start();
+            }
+            if let Some(quoted) = term.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                term = quoted;
+            }
+            if term.starts_with("\\!") {
+                term = &term[1..];
+            }
+            if !term.is_empty() {
+                if negative {
+                    exclude.push(term);
+                } else {
+                    include.push(term);
+                }
+            }
+            start = if legacy_exclusion { index } else { index + 1 };
+        }
         let mut start = 0;
         for line in self.text.split_inclusive('\n') {
             let trimmed = line.strip_suffix('\n').unwrap_or(line);
-            let visible = predicates.is_empty() || {
+            let visible = (include.is_empty() && exclude.is_empty()) || {
                 let text = trimmed.to_lowercase();
-                predicates
-                    .iter()
-                    .all(|(term, include)| text.contains(*term) == *include)
+                (include.is_empty() || include.iter().any(|term| text.contains(*term)))
+                    && !exclude.iter().any(|term| text.contains(*term))
             };
             if visible {
                 self.rows.push(start..start + trimmed.len());
@@ -183,15 +216,14 @@ fn severity(text: &str) -> Color32 {
 }
 impl State {
     fn current(&self, debug: bool) -> Option<u64> {
-        if !debug
-            && let Some(id) = self.selected
-            && self.channels.get(&id).is_some_and(|c| !c.debug)
-        {
-            return Some(id);
+        if debug {
+            self.channels
+                .iter()
+                .find_map(|(&id, c)| c.debug.then_some(id))
+        } else {
+            self.selected
+                .filter(|id| self.channels.get(id).is_some_and(|c| !c.debug))
         }
-        self.channels
-            .iter()
-            .find_map(|(&id, c)| (c.debug == debug).then_some(id))
     }
     fn message(&mut self, v: &Value) -> Option<(bool, bool, bool)> {
         let action = v["action"].as_str()?;
@@ -237,6 +269,8 @@ impl State {
                 self.channels.remove(&id);
                 if self.selected == Some(id) {
                     self.selected = None;
+                    self.filter.clear();
+                    self.locked = false;
                 }
                 if self.watching == Some(id) {
                     self.watching = None;
@@ -246,6 +280,10 @@ impl State {
             "show" | "hide" => {
                 let debug = self.channels.get(&id)?.debug;
                 if action == "show" && !debug {
+                    if self.selected != Some(id) {
+                        self.filter.clear();
+                        self.locked = false;
+                    }
                     self.selected = Some(id);
                 }
                 if self.current(debug) == Some(id) {
@@ -291,101 +329,51 @@ impl State {
         fields["action"] = json!(action);
         host.send(fields)
     }
-    fn toolbar(&mut self, ui: &mut Ui, host: &Host, debug: bool, focus: bool) {
-        let Some(channel) = self.current(debug).and_then(|id| self.channels.get(&id)) else {
+    fn debug_toolbar(&mut self, ui: &mut Ui, host: &Host, focus: bool) {
+        let Some(channel) = self.current(true).and_then(|id| self.channels.get(&id)) else {
             return;
         };
-        let width = ui.available_width();
-        let combo_width = (width * 0.31).clamp(90., 220.);
-        let has_level = channel.log && width > 465.;
-        let name = if debug {
-            self.debug.as_ref().map(|(_, n)| n).unwrap_or(&channel.name)
-        } else {
-            &channel.name
-        }
-        .clone();
-        let tip = format!("{} · {}", channel.owner, channel.language);
+        let name = self
+            .debug
+            .as_ref()
+            .map(|(_, n)| n)
+            .unwrap_or(&channel.name)
+            .clone();
         ui.spacing_mut().item_spacing = vec2(4., 2.);
-        let selected = self.selected;
         ui.horizontal(|ui| {
-            if !debug {
-                egui::ComboBox::from_id_salt("output-channel")
-                    .selected_text(name)
-                    .width(combo_width)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        ui.set_max_width(360.);
-                        for (&id, c) in self.channels.iter().filter(|(_, c)| !c.debug) {
-                            let label = if !c.owner.is_empty() && c.owner != "unknown" {
-                                format!("{}   ·   {}", c.name, c.owner)
-                            } else {
-                                c.name.clone()
-                            };
-                            if ui
-                                .selectable_label(self.current(false) == Some(id), label)
-                                .clicked()
-                            {
-                                self.selected = Some(id);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(tip);
-            } else {
-                ui.add_sized(
-                    vec2(combo_width, 22.),
-                    Label::new(RichText::new(name).font(semibold(12.))).truncate(),
-                );
-            }
-            if has_level
-                && let Some(channel) = self.current(debug).and_then(|id| self.channels.get(&id))
-            {
-                egui::ComboBox::from_id_salt("output-level")
-                    .selected_text(LEVELS[channel.level])
-                    .width(95.)
-                    .show_ui(ui, |ui| {
-                        for (level, name) in LEVELS.iter().enumerate() {
-                            if ui.selectable_label(level == channel.level, *name).clicked() {
-                                self.command(host, "level", json!({"level":level}));
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("Use Settings").clicked() {
-                            self.command(host, "level", json!({"level":null}));
-                        }
-                    });
-            }
-            let filter_width = (ui.available_width() - 91.).max(40.);
-            let filter = ui
-                .add_sized(
-                    vec2(filter_width, 23.),
+            let width = (ui.available_width() * 0.31).clamp(72., 220.);
+            ui.add_sized(
+                vec2(width, 22.),
+                Label::new(RichText::new(name).font(semibold(12.))).truncate(),
+            );
+            if ui.available_width() > 150. {
+                let filter = ui.add_sized(
+                    vec2((ui.available_width() - 91.).max(40.), 23.),
                     TextEdit::singleline(&mut self.filter)
                         .hint_text("Filter")
                         .char_limit(4096)
                         .font(FontId::proportional(12.))
                         .margin(Margin::symmetric(7, 3)),
-                )
-                .on_hover_text("Match words in the same line. Prefix a word with ! to exclude it.");
-            if filter.changed() {
-                self.output.stale = true;
+                );
+                if focus {
+                    filter.request_focus();
+                }
+                if (filter.has_focus() || filter.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Escape))
+                {
+                    self.filter.clear();
+                }
             }
-            if focus {
-                filter.request_focus();
-            }
-            if filter.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.filter.clear();
-                self.output.stale = true;
-            }
-            if btn(ui, icons::CLEAR_ALL, "Clear Output") {
+            if btn(ui, icons::CLEAR_ALL, "Clear Console") {
                 self.command(host, "clear", json!({}));
             }
-            if btn(ui, "\u{ebcc}", "Copy Visible Output") {
+            if btn(ui, icons::COPY, "Copy Visible Output") {
                 self.output.refresh(&self.filter);
                 ui.ctx().copy_text(self.output.copy());
             }
             if btn(
                 ui,
-                if self.locked { "\u{ea75}" } else { "\u{eb74}" },
+                if self.locked { "\u{eb74}" } else { "\u{ea75}" },
                 if self.locked {
                     "Resume Scrolling"
                 } else {
@@ -395,10 +383,6 @@ impl State {
                 self.locked = !self.locked;
             }
         });
-        if selected != self.selected {
-            self.filter.clear();
-            self.locked = false;
-        }
     }
     fn move_history(&mut self, direction: isize) {
         let len = self.history.len();
@@ -490,23 +474,59 @@ impl State {
             }
         });
     }
-    fn body(&mut self, ui: &mut Ui, height: f32, debug: bool) {
-        self.output.refresh(&self.filter);
-        if self.output.rows.is_empty() {
-            ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-                ui.weak(if !self.filter.is_empty() {
-                    "No matching output."
-                } else if debug && self.debug.is_none() {
-                    "Start an extension debug session to use the console."
-                } else {
-                    "Waiting for output…"
-                });
-            });
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        native: &mut Native,
+        height: f32,
+        debug: bool,
+        size: f32,
+        focus: bool,
+    ) {
+        let built_in = !debug && self.selected.is_none();
+        let id = if built_in {
+            native.id()
+        } else {
+            Id::new(("output-body", self.watching))
+        };
+        let lines = if built_in {
+            native.lines()
+        } else {
+            &mut self.output
+        };
+        lines.refresh(&self.filter);
+        let line_height = (size * 1.36).round().max(15.);
+        if lines.rows.is_empty() {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            if response.clicked() || focus {
+                response.request_focus();
+            }
+            let message = if !self.filter.is_empty() {
+                Some("No matching output.")
+            } else if debug && self.debug.is_none() {
+                Some("Start an extension debug session to use the console.")
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                ui.painter_at(rect).text(
+                    rect.min,
+                    Align2::LEFT_TOP,
+                    message,
+                    FontId::proportional(13.),
+                    colors().dim,
+                );
+            } else if response.has_focus() || focus {
+                ui.painter_at(rect).vline(
+                    rect.left() + 1.,
+                    rect.top()..=rect.top() + line_height,
+                    Stroke::new(1.5f32, colors().editor_fg),
+                );
+            }
             return;
         }
-        let line_height = 19.;
-        let text = &self.output.text;
-        let id = ("output-body", self.watching);
+        let text = &lines.text;
         ui.spacing_mut().item_spacing.y = 0.;
         egui::ScrollArea::both()
             .id_salt(id)
@@ -514,9 +534,9 @@ impl State {
             .min_scrolled_height(height)
             .auto_shrink([false, false])
             .stick_to_bottom(!self.locked)
-            .show_rows(ui, line_height, self.output.rows.len(), |ui, range| {
+            .show_rows(ui, line_height, lines.rows.len(), |ui, range| {
                 for index in range {
-                    let line = &text[self.output.rows[index].clone()];
+                    let line = &text[lines.rows[index].clone()];
                     let line = if line.len() > 8192 {
                         let mut end = 8192;
                         while !line.is_char_boundary(end) {
@@ -527,7 +547,7 @@ impl State {
                         line
                     };
                     let label = RichText::new(line)
-                        .font(FontId::monospace(13.))
+                        .font(FontId::monospace(size))
                         .line_height(Some(line_height))
                         .color(severity(line));
                     ui.add(Label::new(label).extend().selectable(true));
@@ -556,59 +576,78 @@ impl App {
         let focus = std::mem::take(&mut self.panel.focus);
         let state = &mut self.extensions.output;
         egui::Frame::NONE
-            .inner_margin(Margin::symmetric(9, 4))
+            .inner_margin(if debug {
+                Margin::symmetric(9, 4)
+            } else {
+                Margin {
+                    left: 20,
+                    right: 4,
+                    top: 3,
+                    bottom: 0,
+                }
+            })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 4.;
-                let Some(host) = self
-                    .extensions
-                    .host
-                    .as_ref()
-                    .filter(|_| self.trusted && state.current(debug).is_some())
-                else {
-                    ui.weak(if debug {
-                        "Start an extension debug session to use the console."
-                    } else {
-                        "No extension output channels are open."
-                    });
-                    return;
-                };
-                let accepts_input = |state: &State| {
-                    debug && state.debug.is_some()
-                        || state
-                            .current(debug)
-                            .and_then(|id| state.channels.get(&id))
-                            .is_some_and(|c| c.terminal && c.writable)
-                };
-                let evaluate = accepts_input(state);
-                state.toolbar(ui, host, debug, focus && !evaluate);
-                if !state.watch(host, state.current(debug)) {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                let host = self.extensions.host.as_ref().filter(|_| self.trusted);
+                if host.is_none() {
+                    state.selected = None;
+                }
+                let current = state.current(debug);
+                if debug && (current.is_none() || host.is_none()) {
+                    ui.weak("Start an extension debug session to use the console.");
                     return;
                 }
-                let evaluate = accepts_input(state);
+                let evaluate = debug && state.debug.is_some()
+                    || current
+                        .and_then(|id| state.channels.get(&id))
+                        .is_some_and(|c| c.terminal && c.writable);
+                if let Some(host) = host {
+                    if debug {
+                        state.debug_toolbar(ui, host, focus && !evaluate);
+                    }
+                    if !state.watch(host, current) {
+                        ui.ctx().request_repaint_after(Duration::from_millis(16));
+                        return;
+                    }
+                }
                 let height = (ui.available_height() - if evaluate { 31. } else { 0. }).max(18.);
+                let size = self.prefs.size.clamp(9., 42.);
                 if state
                     .watching
                     .and_then(|id| state.channels.get(&id))
                     .is_some_and(|c| c.terminal)
+                    && let Some(host) = host
                 {
                     let cell = ui
                         .painter()
-                        .layout_no_wrap("M".to_string(), FontId::monospace(13.), colors().editor_fg)
+                        .layout_no_wrap(
+                            "M".to_string(),
+                            FontId::monospace(size),
+                            colors().editor_fg,
+                        )
                         .size()
                         .x
                         .max(1.);
                     let cols = ((ui.available_width() / cell).floor() as u16).max(1);
-                    let rows = ((height / 19.).floor() as u16).max(1);
+                    let rows = ((height / (size * 1.36).round().max(15.)).floor() as u16).max(1);
                     if state.dimensions != Some((cols, rows))
                         && state.command(host, "terminalSize", json!({"columns":cols,"rows":rows}))
                     {
                         state.dimensions = Some((cols, rows));
                     }
                 }
-                ui.scope(|ui| state.body(ui, height, debug));
-                if evaluate {
+                ui.scope(|ui| {
+                    state.body(
+                        ui,
+                        &mut self.extensions.native_output,
+                        height,
+                        debug,
+                        size,
+                        focus && !evaluate,
+                    )
+                });
+                if evaluate && let Some(host) = host {
                     state.evaluator(ui, host, debug, focus);
                 }
             });
@@ -667,7 +706,16 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.extension_output_ui(ui, debug));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if !debug {
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width(), 27.),
+                            Layout::right_to_left(Align::Center),
+                            |ui| app.extension_output_actions(ui),
+                        );
+                    }
+                    app.extension_output_ui(ui, debug)
+                });
             },
         );
         full.shapes
@@ -709,7 +757,7 @@ mod tests {
         app.receive_output(&json!({"id":2,"action":"reset","text":"hello world\nresult: ok"}));
         app.receive_output(&json!({"id":1,"action":"append","text":"stale"}));
         let labels = panel(&ctx, &mut app, false, 900.);
-        for line in ["hello world", "result: ok", "Server", "Info"] {
+        for line in ["hello world", "result: ok", "Server"] {
             let rect = labels
                 .iter()
                 .find(|(s, _)| s == line)

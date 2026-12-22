@@ -74,6 +74,7 @@ pub struct Doc {
     pub ext: String,
     pub b: Buffer,
     pub view: View,
+    pub(crate) group:crate::groups::Slot,
     pub(crate) navigation:crate::breadcrumbs::Index,
     pub syntax: Syntax,
     pub encoding:Encoding,
@@ -95,6 +96,7 @@ impl Doc {
             ext,
             b,
             view: View::default(),
+            group:Default::default(),
             navigation:Default::default(),
             syntax: Syntax::default(),
             encoding: Encoding::Utf8,
@@ -147,7 +149,10 @@ impl Doc {
                 ));
             }
         }
-        let target = if path.exists() {
+        // A refactor can propose a new file without writing it. A file
+        // created externally while the preview was open must win the race.
+        let new_document=same && self.saved.is_none() && !overwrite;
+        let target = if !new_document && path.exists() {
             path.canonicalize()?
         } else {
             path.to_owned()
@@ -165,7 +170,11 @@ impl Doc {
             tmp.as_file().set_permissions(perm)?;
         }
         tmp.as_file().sync_all()?;
-        tmp.persist(&target).map_err(|e| e.error)?;
+        if new_document {
+            tmp.persist_noclobber(&target).map_err(|e| e.error)?;
+        } else {
+            tmp.persist(&target).map_err(|e| e.error)?;
+        }
         self.accept_saved();
         self.uri = None;
         if !same {self.language_id = None; self.navigation=Default::default();}
@@ -258,6 +267,23 @@ pub(crate) fn extension(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proposed_file_never_overwrites_a_concurrent_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("Timeline.ts");
+        let mut doc = Doc::new(name(&p), "", None);
+        doc.path = Some(p.clone());
+        doc.b.insert("export class Timeline {}");
+        fs::write(&p, "concurrent edit").unwrap();
+        assert_eq!(doc.write(&p, false).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(doc.b.dirty());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "concurrent edit");
+        let other = dir.path().join("NewTimeline.ts");
+        doc.path = Some(other.clone());
+        doc.write(&other, false).unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), "export class Timeline {}");
+        assert!(!doc.b.dirty());
+    }
     #[test]
     fn conflict() {
         let dir = tempfile::tempdir().unwrap();

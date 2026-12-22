@@ -170,8 +170,10 @@ pub struct View {
     pub(crate) code: Option<Rect>,
     pub pointer: Option<PointerTarget>,
     pub(crate) breakpoint: Option<usize>,
+    pub(crate) highlights:crate::document_highlights::State,
     pub ime: String,
     last_size: f32,
+    advance: f32,
     minimap: minimap::Minimap,
     matches: MatchRows,
     bars: scrolling::State,
@@ -187,17 +189,56 @@ impl View {
             .iter()
             .find(|r| r.start <= start && start <= r.end)?;
         let h = (self.last_size * 1.38).round().max(1.);
-        let rect = Rect::from_min_max(
-            pos2(row.x(start), row.origin.y),
-            pos2(row.x(end), row.origin.y + h),
-        );
+        // The text shaper snaps individual glyphs to subpixels. For a
+        // fixed-width run anchor the widget to the unrounded column,
+        // rounding only once. Keep measured advances for fallback fonts.
+        let x = |p: usize| {
+            let measured = row.x(p);
+            if row.source.is_ascii() && self.advance > 0. {
+                let col = row.offsets[p.clamp(row.start, row.end) - row.start];
+                let projected = row.origin.x + (self.advance * col as f32).round();
+                if (projected - measured).abs() <= 1.5 {
+                    return projected;
+                }
+            }
+            measured
+        };
+        let rect = Rect::from_min_max(pos2(x(start), row.origin.y), pos2(x(end), row.origin.y + h));
         self.code.filter(|body| body.intersects(rect)).map(|_| rect)
     }
+    #[cfg(feature = "visual-tests")]
+    pub(crate) fn settled(&self) -> bool {
+        self.requested_range.is_none() && (self.scroll - self.target).length() < 0.2
+    }
+
+    // A symbol or line picker scrolls without disturbing undo or selection.
+    pub(crate) fn navigation_scroll(&self) -> Vec2 {
+        self.target
+    }
+    pub(crate) fn restore_navigation_scroll(&mut self, target: Vec2) {
+        self.reveal = false;
+        self.requested_range = None;
+        self.target = target;
+    }
+
     /// VS Code TextEditorRevealType. End row is inclusive. This scrolls
     /// without touching the document's selection, carets or undo state.
     pub fn reveal_range(&mut self, start_row: usize, end_row: usize, mode: u8) {
         self.requested_range = Some((start_row.min(end_row), end_row.max(start_row), mode));
         self.reveal = false;
+    }
+
+    pub(crate) fn visible_editor_rows(&self) -> impl Iterator<Item=usize> + '_ {
+        let bottom=self.code.map_or(f32::INFINITY, |rect|rect.bottom());
+        self.cached.rows.iter().take_while(move |r|r.origin.y<bottom).map(|r|r.number)
+    }
+
+    pub(crate) fn semantic_rows(&self, caret: usize) -> Range<usize> {
+        let rows=&self.cached.rows;
+        match (rows.front(),rows.back()) {
+            (Some(a),Some(b)) => a.number..b.number.saturating_add(1),
+            _=>caret..caret.saturating_add(1),
+        }
     }
 
     pub(crate) fn scope_headers(&self, row: usize) -> Vec<usize> {
@@ -297,6 +338,8 @@ pub struct Options<'a> {
     pub size: f32,
     pub active: bool,
     pub overlay: bool,
+    pub peek_height: f32,
+    pub peek_preview: Option<Range<usize>>,
     pub motion: bool,
     pub block: bool,
     pub minimap: bool,
@@ -949,6 +992,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let v = &mut doc.view;
     let h = (opt.size * 1.38).round();
     let cw = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(opt.size), 'M'));
+    v.advance = cw;
     v.folds.update(ctx, b, &doc.ext);
     let (row, col) = b.row_col(b.primary().head);
     if v.reveal || v.last_size != opt.size {
@@ -1059,7 +1103,11 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let offset = body.min - v.scroll;
     let p = ui.painter().with_clip_rect(area);
     let text = p.with_clip_rect(body);
-    p.rect_filled(area, 0, colors().bg);
+    let peek = opt
+        .peek_preview
+        .as_ref()
+        .map(|_| crate::theme::current().language);
+    p.rect_filled(area, 0, peek.map_or(colors().bg, |p| p.peek_bg));
     let (pinned, push) = if v.sticky {
         v.folds
             .sticky_rows(first, (v.scroll.y / h).fract(), (v.page / 3).min(5))
@@ -1207,7 +1255,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         let r = &mut rows[ix];
         r.origin = pos2(
             offset.x + r.skip as f32 * cw,
-            offset.y + projected as f32 * h,
+            offset.y + projected as f32 * h + if n > row { opt.peek_height } else { 0. },
         );
         max_x = max_x
             .max(r.galley.size().x + r.skip as f32 * cw)
@@ -1308,7 +1356,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     {
         clear_focus(ctx);
         let hit = |pos: Pos2| {
-            let projected = (((pos.y - offset.y) / h).floor() as usize).min(lines - 1);
+            let y = pos.y - offset.y;
+            let before = (v.folds.visual(row) + 1) as f32 * h;
+            let y = if opt.peek_height > 0. && y >= before {
+                (y - opt.peek_height).max(before)
+            } else {
+                y
+            };
+            let projected = ((y / h).floor() as usize).min(lines - 1);
             let n = v.folds.logical(projected);
             let ix = rows
                 .get(projected.saturating_sub(first))
@@ -1347,12 +1402,15 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let active = opt.active && ui.input(|s| s.focused);
     v.typing
         .update(b, now, v.input_time, v.typed, active && opt.motion);
-    let highlighted =
-        if (opt.active || opt.overlay) && b.cursors.len() == 1 && opt.matches.is_empty() {
-            Occurrence::new(&b.rope, primary)
-        } else {
-            None
-        };
+    let highlight=(opt.active || opt.overlay) && b.cursors.len()==1 && opt.matches.is_empty();
+    let symbols=if highlight && primary.is_empty(){
+        v.highlights.current(b.revision,primary.head)
+    }else{None};
+    let symbols=symbols.as_deref();
+    let symbol_colors=crate::theme::current().language;
+    let highlighted=if highlight && symbols.is_none(){
+        Occurrence::new(&b.rope,primary)
+    }else{None};
     let matching = if (opt.active || opt.overlay) && primary.is_empty() {
         doc.syntax.enclosing(primary.head, b.revision)
     } else {
@@ -1447,6 +1505,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                 colors().current_line,
             );
         }
+        if let (Some(tint), Some(range)) = (peek, &opt.peek_preview) {
+            r.highlight(&text, range.clone(), h, tint.peek_match);
+        }
         if v.folds.closed_at(n) {
             text.rect_filled(
                 Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), h)),
@@ -1505,7 +1566,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
             };
             text.rect_filled(Rect::from_min_size(pos2(x, y), vec2(1., h)), 0, color);
         }
-        if let Some(occurrence) = &highlighted {
+        if let Some(marks)=symbols {
+            let from=marks.partition_point(|m|m.range.end<=r.start);
+            for mark in marks[from..].iter().take_while(|m|m.range.start<=r.end){
+                r.highlight(&text,mark.range.clone(),h,mark.background(&symbol_colors));
+            }
+        } else if let Some(occurrence) = &highlighted {
             occurrence.paint(r, &text, h);
         }
         if let Some((opening, closing)) = matching {
@@ -1779,6 +1845,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         let mp = p.with_clip_rect(mini.area);
         v.minimap.draw(&mp, mini, b, &doc.syntax, &v.folds);
         let mut previous = None;
+        for mark in symbols.unwrap_or_default(){
+            let row=v.folds.visual(mark.row);
+            if previous!=Some(row) && let Some(y)=mini.marker(row){
+                mp.rect_filled(Rect::from_min_size(pos2(mini.area.left(),y),vec2(mini.area.width(),2.)),0,symbol_colors.symbol_mini);
+                previous=Some(row);
+            }
+        }
+        let mut previous = None;
         for &row in &v.matches.rows {
             let visible = v.folds.visual(row);
             if previous != Some(visible)
@@ -1809,6 +1883,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let ratio = area.height() / (max_scroll + area.height());
     let rail = area.right() - SCROLLBAR;
     let band = (h * ratio).clamp(4., 8.);
+    let mut previous = f32::NEG_INFINITY;
+    for mark in symbols.unwrap_or_default(){
+        let y=area.top()+(v.folds.visual(mark.row) as f32 + 0.5)*h*ratio;
+        if y-previous<1.{continue;}
+        p.rect_filled(Rect::from_center_size(pos2(rail+SCROLLBAR*0.5+0.5,y),vec2(5.,(h*ratio).clamp(4.,10.))),0,mark.overview(&symbol_colors));
+        previous=y;
+    }
     let mut previous = f32::NEG_INFINITY;
     for &row in &v.matches.rows {
         let y = area.top() + (v.folds.visual(row) as f32 + 0.5) * h * ratio;
@@ -1958,6 +2039,8 @@ mod tests {
                             size,
                             active: true,
                             overlay: false,
+                            peek_height: 0.,
+                            peek_preview: None,
                             motion,
                             block: false,
                             minimap,
@@ -1967,6 +2050,7 @@ mod tests {
                             debug: Default::default(),
                             matches: &[],
                             diagnostics: &[Diagnostic {
+                                source: "fixture".into(),
                                 line: 0,
                                 column: 0,
                                 end_line: 0,

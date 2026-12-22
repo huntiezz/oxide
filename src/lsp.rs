@@ -273,6 +273,7 @@ fn configure_rust(cmd: &mut Command, exe: &Path) {
 
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
+    pub source: String,
     pub line: usize,
     pub column: usize,
     pub end_line: usize,
@@ -294,16 +295,71 @@ pub struct Completion {
     pub(crate) edit: Option<Box<completion::Plan>>,
 }
 
+/// The UI needs real argument offsets, not a split on commas. Generic
+/// types, destructuring and function literals all contain nested commas.
+#[derive(Clone, Debug)]
+pub struct Signature {
+    pub label: String,
+    pub argument: Option<std::ops::Range<usize>>,
+    pub parameter: String,
+    pub documentation: String,
+}
+#[derive(Clone, Debug)]
+pub struct SignatureHelp {
+    pub items: Vec<Signature>,
+    pub selected: usize,
+}
+impl SignatureHelp {
+    pub fn active(&self) -> &Signature {
+        &self.items[self.selected]
+    }
+    pub fn text(&self) -> String {
+        let item = self.active();
+        let mut text = if self.items.len() > 1 {
+            format!("{}/{}  {}", self.selected + 1, self.items.len(), item.label)
+        } else {
+            item.label.clone()
+        };
+        for extra in [&item.parameter, &item.documentation] {
+            if !extra.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(extra);
+            }
+        }
+        text
+    }
+    pub fn cycle(&mut self, delta: isize) {
+        self.selected =
+            (self.selected as isize + delta).rem_euclid(self.items.len() as isize) as usize;
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Verbosity {
+    pub level: u8,
+    pub more: bool,
+}
+
 #[derive(Debug)]
 pub enum Event {
     Status(String),
     Diagnostics(PathBuf, Vec<Diagnostic>),
+    Semantic(
+        PathBuf,
+        crate::semantic::Request,
+        Option<crate::semantic::Data>,
+    ),
+    RefreshTokens,
+    Highlights(
+        PathBuf,
+        crate::document_highlights::Request,
+        Option<Vec<crate::document_highlights::Mark>>,
+    ),
     Completions(Vec<Completion>),
     Definition(PathBuf, usize, usize),
     Provider(PathBuf, u64, ProviderResult),
     Formatted(PathBuf, String),
-    Hover(PathBuf, usize, usize, String),
-    Signature(PathBuf, usize, usize, String),
+    Hover(PathBuf, usize, usize, String, Option<Verbosity>),
+    Signature(PathBuf, u64, Option<SignatureHelp>),
     Stopped(String),
 }
 
@@ -320,10 +376,12 @@ enum Action {
 enum Query {
     Provider(ProviderRequest),
     Complete(usize, usize, u64),
+    Tokens(crate::semantic::Request),
+    Highlights(crate::document_highlights::Request),
     Accepted(Value),
     Definition(usize, usize),
     Hover(usize, usize),
-    Signature(usize, usize),
+    Signature(usize, usize, u64),
     Format {
         tab_size: usize,
         insert_spaces: bool,
@@ -421,10 +479,21 @@ impl Client {
             .send(Action::Query(Query::Hover(line, column), path.into()));
     }
 
-    pub fn signature(&mut self, path: &Path, line: usize, column: usize) {
+    pub fn highlights(&mut self, path: &Path, request: crate::document_highlights::Request) {
         let _ = self
             .tx
-            .send(Action::Query(Query::Signature(line, column), path.into()));
+            .send(Action::Query(Query::Highlights(request), path.into()));
+    }
+    pub fn semantic(&mut self, path: &Path, request: crate::semantic::Request) {
+        let _ = self
+            .tx
+            .send(Action::Query(Query::Tokens(request), path.into()));
+    }
+    pub fn signature(&mut self, path: &Path, line: usize, column: usize, ticket: u64) {
+        let _ = self.tx.send(Action::Query(
+            Query::Signature(line, column, ticket),
+            path.into(),
+        ));
     }
 
     pub fn provider(&mut self, path: &Path, request: ProviderRequest) {
@@ -578,9 +647,11 @@ fn serve(
             "initializationOptions": options,
             "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
-                "workspace":{"workspaceFolders":true,"configuration":true,"executeCommand":{"dynamicRegistration":false},
+                "workspace":{"semanticTokens":{"refreshSupport":true},"workspaceFolders":true,"configuration":true,"executeCommand":{"dynamicRegistration":false},
                     "workspaceEdit":{"documentChanges":true}},
                 "textDocument":{
+                    "semanticTokens":crate::semantic::capabilities(),
+                    "documentHighlight":{"dynamicRegistration":false},
                     "completion":{
                         "completionItem":{
                             "snippetSupport":true,"insertReplaceSupport":true,"preselectSupport":true,
@@ -624,6 +695,8 @@ fn serve(
         rust,
         luau,
         signature_help: false,
+        semantic: None,
+        highlights: false,
         completion_commands: Vec::new(),
         ready: false,
         early: Vec::new(),
@@ -725,6 +798,8 @@ struct Server<'a> {
     rust: bool,
     luau: Option<Value>,
     signature_help: bool,
+    semantic: Option<crate::semantic::Legend>,
+    highlights: bool,
     completion_commands: Vec<String>,
     ready: bool,
     early: Vec<(Query, PathBuf, u64)>,
@@ -828,6 +903,24 @@ impl Server<'_> {
                     }
                 }
             }
+            Query::Highlights(request) if self.highlights => (
+                "textDocument/documentHighlight",
+                json!({
+                    "textDocument":{"uri":doc.uri},"position":{"line":request.row,"character":request.column},
+                }),
+            ),
+            Query::Highlights(_) => return,
+            Query::Tokens(request) => {
+                let Some(query) = self
+                    .semantic
+                    .as_ref()
+                    .and_then(|legend| legend.query(&doc.uri, request))
+                else {
+                    (self.emit)(Event::Semantic(path, request, None));
+                    return;
+                };
+                query
+            }
             Query::Complete(row, col, _) => ("textDocument/completion", at(row, col)),
             Query::Accepted(ref params) => {
                 if !self
@@ -844,10 +937,13 @@ impl Server<'_> {
             }
             Query::Definition(row, col) => ("textDocument/definition", at(row, col)),
             Query::Hover(row, col) => ("textDocument/hover", at(row, col)),
-            Query::Signature(row, col) if self.signature_help => {
+            Query::Signature(row, col, _) if self.signature_help => {
                 ("textDocument/signatureHelp", at(row, col))
             }
-            Query::Signature(..) => return,
+            Query::Signature(_, _, ticket) => {
+                (self.emit)(Event::Signature(path, ticket, None));
+                return;
+            }
             Query::Format {
                 tab_size,
                 insert_spaces,
@@ -902,6 +998,10 @@ impl Server<'_> {
                             .collect(),
                     ),
                     "workspace/workspaceFolders" => self.folders.clone(),
+                    "workspace/semanticTokens/refresh" => {
+                        (self.emit)(Event::RefreshTokens);
+                        Value::Null
+                    }
                     "window/workDoneProgress/create" | "window/showMessageRequest" => Value::Null,
                     _ => {
                         (self.send)(
@@ -928,7 +1028,11 @@ impl Server<'_> {
                     .get(&path)
                     .is_some_and(|doc| doc.version == version)
             {
-                (self.emit)(if let Query::Provider(request) = kind {
+                (self.emit)(if let Query::Tokens(request) = kind {
+                    Event::Semantic(path, request, None)
+                } else if let Query::Signature(_, _, ticket) = kind {
+                    Event::Signature(path, ticket, None)
+                } else if let Query::Provider(request) = kind {
                     Event::Provider(
                         path,
                         request.id,
@@ -941,8 +1045,12 @@ impl Server<'_> {
         } else if id == 1 && !self.ready {
             let sync = &result["capabilities"]["textDocumentSync"];
             self.incremental = sync["change"] == 2 || *sync == 2;
+            let highlights = &result["capabilities"]["documentHighlightProvider"];
+            self.highlights = highlights.is_object() || *highlights == true;
             let provider = &result["capabilities"]["signatureHelpProvider"];
             self.signature_help = provider.is_object() || *provider == true;
+            self.semantic =
+                crate::semantic::Legend::server(&result["capabilities"]["semanticTokensProvider"]);
             self.completion_commands = result["capabilities"]["executeCommandProvider"]["commands"]
                 .as_array()
                 .into_iter()
@@ -995,6 +1103,17 @@ impl Server<'_> {
                     (self.emit)(Event::Provider(path, request.id, reply));
                 }
                 Query::Accepted(_) => {}
+                Query::Highlights(request) => {
+                    let marks = crate::document_highlights::protocol(&doc.text, result);
+                    (self.emit)(Event::Highlights(path, request, marks));
+                }
+                Query::Tokens(request) => {
+                    let data = self
+                        .semantic
+                        .as_ref()
+                        .and_then(|legend| crate::semantic::Data::lsp(legend, result));
+                    (self.emit)(Event::Semantic(path, request, data));
+                }
                 Query::Complete(row, col, revision) => {
                     let line = doc.text.split('\n').nth(row).unwrap_or_default();
                     let end = line.char_indices().nth(col).map_or(line.len(), |(n, _)| n);
@@ -1022,13 +1141,11 @@ impl Server<'_> {
                     (self.emit)(if text.is_empty() {
                         Event::Status("No hover information available".into())
                     } else {
-                        Event::Hover(path, row, col, text)
+                        Event::Hover(path, row, col, text, None)
                     });
                 }
-                Query::Signature(row, col) => {
-                    if let Some(text) = signature_text(result) {
-                        (self.emit)(Event::Signature(path, row, col, text));
-                    }
+                Query::Signature(_, _, ticket) => {
+                    (self.emit)(Event::Signature(path, ticket, signature_help(result)));
                 }
                 Query::Format { .. } => {
                     (self.emit)(match format_text(&doc.text, result) {
@@ -1070,6 +1187,7 @@ impl Server<'_> {
                 let (line, column) = scalar_position(&lines, &d["range"]["start"])?;
                 let (end_line, end_column) = scalar_position(&lines, &d["range"]["end"])?;
                 Some(Diagnostic {
+                    source: d["source"].as_str().unwrap_or_default().into(),
                     line,
                     column,
                     end_line,
@@ -1299,9 +1417,9 @@ fn brief(text: &str, limit: usize) -> String {
     }
 }
 
-fn parameter_label<'a>(signature: &'a str, label: &'a Value) -> Option<&'a str> {
+fn parameter_label<'a>(signature: &'a str, label: &'a Value) -> Option<(&'a str, Option<usize>)> {
     if let Some(name) = label.as_str() {
-        return Some(name);
+        return Some((name, None));
     }
     // Label ranges are UTF-16 offsets even when the signature includes emoji.
     let start = label.get(0)?.as_u64()?;
@@ -1314,47 +1432,87 @@ fn parameter_label<'a>(signature: &'a str, label: &'a Value) -> Option<&'a str> 
         }
         (units == index).then(|| chars.peek().map_or(signature.len(), |&(n, _)| n))
     };
-    signature.get(offset(start)?..offset(end)?)
+    let start = offset(start)?;
+    let end = offset(end)?;
+    Some((signature.get(start..end)?, Some(start)))
 }
 
-fn signature_text(result: &Value) -> Option<String> {
-    let signatures = result["signatures"].as_array()?;
-    let active = result["activeSignature"].as_u64().unwrap_or(0) as usize;
-    let active = if active < signatures.len() { active } else { 0 };
-    let signature = signatures.get(active)?;
-    let label = signature["label"].as_str()?;
-    if label.trim().is_empty() {
-        return None;
-    }
-    let mut text = if signatures.len() > 1 {
-        format!("{}/{}  {}", active + 1, signatures.len(), brief(label, 512))
-    } else {
-        brief(label, 512)
+pub(crate) fn signature_help(result: &Value) -> Option<SignatureHelp> {
+    let list = result["signatures"].as_array()?;
+    let selected = result["activeSignature"].as_u64().unwrap_or(0) as usize;
+    let selected = if selected < list.len() { selected } else { 0 };
+    let mut help = SignatureHelp {
+        items: Vec::new(),
+        selected: 0,
     };
-    // SignatureInformation.activeParameter overrides the outer index.
-    let index = signature
-        .get("activeParameter")
-        .or_else(|| result.get("activeParameter"))
-        .map_or(Some(0), Value::as_u64);
-    if let Some(index) = index
-        && let Some(parameter) = signature["parameters"].get(index as usize)
-        && let Some(name) = parameter_label(label, &parameter["label"])
-        && !name.is_empty()
+    // Keep an unusually high active overload visible without retaining
+    // unbounded provider text for every candidate.
+    for (n, item) in list
+        .iter()
+        .enumerate()
+        .skip(selected.saturating_sub(31))
+        .take(32)
     {
-        text.push_str("\n\n");
-        text.push_str(&brief(name, 128));
-        let detail = hover_text(&parameter["documentation"]);
-        if !detail.is_empty() {
-            text.push_str(" — ");
-            text.push_str(&brief(&detail, 512));
+        let Some(label) = item["label"].as_str().filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let active = item
+            .get("activeParameter")
+            .or_else(|| result.get("activeParameter"))
+            .map_or(Some(0), Value::as_u64);
+        let mut parameter = String::new();
+        let mut argument = None;
+        if let Some(active) = active
+            && let Some(p) = item["parameters"].get(active as usize)
+            && let Some((name, explicit)) =
+                parameter_label(label, &p["label"]).filter(|(s, _)| !s.is_empty())
+        {
+            let start = explicit.or_else(|| {
+                // Resolve repeated literal labels in declaration order.
+                let mut from = label.find('(').map_or(0, |n| n + 1);
+                for prev in item["parameters"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(active as usize)
+                {
+                    if let Some((needle, offset)) = parameter_label(label, &prev["label"]) {
+                        if let Some(pos) = offset {
+                            from = from.max(pos + needle.len());
+                        } else if let Some(offset) = label[from..].find(needle) {
+                            from += offset + needle.len();
+                        }
+                    }
+                }
+                label[from..]
+                    .find(name)
+                    .map(|pos| pos + from)
+                    .or_else(|| label.find(name))
+            });
+            argument = start.map(|i| i..i + name.len());
+            parameter = brief(name, 128);
+            let detail = hover_text(&p["documentation"]);
+            if !detail.is_empty() {
+                parameter.push_str(" — ");
+                parameter.push_str(&brief(&detail, 512));
+            }
         }
+        if n == selected {
+            help.selected = help.items.len();
+        }
+        let end = label.floor_char_boundary(2048.min(label.len()));
+        help.items.push(Signature {
+            label: label[..end].to_owned(),
+            argument: argument.filter(|r| r.end <= end),
+            parameter,
+            documentation: brief(&hover_text(&item["documentation"]), 2048),
+        });
     }
-    let doc = hover_text(&signature["documentation"]);
-    if !doc.is_empty() {
-        text.push_str("\n\n");
-        text.push_str(&brief(&doc, 768));
-    }
-    Some(text)
+    (!help.items.is_empty()).then_some(help)
+}
+#[cfg(test)]
+fn signature_text(result: &Value) -> Option<String> {
+    Some(signature_help(result)?.text())
 }
 
 #[cfg(test)]
@@ -1533,6 +1691,18 @@ mod tests {
             signature_text(&value).unwrap(),
             "2/2  add(😀, second)\n\nsecond — Second operand.\n\nCalculate sum."
         );
+        let mut help = signature_help(&value).unwrap();
+        let sig = help.active();
+        assert_eq!(&sig.label[sig.argument.clone().unwrap()], "second");
+        help.cycle(1);
+        assert_eq!(help.active().label, "add()");
+        help.cycle(-1);
+        assert_eq!(help.active().label, "add(😀, second)");
+        let repeated = json!({"signatures":[{"label":"f(x, x, x)","activeParameter":2,"parameters":[{"label":[2,3]},{"label":"x"},{"label":"x"}]}]});
+        assert_eq!(
+            signature_help(&repeated).unwrap().active().argument,
+            Some(8..9)
+        );
         assert!(signature_text(&Value::Null).is_none());
         assert!(parameter_label("😀", &json!([0, 1])).is_none());
         assert!(parameter_label("abc", &json!([2, 0])).is_none());
@@ -1634,6 +1804,8 @@ mod tests {
             rust: false,
             luau: None,
             signature_help: false,
+            semantic: None,
+            highlights: false,
             completion_commands: Vec::new(),
             ready: false,
             early: Vec::new(),

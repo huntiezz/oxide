@@ -4,6 +4,7 @@
   "criterion": "Runtime names only. A present name does not imply behavior or UI parity.",
   "features": [
     "tabs",
+    "tabGroups",
     "document",
     "workspaceEdits",
     "editAck",
@@ -12,6 +13,13 @@
     "decorations",
     "clipboard",
     "terminals",
+    "terminalState",
+    "statusBar",
+    "colorTheme",
+    "signatureHelp",
+    "semanticTokens",
+    "documentHighlights",
+    "messageActions",
     "taskApproval",
     "windowState",
     "fileDecorations",
@@ -20,6 +28,9 @@
     "webviewPreview",
     "external",
     "chat",
+    "quickInput",
+    "documentLanguage",
+    "output",
     "workspaceFolders"
   ],
   "notes": [

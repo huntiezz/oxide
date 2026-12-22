@@ -25,6 +25,7 @@ pub struct LineStyles {
     pub fonts: Vec<(Range<usize>, syntect::highlighting::FontStyle)>,
 }
 struct Job {
+    semantic: Option<Arc<crate::semantic::Layer>>,
     ctx: Context,
     theme: Arc<Compiled>,
     rev: u64,
@@ -35,6 +36,8 @@ struct Job {
     index: Vec<usize>,
 }
 struct ResultSet {
+    #[cfg(feature = "visual-tests")]
+    semantic: bool,
     theme_id: u64,
     rev: u64,
     first: usize,
@@ -292,6 +295,31 @@ fn protected(stack: &ScopeStack) -> bool {
     false
 }
 
+/// Reuse the editor's syntax and role coloring in hover declarations.
+/// Bounded to short labels. The widget caches the result per theme.
+pub(crate) fn inline(ctx: &Context, text: &str, ext: &str) -> Vec<LineStyles> {
+    if text.len() > 4096 || text.lines().count() > 16 {
+        return Vec::new();
+    }
+    let rope = Rope::from_str(text);
+    let rows = 0..rope.len_lines();
+    let job = Job {
+        semantic: None,
+        ctx: ctx.clone(),
+        theme: theme::current(),
+        rev: 0,
+        rope,
+        ext: ext.to_owned(),
+        rows,
+        index: vec![],
+    };
+    highlight(&job)
+        .lines
+        .into_iter()
+        .map(|(_, styles)| styles)
+        .collect()
+}
+
 fn highlight(job: &Job) -> ResultSet {
     let ext = match job.ext.as_str() {
         "ts" | "tsx" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => "js",
@@ -370,6 +398,9 @@ fn highlight(job: &Job) -> ResultSet {
                 &job.ext,
                 &job.theme,
             );
+            if let Some(layer) = &job.semantic {
+                layer.paint(row, &s, job.rev, &mut line_styles, &job.theme);
+            }
         }
         if s.ends_with('\n') {
             s.pop();
@@ -379,6 +410,11 @@ fn highlight(job: &Job) -> ResultSet {
         }
     }
     ResultSet {
+        #[cfg(feature = "visual-tests")]
+        semantic: job
+            .semantic
+            .as_ref()
+            .is_some_and(|layer| layer.semantic_count() > 0),
         theme_id: job.theme.id,
         rev: job.rev,
         first: job.rows.start,
@@ -389,6 +425,7 @@ fn highlight(job: &Job) -> ResultSet {
 }
 #[derive(Default)]
 pub struct Syntax {
+    semantic: Option<Arc<crate::semantic::Layer>>,
     extension: String,
     generation: u64,
     theme_id: u64,
@@ -398,6 +435,22 @@ pub struct Syntax {
     cache: Option<ResultSet>,
 }
 impl Syntax {
+    #[cfg(feature = "visual-tests")]
+    pub(crate) fn semantic_ready(&self, revision: u64) -> bool {
+        self.current(revision).is_some_and(|r| r.semantic)
+    }
+    #[cfg(test)]
+    pub(crate) fn semantic_count(&self) -> usize {
+        self.semantic
+            .as_ref()
+            .map_or(0, |layer| layer.semantic_count())
+    }
+    pub(crate) fn set_semantic(&mut self, layer: Option<crate::semantic::Layer>) {
+        if layer.is_some() || self.semantic.is_some() {
+            self.semantic = layer.map(Arc::new);
+            self.requested = None;
+        }
+    }
     pub fn update(&mut self, ctx: &Context, rope: &Rope, rev: u64, ext: &str, rows: Range<usize>) {
         self.update_viewport(
             ctx,
@@ -473,6 +526,7 @@ impl Syntax {
             pinned: view.pinned.to_vec(),
         });
         let job = Job {
+            semantic: self.semantic.clone(),
             ctx: ctx.clone(),
             theme: theme::current(),
             rope: rope.clone(),
@@ -547,6 +601,7 @@ impl Syntax {
             .min_by_key(|&(a, b)| (a != head && b != head, b - a))
     }
     pub fn suspend(&mut self) {
+        self.semantic = None;
         self.tx = None;
         self.rx = None;
         self.requested = None;
@@ -608,6 +663,7 @@ mod tests {
         let rope = Rope::from_str("fn main() {\n    // hello\n}\n");
         assert_eq!(symbols(&rope)[0].2, "main");
         let s = highlight(&Job {
+            semantic: None,
             ctx: Context::default(),
             theme: theme::default_theme().clone(),
             rev: 0,
@@ -630,6 +686,7 @@ mod tests {
     fn typescript_roles_and_nested_pairs_are_independent_of_delimiters_in_strings() {
         let source = "export function jump(steps: number) {\n    const count = 3;\n    return scale(\"[)]\", (steps + count)); // {\n}\n";
         let job = Job {
+            semantic: None,
             ctx: Context::default(),
             theme: theme::default_theme().clone(),
             rev: 11,
@@ -704,6 +761,7 @@ mod tests {
         let ctx = Context::default();
         let rope = Rope::from_str("const π = 3;");
         let job = Job {
+            semantic: None,
             ctx: ctx.clone(),
             theme: theme::current(),
             rev: 1,

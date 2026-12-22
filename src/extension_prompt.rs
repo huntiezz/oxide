@@ -22,7 +22,7 @@ static ICONS: LazyLock<HashMap<&'static str, char>> = LazyLock::new(|| {
 pub fn codicon(name: &str) -> Option<char> {
     ICONS.get(name.split('~').next()?).copied()
 }
-fn label(text: &str) -> String {
+pub(super) fn label(text: &str) -> String {
     let mut rest = text;
     let mut out = String::with_capacity(text.len());
     while let Some((head, tail)) = rest.split_once("$(") {

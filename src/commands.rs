@@ -60,6 +60,11 @@ actions! {
     Problems,"View: Problems","Ctrl+Shift+M";
     Outline,"View: Outline","";
     Sidebar,"View: Toggle Primary Side Bar","Ctrl+B";
+    SplitDown,"View: Split Editor Down","";
+    SplitRight,"View: Split Editor Right","";
+    JoinGroups,"View: Join All Editor Groups","";
+    FirstGroup,"View: Focus First Editor Group","Ctrl+1";
+    SecondGroup,"View: Focus Second Editor Group","Ctrl+2";
     Split,"View: Toggle Split Editor","Ctrl+\\";
     Zen,"View: Toggle Zen Mode","Ctrl+K Z";
     FullScreen,"View: Toggle Full Screen","F11";
@@ -181,6 +186,7 @@ pub struct PaletteState {
     pub query: String,
     pub index: usize,
     pub focus: bool,
+    pub navigation: crate::outline::Navigation,
 }
 
 fn shortcut(k: K, m: Modifiers) -> Option<Action> {
@@ -211,6 +217,8 @@ fn shortcut(k: K, m: Modifiers) -> Option<Action> {
         (true, true, false, K::M) => Problems,
         (true, false, true, K::B) => RightSide,
         (true, false, false, K::B) => Sidebar,
+        (true, false, false, K::Num1) => FirstGroup,
+        (true, false, false, K::Num2) => SecondGroup,
         (true, false, false, K::Backslash) => Split,
         (false,true,false,K::F11)=>DebugStepOut,
         (false,false,false, K::F11) => FullScreen,
@@ -551,29 +559,14 @@ impl App {
                 }
             }
             Split => {
-                self.vim.reset();
-                self.multiple = None;
-                if self.second.is_some() {
-                    self.active = self.current();
-                    self.second = None;
-                    self.focus_right = false;
-                } else {
-                    let n = if let Some(other) = (1..self.docs.len())
-                        .map(|i| (self.active + i) % self.docs.len())
-                        .find(|&j| self.docs[j].listed || self.docs[j].dirty())
-                    {
-                        other
-                    } else {
-                        self.untitled += 1;
-                        self.docs
-                            .push(Doc::untitled(self.untitled));
-                        self.docs.len() - 1
-                    };
-                    self.docs[n].listed = true;
-                    self.second = Some(n);
-                    self.focus_right = true;
-                    self.focus_tab = true;
-                }
+                if self.second.is_some(){self.join_groups();}else{self.duplicate_group(false);}
+            }
+            SplitDown=>self.duplicate_group(true),
+            SplitRight=>self.duplicate_group(false),
+            JoinGroups=>self.join_groups(),
+            FirstGroup=>self.focus_group(false),
+            SecondGroup=>{
+                if self.second.is_none(){self.duplicate_group(false);}else{self.focus_group(true);}
             }
             Back => self.history(true),
             Forward => self.history(false),
@@ -590,6 +583,7 @@ impl App {
                     query: String::new(),
                     index: 0,
                     focus: true,
+                    navigation: Default::default(),
                 });
             }
             Repeat => {
@@ -732,7 +726,14 @@ impl App {
             }
             Declaration | TypeDefinition | Implementations | References | ProviderSymbols
             | Rename | QuickFix | FormatSelection => self.provider_command(ctx,action),
-            ParamHints | Suggest | Definition | Hover | Format => {
+            ParamHints => {
+                self.queue_hints(ctx,0.);
+                if !self.language.hints.is_active() || (!self.language.supports(&self.doc().ext)
+                    && !self.language.auto.loading() && !self.extensions.running()) {
+                    self.notice("Parameter hints need a language provider and a file up to 2 MiB.");
+                }
+            }
+            Suggest | Definition | Hover | Format => {
                 if action == Format && self.stylua_format(ctx) {
                     return;
                 }
@@ -747,11 +748,11 @@ impl App {
                     self.complete(true);
                     self.language.requested = self.suggest.origin;
                 }
-                if !lang_ok && matches!(action, Suggest | ParamHints) {
-                    self.queue_manual_completion(ctx, action == ParamHints);
+                if !lang_ok && action == Suggest {
+                    self.queue_manual_completion(ctx);
                 }
+                if action == Hover { self.language.dismiss_hints(); }
                 let ext_op = match action {
-                    ParamHints => Some("signature"),
                     Suggest => Some("complete"),
                     Hover => Some("hover"),
                     Definition => Some("definition"),
@@ -768,7 +769,6 @@ impl App {
                 }
                 if lang_ok && let (Some(p), Some(client)) = (path, &mut self.language.client) {
                     match action {
-                        ParamHints => client.signature(&p, r, c),
                         Definition => client.definition(&p, r, c),
                         Format => {
                             self.language.format_request = Some((p.clone(), rev));
@@ -785,12 +785,13 @@ impl App {
                     }
                 } else if action == Definition {
                     self.local_definition(r);
-                } else if matches!(action, ParamHints | Hover | Format) {
+                } else if matches!(action, Hover | Format) {
                     self.notice(
                         "This command needs a running language service and a saved file up to 2 MiB.",
                     );
                 }
             }
+            Undo|Redo if self.provider_history(action==Redo)=>{}
             _ => {
                 self.multiple = None;
                 let doc = self.doc_mut();
@@ -838,14 +839,10 @@ impl App {
                 .take_while(|c| c.is_alphanumeric() || *c == '_'),
         );
         self.update_outline();
-        if let Some((r, _, _)) = self
-            .outline
-            .iter()
-            .find(|(n, _, s)| *n != row && s == &prefix)
-        {
-            let r = *r;
+        if let Some(item) = self.outline.iter().find(|t| t.line != row && t.label == prefix) {
+            let (r, c) = (item.line, item.column);
             self.remember();
-            self.doc_mut().go(r, 0);
+            self.doc_mut().go(r, c);
         } else {
             self.notice("No local definition. Connect a language server in Settings for project navigation.")
         }
@@ -881,6 +878,7 @@ impl App {
         {
             return;
         }
+        if self.panel_shortcut(ctx){return;}
         let focused = ctx.memory(|m| m.focused().is_some());
         if !focused && self.multiple.is_none() {
             ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
@@ -1056,11 +1054,14 @@ impl App {
                     if self.git_view.take().is_some() {
                         return;
                     }
-                    if self.language.hover.take().is_some() {
-                        return;
-                    }
                     if self.suggest.origin.is_some() {
                         self.suggest = Default::default();
+                        return;
+                    }
+                    let active = self.language.hover.is_some() || self.language.hints.is_active();
+                    self.language.dismiss_hints();
+                    if active {
+                        self.language.hover = None;
                         return;
                     }
                     if self.find.visible {
@@ -1091,7 +1092,8 @@ impl App {
                     let delta = if m.shift { len - 1 } else { 1 };
                     if let Some(ix) = (1..=len)
                         .map(|k| (self.current() + k * delta) % len)
-                        .find(|j| self.docs[*j].listed || self.docs[*j].dirty())
+                        .find(|j| (self.docs[*j].listed || self.docs[*j].dirty()) &&
+                            self.docs[*j].contains_group(self.focus_right))
                     {
                         self.activate(ix);
                     }
@@ -1112,6 +1114,12 @@ impl App {
                 }
                 if let Some(action) = editing(key, m) {
                     self.action(ctx, action);
+                    continue;
+                }
+                if self.suggest.items.is_empty() && matches!(key,K::ArrowUp|K::ArrowDown)
+                    && m.is_none() && self.language.hover.is_some() &&
+                    self.language.signature.as_ref().is_some_and(|s|s.items.len()>1) {
+                    self.language.cycle_hints(if key==K::ArrowUp{-1}else{1});
                     continue;
                 }
                 if key == K::Tab && self.snippet.is_some() && self.suggest.items.is_empty() {
@@ -1305,12 +1313,20 @@ impl App {
                         self.notice("Formatted document");
                     }
                 }
-                L::Hover(ref p, r, c, ref text) if self.mouse_hover(p, r, c, text) => {}
-                L::Hover(p, r, c, text) | L::Signature(p, r, c, text) => {
+                L::Hover(ref p,r,c,ref text,level) if self.mouse_hover_with(p,r,c,text,level)=>{}
+                L::Signature(path,ticket,help)=>{
+                    if self.doc().path==Some(path) {
+                        self.resolve_hints(crate::parameter_hints::Source::Native(ticket),help);
+                    }
+                }
+                L::Hover(p,r,c,text,level)=>{
                     let d = self.doc();
                     let head = d.b.primary().head;
                     if d.path == Some(p) && d.b.row_col(head) == (r, c) {
-                        self.language.hover = Some((self.current(), d.b.revision, head, text));
+                        let revision = d.b.revision;
+                        self.language.dismiss_hints();
+                        self.language.hover = Some((self.current(), revision, head, text));
+                        self.language.verbosity=level;
                     }
                 }
                 L::Status(msg) => self.language.status = msg,
@@ -1320,6 +1336,9 @@ impl App {
                     self.language.status = msg.clone();
                     self.notice(msg);
                 }
+                L::Highlights(path,request,marks)=>self.receive_highlights(&path,request,marks,false),
+                L::RefreshTokens=>self.language.semantic=None,
+                L::Semantic(path,request,data)=>self.receive_tokens(&path,request,data,false),
                 L::Diagnostics(p, diags) => {
                     self.language.diags.insert(p, diags);
                 }
@@ -1370,5 +1389,6 @@ impl App {
             client.sync(p, &lang, &d.b.text());
             self.language.synced.insert(p.clone(), d.b.revision);
         }
+        if !force { self.query_tokens(ctx); self.query_highlights(ctx); }
     }
 }

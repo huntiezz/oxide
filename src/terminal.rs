@@ -2,6 +2,12 @@
 //! ANSI defaults ported from Code - OSS, terminal/common/terminalColorRegistry.ts
 //! Copyright (c) Microsoft Corporation. Licensed under the MIT license.
 
+#[path = "terminal_profiles.rs"]
+mod profiles;
+#[path = "terminal_search.rs"]
+mod search;
+#[path = "terminal_ui.rs"]
+mod ui;
 use crate::style::palette as colors;
 use eframe::egui::{self, Color32, Context, Event, FontId, Key, Modifiers, Rect, Ui, Vec2, vec2};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -15,6 +21,7 @@ use std::{
     thread,
     time::Duration,
 };
+pub(crate) use ui::menu_control;
 use vt100::{Color, Parser, Screen};
 
 const ANSI: [u32; 16] = [
@@ -72,6 +79,7 @@ impl vt100::Callbacks for Replies {
 struct State {
     parser: Parser<Replies>,
     dirty: bool,
+    version: u64,
     exit: Option<String>,
     // Outer None means spawn is still pending. Some backends lack a PID.
     child_pid: Option<Option<u32>>,
@@ -160,6 +168,7 @@ impl Worker {
                 }
                 let mut data = state.lock().unwrap();
                 data.parser.process(&chunk[..n]);
+                data.version = data.version.wrapping_add(1);
                 let notify = !std::mem::replace(&mut data.dirty, true);
                 drop(data);
                 if notify {
@@ -190,6 +199,7 @@ impl Worker {
                     }
                     let mut state = self.shared.lock().unwrap();
                     state.parser.screen_mut().set_size(next.rows, next.cols);
+                    state.version = state.version.wrapping_add(1);
                     state.dirty = true;
                     drop(state);
                     self.ctx.request_repaint();
@@ -215,6 +225,9 @@ struct View {
     runs: Vec<Run>,
     cursor: Option<(u16, u16)>,
     offset: usize,
+    history: usize,
+    version: u64,
+    cursor_text: String,
     bracketed: bool,
     application: bool,
     exit: Option<String>,
@@ -238,6 +251,12 @@ impl View {
         self.bracketed = screen.bracketed_paste();
         self.application = screen.application_cursor();
         self.cursor = (!screen.hide_cursor() && self.offset == 0).then(|| screen.cursor_position());
+        self.cursor_text.clear();
+        if let Some((r, c)) = self.cursor
+            && let Some(cell) = screen.cell(r, c)
+        {
+            self.cursor_text.push_str(cell.contents());
+        }
         let (rows, cols) = screen.size();
         for row in 0..rows {
             for col in 0..cols {
@@ -292,7 +311,20 @@ impl View {
 
 type Cell = (u16, u16);
 
+struct TaskHandle {
+    id: u64,
+    label: String,
+    started: bool,
+}
+type TaskEvent = (u64, String, Option<Option<u32>>);
+
 struct Session {
+    id: egui::Id,
+    group: egui::Id,
+    weight: f32,
+    search: search::Search,
+    restore_focus: bool,
+    task: Option<TaskHandle>,
     extension_id: Option<String>,
     label: String,
     shared: Shared,
@@ -307,8 +339,14 @@ struct Session {
 
 impl Session {
     fn start(ctx: Context, size: PtySize, dir: PathBuf, task: Option<String>) -> Self {
-        let name = if cfg!(windows) { "PowerShell" } else { "Shell" };
-        let label = task.as_deref().unwrap_or(name).chars().take(42).collect();
+        let name = if task.is_some() {
+            "Terminal task"
+        } else if cfg!(windows) {
+            "powershell"
+        } else {
+            "Shell"
+        };
+        let label = name.to_owned();
         Self::launch(ctx, size, dir, label, shell(task.as_deref()))
     }
     fn launch(
@@ -323,6 +361,7 @@ impl Session {
         let shared = Arc::new(Mutex::new(State {
             parser: Parser::new_with_callbacks(size.rows, size.cols, 4096, Replies(input.clone())),
             dirty: true,
+            version: 0,
             exit: None,
             child_pid: None,
         }));
@@ -340,7 +379,14 @@ impl Session {
             state.lock().unwrap().exit = Some(status);
             ctx.request_repaint();
         });
+        let id = fresh_id();
         Self {
+            id,
+            group: id,
+            weight: 1.,
+            search: Default::default(),
+            restore_focus: false,
+            task: None,
             extension_id: None,
             label,
             shared,
@@ -367,6 +413,8 @@ impl Session {
         if let Ok(mut state) = self.shared.try_lock() {
             if state.dirty || self.view.colors != Some((colors().terminal_bg, colors().terminal_fg))
             {
+                self.view.history = search::history_size(state.parser.screen_mut());
+                self.view.version = state.version;
                 self.view.update(state.parser.screen());
                 state.dirty = false;
             }
@@ -416,7 +464,9 @@ impl Session {
                 let text = text
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
-                    .replace(['\x1b', '\0'], "");
+                    .chars()
+                    .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+                    .collect::<String>();
                 if text.contains('\n') {
                     self.paste = Some(text);
                 } else {
@@ -516,12 +566,18 @@ pub struct TerminalPanel {
     sessions: Vec<Session>,
     closed: Vec<String>,
     active: usize,
-    pending: Vec<(PathBuf, String)>,
+    pending: Vec<(PathBuf, String, String)>,
+    sequence: u64,
+    task_log: Vec<TaskEvent>,
     focus_next: bool,
 }
 
-fn terminal_id() -> egui::Id {
-    egui::Id::new("integrated-terminal")
+fn fresh_id() -> egui::Id {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    egui::Id::new((
+        "terminal-pane",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    ))
 }
 
 impl TerminalPanel {
@@ -624,179 +680,114 @@ impl TerminalPanel {
         exits
     }
     pub fn has_focus(&self, ctx: &Context) -> bool {
-        ctx.memory(|m| m.has_focus(terminal_id()))
+        self.sessions
+            .get(self.active)
+            .is_some_and(|s| ctx.memory(|m| m.has_focus(s.id)) || s.search.focused(ctx, s.id))
     }
 
     /// Run an explicit task in a fresh shell, never in a user's partial input.
     pub fn run(&mut self, cwd: &Path, command: &str) {
-        self.pending.push((cwd.to_owned(), command.to_string()));
+        self.run_task(cwd, command, "Terminal task");
+    }
+    pub(crate) fn run_task(&mut self, cwd: &Path, command: &str, label: &str) {
+        if self.pending.len() + self.sessions.len() >= 64 {
+            return;
+        }
+        let mut label: String = label
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(120)
+            .collect();
+        if label.trim().is_empty() {
+            label = "Terminal task".into();
+        }
+        self.pending
+            .push((cwd.to_path_buf(), command.to_string(), label));
         self.focus();
     }
-
-    pub fn show(&mut self, ui: &mut Ui, cwd: &Path) {
-        let ctx = ui.ctx().clone();
-        let rect = ui.available_rect_before_wrap();
-        ui.allocate_space(rect.size());
-        let response = ui
-            .interact(rect, terminal_id(), egui::Sense::click_and_drag())
-            .on_hover_cursor(egui::CursorIcon::Text);
-        if std::mem::take(&mut self.focus_next) || response.clicked() || response.drag_started() {
-            response.request_focus();
-        }
-        let focused = response.has_focus();
-        if focused {
-            ctx.memory_mut(|m| {
-                m.set_focus_lock_filter(
-                    terminal_id(),
-                    egui::EventFilter {
-                        tab: true,
-                        vertical_arrows: true,
-                        horizontal_arrows: true,
-                        escape: true,
-                    },
-                )
-            });
-        }
-        let font = FontId::monospace(14.0);
-        let cell =
-            ui.fonts_mut(|f| vec2(f.glyph_width(&font, 'M'), f.row_height(&font).ceil() + 2.0));
-        let grid = rect.shrink2(vec2(12., 6.));
-        let size = PtySize {
-            cols: (grid.width() / cell.x).clamp(2., 640.) as u16,
-            rows: (grid.height() / cell.y).clamp(1., 240.) as u16,
-            pixel_width: cell.x as u16,
-            pixel_height: cell.y as u16,
-        };
-        for (dir, task) in self.pending.drain(..) {
-            self.active = self.sessions.len();
-            self.sessions
-                .push(Session::start(ctx.clone(), size, dir, Some(task)));
-        }
-        if self.sessions.is_empty() {
-            self.sessions
-                .push(Session::start(ctx.clone(), size, cwd.to_owned(), None));
-            self.active = 0;
-        }
-        let session = &mut self.sessions[self.active];
-        session.resize(size);
-        if response.hovered() {
-            session.wheel += ctx.input(|i| i.smooth_scroll_delta.y) / cell.y;
-            let lines = session.wheel.trunc() as isize;
-            if lines != 0 {
-                session.scroll(lines);
-                session.wheel -= lines as f32;
-            }
-        }
-        let to_cell = |point: egui::Pos2| -> Cell {
-            let p = point - grid.min;
-            (
-                ((p.y / cell.y).floor() as u16).min(size.rows - 1),
-                ((p.x / cell.x).round() as u16).min(size.cols),
-            )
-        };
-        if response.clicked() {
-            session.selection = None;
-        }
-        if response.dragged_by(egui::PointerButton::Primary)
-            && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let (a, b) = (to_cell(origin), to_cell(pos));
-            session.selection = (a != b).then_some((a, b));
-        }
-        if response.triple_clicked()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let (r, _) = to_cell(pos);
-            session.selection = Some(((r, 0), (r, size.cols)));
-        }
-        if focused && session.paste.is_none() && !response.context_menu_opened() {
-            for event in ctx.input(|i| i.events.clone()) {
-                session.read_key(&ctx, event);
-                if session.paste.is_some() {
-                    break;
+    /// Task labels are supplied separately so no command arguments or terminal
+    /// output reach the Output panel. A missing inner code means cancellation.
+    pub(crate) fn task_events(&mut self) -> Vec<TaskEvent> {
+        let mut events = std::mem::take(&mut self.task_log);
+        for session in &mut self.sessions {
+            if let Some(task) = session.task.as_mut()
+                && let Ok(state) = session.shared.try_lock()
+            {
+                if state.child_pid.is_some() && !task.started {
+                    events.push((task.id, task.label.clone(), None));
+                    task.started = true;
+                }
+                if let Some(status) = &state.exit {
+                    let code = status
+                        .strip_prefix("Process exited with code ")
+                        .and_then(|v| v.parse().ok());
+                    events.push((task.id, task.label.clone(), Some(code)));
+                    session.task = None;
                 }
             }
         }
-        if let Some(text) = &session.paste {
-            let modal = egui::Modal::new(terminal_id().with("paste")).show(&ctx, |ui| {
-                ui.set_width(410.);
-                ui.heading("Paste multiple lines into the terminal?");
-                ui.label("The shell may run each line immediately.");
-                ui.monospace(text.chars().take(240).collect::<String>());
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        ui.close();
-                    }
-                    ui.button("Paste").clicked()
-                })
-                .inner
+        events
+    }
+    fn launch_tasks(&mut self, ctx: &Context, size: PtySize) {
+        for (dir, command, label) in self.pending.drain(..) {
+            #[cfg(windows)]
+            let cmd = {
+                let mut cmd = shell(None);
+                cmd.args(["-Command", command.as_str()]);
+                cmd
+            };
+            #[cfg(not(windows))]
+            let cmd = shell(Some(&command));
+            self.sequence = self.sequence.wrapping_add(1);
+            let mut session = Session::launch(ctx.clone(), size, dir, label.clone(), cmd);
+            session.task = Some(TaskHandle {
+                id: self.sequence,
+                label,
+                started: false,
             });
-            if modal.inner {
-                let accepted = session.paste.take().unwrap();
-                session.write(paste_bytes(accepted, session.view.bracketed));
-                self.focus_next = true;
-            } else if modal.should_close() {
-                session.paste = None;
-                self.focus_next = true;
-            }
-        }
-        session.refresh(&ctx);
-        ui.painter().rect_filled(rect, 0., colors().terminal_bg);
-        session.paint(&ui.painter_at(rect), grid, cell, &font, focused);
-        let restart =
-            session.view.exit.is_some() && focused && ctx.input(|i| i.key_pressed(Key::Enter));
-        let mut create = false;
-        let mut kill = false;
-        let mut select = None;
-        response.context_menu(|ui| {
-            if ui.button("Copy").clicked() {
-                self.sessions[self.active].copy(&ctx);
-                ui.close();
-            }
-            if ui.button("Paste").clicked() {
-                self.focus_next = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                ui.close();
-            }
-            ui.separator();
-            for (i, tab) in self.sessions.iter().enumerate() {
-                if ui
-                    .selectable_label(i == self.active, format!("{}  {}", i + 1, tab.label))
-                    .clicked()
-                {
-                    select = Some(i);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("New Terminal").clicked() {
-                create = true;
-                ui.close();
-            }
-            if ui.button("Kill Terminal").clicked() {
-                kill = true;
-                ui.close();
-            }
-        });
-        if restart || kill {
-            if let Some(id) = self.sessions.remove(self.active).extension_id {
-                self.closed.push(id);
-            }
-            self.active = self.active.saturating_sub(1);
-        }
-        if restart || create {
             self.active = self.sessions.len();
-            self.sessions
-                .push(Session::start(ctx.clone(), size, cwd.to_owned(), None));
+            self.sessions.push(session);
         }
-        if let Some(index) = select {
-            self.active = index;
+    }
+    fn close_session(&mut self, index: usize) {
+        let Some(session) = self.sessions.get(index) else {
+            return;
+        };
+        if let Some(task) = &session.task {
+            let state = session.shared.try_lock().ok();
+            if !task.started && state.as_ref().is_some_and(|s| s.child_pid.is_some()) {
+                self.task_log.push((task.id, task.label.clone(), None));
+            }
+            let code = state.as_ref().and_then(|s| {
+                s.exit
+                    .as_ref()?
+                    .strip_prefix("Process exited with code ")?
+                    .parse()
+                    .ok()
+            });
+            self.task_log
+                .push((task.id, task.label.clone(), Some(code)));
         }
-        if restart || create || kill || select.is_some() {
-            self.focus();
-            ctx.request_repaint();
+        let old_group = session.group;
+        let active_closed = self.active == index;
+        if let Some(id) = self.sessions.remove(index).extension_id {
+            self.closed.push(id);
         }
+        if self.active > index {
+            self.active -= 1;
+        }
+        if active_closed
+            && let Some(sibling) = self
+                .sessions
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.group == old_group)
+                .min_by_key(|(i, _)| i.abs_diff(index))
+                .map(|(i, _)| i)
+        {
+            self.active = sibling;
+        }
+        self.active = self.active.min(self.sessions.len().saturating_sub(1));
     }
 }
 
@@ -804,10 +795,27 @@ impl Session {
     fn paint(&self, painter: &egui::Painter, grid: Rect, cell: Vec2, font: &FontId, focused: bool) {
         let at = |r: u16, c: u16| grid.min + vec2(c as f32 * cell.x, r as f32 * cell.y);
         for run in &self.view.runs {
-            let rect = Rect::from_min_max(at(run.row, run.start), at(run.row + 1, run.end));
             if run.bg != colors().terminal_bg {
+                let rect = Rect::from_min_max(at(run.row, run.start), at(run.row + 1, run.end));
                 painter.rect_filled(rect, 0., run.bg);
             }
+        }
+        self.search
+            .paint(painter, grid, cell, self.view.offset, self.view.version);
+        if let Some((a, b)) = self.selection {
+            let ((r1, c1), (r2, c2)) = (a.min(b), a.max(b));
+            for r in r1..=r2 {
+                let start = if r == r1 { c1 } else { 0 };
+                let end = if r == r2 { c2 } else { self.size.cols };
+                painter.rect_filled(
+                    Rect::from_min_max(at(r, start), at(r + 1, end)),
+                    0.,
+                    colors().select.gamma_multiply(0.65),
+                );
+            }
+        }
+        for run in &self.view.runs {
+            let rect = Rect::from_min_max(at(run.row, run.start), at(run.row + 1, run.end));
             painter.text(
                 rect.left_center(),
                 egui::Align2::LEFT_CENTER,
@@ -817,18 +825,6 @@ impl Session {
             );
             if run.underline {
                 painter.hline(rect.x_range(), rect.bottom() - 1., (1., run.fg));
-            }
-        }
-        if let Some((a, b)) = self.selection {
-            let ((r1, c1), (r2, c2)) = (a.min(b), a.max(b));
-            for r in r1..=r2 {
-                let start = if r == r1 { c1 } else { 0 };
-                let end = if r == r2 { c2 } else { self.size.cols };
-                painter.rect_filled(
-                    Rect::from_min_max(at(r, start), at(r + 1, end)),
-                    0.,
-                    Color32::from_rgba_unmultiplied(55, 126, 201, 108),
-                );
             }
         }
         if let Some(status) = &self.view.exit {
@@ -845,28 +841,25 @@ impl Session {
         } else if let Some((r, c)) = self.view.cursor {
             let pos = at(r, c.min(self.size.cols - 1));
             if focused {
-                painter.rect_filled(
-                    Rect::from_min_size(pos, vec2(2., cell.y)),
-                    0.,
-                    colors().terminal_fg,
-                );
+                let cursor = Rect::from_min_size(pos, cell);
+                painter.rect_filled(cursor, 0., colors().terminal_fg);
+                if !self.view.cursor_text.is_empty() {
+                    painter.text(
+                        cursor.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        &self.view.cursor_text,
+                        font.clone(),
+                        colors().terminal_bg,
+                    );
+                }
             } else {
                 painter.rect_stroke(
                     Rect::from_min_size(pos, cell),
                     0.,
-                    (1., Color32::GRAY),
+                    (1., colors().terminal_fg),
                     egui::StrokeKind::Inside,
                 );
             }
-        }
-        if self.view.offset > 0 {
-            painter.text(
-                grid.right_top(),
-                egui::Align2::RIGHT_TOP,
-                format!("↑ {}", self.view.offset),
-                FontId::monospace(12.),
-                Color32::LIGHT_BLUE,
-            );
         }
     }
 }
@@ -890,32 +883,9 @@ impl TerminalPanel {
             .push(Session::start(ctx.clone(), size, cwd.to_owned(), None));
         self.focus();
     }
-    pub(crate) fn pick_session(&mut self, ui: &mut egui::Ui) {
-        let Some(current) = self.sessions.get(self.active) else {
-            return;
-        };
-        let name = current.label.chars().take(24).collect::<String>();
-        ui.menu_button(format!("{}  {name}", crate::icons::TERMINAL), |ui| {
-            ui.set_min_width(160.);
-            for (ix, session) in self.sessions.iter().enumerate() {
-                if ui
-                    .selectable_label(ix == self.active, format!("{}  {}", ix + 1, session.label))
-                    .clicked()
-                {
-                    self.active = ix;
-                    self.focus_next = true;
-                    ui.close();
-                }
-            }
-        });
-    }
     pub(crate) fn kill_active(&mut self) -> bool {
         if self.active < self.sessions.len() {
-            let session = self.sessions.remove(self.active);
-            if let Some(id) = session.extension_id {
-                self.closed.push(id);
-            }
-            self.active = self.active.saturating_sub(1);
+            self.close_session(self.active);
             self.focus();
         }
         self.sessions.is_empty()

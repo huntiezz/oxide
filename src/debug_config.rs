@@ -36,6 +36,7 @@ pub(super) struct Launch {
     pub arguments: Value,
     pub origin: String,
     pub console_changed: bool,
+    pub js_debug: bool,
 }
 
 fn platform_values(mut value: Value) -> Value {
@@ -94,13 +95,14 @@ pub(super) fn path(root: &Path) -> PathBuf {
     root.join(".vscode/launch.json")
 }
 
-fn starter(root: &Path, file: Option<&Path>) -> Value {
+fn starter(root: &Path, file: Option<&Path>) -> Option<Value> {
     let extension = file
         .and_then(Path::extension)
         .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    match extension {
-        "js" | "cjs" | "mjs" | "ts" => {
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "js" | "cjs" | "mjs" | "ts" | "cts" | "mts" => {
             json!({"name":"Node.js: Current File","type":"node","request":"launch","program":"${file}","cwd":"${workspaceFolder}"})
         }
         "c" | "cc" | "cpp" | "rs" | "h" | "hpp" | "go" | "zig" => {
@@ -113,10 +115,11 @@ fn starter(root: &Path, file: Option<&Path>) -> Value {
             };
             json!({"name":"LLDB: Launch Program","type":"lldb","request":"launch","program":target,"cwd":"${workspaceFolder}"})
         }
-        _ => {
+        "py" | "pyw" => {
             json!({"name":"Python: Current File","type":"debugpy","request":"launch","program":"${file}","console":"internalConsole","cwd":"${workspaceFolder}","justMyCode":true})
         }
-    }
+        _ => return None,
+    })
 }
 
 pub(super) fn open_or_create(root: &Path, file: Option<&Path>) -> Result<PathBuf, String> {
@@ -133,7 +136,7 @@ pub(super) fn open_or_create(root: &Path, file: Option<&Path>) -> Result<PathBuf
         }
     } else {
         let body = serde_json::to_string_pretty(
-            &json!({"version":"0.2.0","configurations":[starter(root,file)]}),
+            &json!({"version":"0.2.0","configurations":starter(root,file).into_iter().collect::<Vec<_>>()}),
         )
         .map_err(|e| e.to_string())?;
         let mut output = OpenOptions::new()
@@ -167,10 +170,8 @@ pub(super) fn load(root: &Path, file: Option<&Path>) -> Result<Vec<Config>, Stri
             .and_then(Value::as_array_mut)
             .ok_or("Expected a configurations array in launch.json.")?;
         std::mem::take(items)
-    } else if file.is_some() {
-        vec![starter(root, file)]
     } else {
-        vec![]
+        starter(root, file).into_iter().collect()
     };
     let mut result = Vec::new();
     for row in rows.into_iter().take(256) {
@@ -347,6 +348,36 @@ fn extension_adapter(
     Ok((executable_path, args))
 }
 
+fn js_adapter(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let node = if let Some(path) = std::env::var_os("OXIDE_JS_DEBUG_NODE") {
+        let path = PathBuf::from(path);
+        if !executable(&path) {
+            return Err("OXIDE_JS_DEBUG_NODE must be an absolute path to Node.js.".into());
+        }
+        path
+    } else {
+        crate::lsp::node()
+            .or_else(|| installed("node", root))
+            .ok_or("Install Node.js or use an Oxide package with the bundled runtime.")?
+    };
+    // The override is inherited from the editor process, never from the
+    // workspace's launch environment. It must name the actual DAP entry point.
+    let server=match std::env::var_os("OXIDE_JS_DEBUG_SERVER"){
+        Some(path)=>PathBuf::from(path),
+        None=>crate::lsp::runtime_file("js-debug/src/dapDebugServer.js")
+            .ok_or("Use an Oxide package with the JavaScript debugger, or set OXIDE_JS_DEBUG_SERVER to an installed dapDebugServer.js.")?
+    };
+    if !server.is_absolute()
+        || !server.is_file()
+        || server.file_name() != Some(std::ffi::OsStr::new("dapDebugServer.js"))
+    {
+        return Err(
+            "The JavaScript debugger must be an absolute path to dapDebugServer.js.".into(),
+        );
+    }
+    Ok((node, server))
+}
+
 impl Config {
     fn substitute(&self, input: &str) -> Result<String, String> {
         let mut rest = input;
@@ -446,12 +477,79 @@ impl Config {
         let custom = object.remove("oxideAdapter");
         object.remove("presentation");
         let mut console_changed = false;
+        let mut js_debug = false;
         let (program, args, origin) = if let Some(adapter) = custom {
             let program = PathBuf::from(key(&adapter, "program")?);
             if !executable(&program) {
                 return Err("Set oxideAdapter.program to an absolute executable path.".into());
             }
             (program, list(&adapter, "args")?, "launch.json".into())
+        } else if matches!(self.kind.as_str(), "node" | "pwa-node" | "node2")
+            && (crate::lsp::runtime_file("js-debug/src/dapDebugServer.js").is_some()
+                || std::env::var_os("OXIDE_JS_DEBUG_SERVER").is_some()
+                || !adapters.iter().any(|(_, spec)| {
+                    text(spec, "type") == Some(self.kind.as_str())
+                        && text(spec, "program").is_some()
+                }))
+        {
+            if object.keys().any(|k| k.starts_with("__")) || object.contains_key("debugServer") {
+                return Err(
+                    "Remove private adapter settings from the JavaScript configuration.".into(),
+                );
+            }
+            let (node, server) = js_adapter(&self.root)?;
+            js_debug = true;
+            object.insert("type".into(), json!("pwa-node"));
+            object.entry("cwd").or_insert_with(|| json!(self.root));
+            object.entry("rootPath").or_insert_with(|| json!(self.root));
+            object.entry("sourceMaps").or_insert(json!(true));
+            if self.request == "launch" {
+                console_changed = object
+                    .get("console")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c != "internalConsole");
+                object.insert("console".into(), json!("internalConsole"));
+                let runtime = object.get("runtimeExecutable").and_then(Value::as_str);
+                if matches!(runtime, None | Some("node" | "node.exe" | "")) {
+                    object.insert("runtimeExecutable".into(), json!(node));
+                }
+                if !object.contains_key("program")
+                    && !object.contains_key("runtimeArgs")
+                    && let Some(file) = &self.file
+                {
+                    object.insert("program".into(), json!(file));
+                }
+                // The first generated script can run to completion before its
+                // map is loaded. Pause map resolution for that entry script
+                // only. Explicit launch settings always take precedence.
+                if object.get("sourceMaps").and_then(Value::as_bool) == Some(true)
+                    && object.get("pauseForSourceMap").and_then(Value::as_bool) != Some(false)
+                    && !object.contains_key("runtimeSourcemapPausePatterns")
+                    && let Some(entry) = object.get("program").and_then(Value::as_str)
+                    && Path::new(entry)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| matches!(ext, "js" | "cjs" | "mjs"))
+                {
+                    // js-debug matches URLs. Passing raw filesystem paths skips
+                    // projects with spaces, Unicode or a literal # in a name.
+                    let cwd = object
+                        .get("cwd")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if let Ok(url) = url::Url::from_file_path(self.root.join(cwd).join(entry)) {
+                        object.insert(
+                            "runtimeSourcemapPausePatterns".into(),
+                            json!([url.as_str()]),
+                        );
+                    }
+                }
+            }
+            (
+                node,
+                vec![server.to_string_lossy().into_owned()],
+                "JavaScript · Microsoft js-debug".into(),
+            )
         } else if let Some((base, spec)) = adapters
             .iter()
             .map(|(base, spec)| (base, platform_values(spec.clone())))
@@ -510,7 +608,11 @@ impl Config {
         };
         Ok(Launch {
             name: self.name.clone(),
-            kind: self.kind.clone(),
+            kind: if js_debug {
+                "pwa-node".into()
+            } else {
+                self.kind.clone()
+            },
             request: self.request.clone(),
             root: self.root.clone(),
             program,
@@ -518,6 +620,7 @@ impl Config {
             origin,
             arguments,
             console_changed,
+            js_debug,
         })
     }
 }

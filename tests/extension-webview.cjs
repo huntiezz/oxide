@@ -39,6 +39,112 @@ function client(request) {
     return { get, post, send, read, close, headers, origin };
 }
 module.exports = createFixture => {
+    test('link presentations follow manifest enablement, activate providers lazily and dispose subscriptions', async t => {
+        const f = createFixture(t);
+        f.fixture(
+            'links',
+            {
+                contributes: {
+                    linkPresentationProviders: [
+                        {
+                            id: 'sample.file',
+                            kind: 'file',
+                            uriPattern: '^file:.*[.]abc$',
+                            enablement: 'sample.links'
+                        },
+                        { id: 'sample.invalid', kind: 'file', uriPattern: '^file:[$' }
+                    ]
+                }
+            },
+            [
+                "const v=require('vscode');",
+                'exports.activate=ctx=>{',
+                " const emitter=new v.EventEmitter();let title='First',disposed=false;",
+                " ctx.subscriptions.push(v.window.registerLinkPresentationProvider('sample.file',{",
+                '    provideLinkPresentationWatcher(uri,token){',
+                "      return {get presentation(){return {kind:'file',title};},onDidChangePresentation:emitter.event,dispose(){disposed=token.isCancellationRequested;emitter.dispose();}};",
+                '    }',
+                ' }));',
+                " return {rename(){title='Changed';emitter.fire();},disposed:()=>disposed};",
+                '};'
+            ].join('\n')
+        );
+        f.extension(async (v, assert) => {
+            const extension = v.extensions.getExtension('fixture.links');
+            assert.equal(extension.isActive, false);
+            let changes = 0;
+            const sub = v.window.onDidChangeLinkPresentationRules(() => changes++);
+            assert.equal(v.window.linkPresentationRules.length, 0);
+            await v.commands.executeCommand('setContext', 'sample.links', true);
+            assert.equal(changes, 1);
+            const [rule] = v.window.linkPresentationRules;
+            assert.equal(rule?.kind, 'file');
+            const uri = v.window.activeTextEditor.document.uri;
+            assert.ok(rule.uriPattern.test(uri.toString(true)));
+            assert.throws(
+                () => v.window.createLinkPresentationWatcher(rule.id, uri.with({ path: '/wrong.txt' })),
+                /does not match/
+            );
+            const watcher = v.window.createLinkPresentationWatcher(rule.id, uri);
+            assert.equal(watcher.presentation.isLoading, true);
+            await new Promise(resolve => watcher.onDidChangePresentation(resolve));
+            assert.equal(watcher.presentation.title, 'First');
+            assert.equal(extension.isActive, true);
+            extension.exports.rename();
+            assert.equal(watcher.presentation.title, 'Changed');
+            watcher.dispose();
+            assert.equal(extension.exports.disposed(), true);
+            await v.commands.executeCommand('setContext', 'sample.links', false);
+            assert.equal(v.window.linkPresentationRules.length, 0);
+            sub.dispose();
+        });
+        f.start(f.doc, features);
+        await f.take('ready');
+    });
+
+    test('webview asset identities are stable when roots change and revoked roots stop serving files', async t => {
+        const f = createFixture(t);
+        for (const leaf of ['first', 'second']) {
+            fs.mkdirSync(path.join(f.root, leaf));
+            fs.writeFileSync(path.join(f.root, leaf, 'file.txt'), leaf);
+        }
+        f.extension(async v => {
+            const [first, second] = ['first', 'second'].map(name =>
+                v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, name)
+            );
+            const panel = v.window.createWebviewPanel('local', 'Assets', 1, {
+                enableScripts: true,
+                localResourceRoots: [first, second]
+            });
+            const w = panel.webview;
+            const urls = [first, second].map(root => w.asWebviewUri(v.Uri.joinPath(root, 'file.txt')).toString());
+            w.options = { enableScripts: true, localResourceRoots: [second, first] };
+            w.html = '<html><body></body></html>';
+            w.onDidReceiveMessage(() => {
+                w.options = { enableScripts: true, localResourceRoots: [second] };
+            });
+            await w.postMessage({ urls });
+        });
+        f.start(f.doc, features);
+        await f.take('ready');
+        const req = await f.take('preview');
+        f.reply(req, true);
+        const c = client(req);
+        assert.equal((await c.read()).op, 'load');
+        const { urls } = (await c.read()).value;
+        const paths = urls.map(value => {
+            const url = new URL(value);
+            assert.equal(url.origin, c.origin);
+            return url.pathname;
+        });
+        assert.equal(await (await c.get(paths[0])).text(), 'first');
+        assert.equal(await (await c.get(paths[1])).text(), 'second');
+        await c.send('message', 'revoke');
+        assert.equal((await c.read()).op, 'load');
+        assert.equal((await c.get(paths[0])).status, 404);
+        assert.equal(await (await c.get(paths[1])).text(), 'second');
+        await c.close().catch(() => {});
+    });
     test('webview feature negotiation, explicit denial and no pre-approval HTML or script access', async t => {
         const f = createFixture(t);
         f.extension(async (v, assert) => {
@@ -121,12 +227,19 @@ module.exports = createFixture => {
         const asset = new URL(html.match(/<a href="([^"]+)"/)[1]);
         assert.equal(asset.origin, b.origin);
         assert.equal(await (await b.get(asset.pathname, { headers: { origin: 'null' } })).text(), 'asset');
-        assert.equal((await b.get(asset.pathname, { headers: { origin: 'https://example.invalid' } })).status, 403);
+        assert.equal(
+            (await b.get(asset.pathname, { headers: { origin: 'https://example.invalid' } })).status,
+            403
+        );
         assert.equal((await b.get(asset.pathname.replace(/local\.txt$/, '..%2fother.txt'))).status, 404);
         // Evaluate the bridge's own shim, never the extension's script.
         const shim = html.match(/<script>([\s\S]*?)<\/script>/)[1];
         const sent = [];
-        const context = { document: { addEventListener() {} }, parent: { postMessage: v => sent.push(v) } };
+        const context = {
+            addEventListener() {},
+            document: { addEventListener() {} },
+            parent: { postMessage: v => sent.push(v) }
+        };
         vm.runInNewContext(shim, context, { timeout: 100 });
         const api = context.acquireVsCodeApi();
         assert.throws(() => context.acquireVsCodeApi(), /already/);

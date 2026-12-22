@@ -293,11 +293,11 @@ function createWorkspace(host) {
         });
     }
     function revealRange(range, mode = 0) {
-        if (this !== editor) return;
+        if (!isVisible(this)) return;
         const doc = this.document;
         return request('reveal', {
             action: 'range',
-            ...identity(doc),
+            ...viewIdentity(this),
             start: doc.offsetAt(range.start),
             end: doc.offsetAt(range.end),
             mode
@@ -477,20 +477,31 @@ function createWorkspace(host) {
         }
     }
 
+    function viewIdentity(view) {
+        return { ...identity(view.document), ...(supports('tabGroups') ? { group: view._group.id } : {}) };
+    }
+    function isVisible(view) {
+        return !view.document.isClosed && views.get(view._group.id) === view;
+    }
     class Editor {
-        constructor(doc) {
+        constructor(doc, group) {
             this.document = doc;
-            this.viewColumn = 1;
+            this._group = group;
+            this.viewColumn = group.viewColumn;
             this.visibleRanges = [];
         }
         get selection() {
             return this._selection;
         }
         set selection(s) {
-            if (this !== editor) return;
+            if (!isVisible(this)) return;
             this._selection = s;
             const doc = this.document;
-            send('select', { ...identity(doc), anchor: doc.offsetAt(s.anchor), head: doc.offsetAt(s.active) });
+            send('select', {
+                ...viewIdentity(this),
+                anchor: doc.offsetAt(s.anchor),
+                head: doc.offsetAt(s.active)
+            });
             events.ChangeTextEditorSelection.fire({ textEditor: this, selections: [s], kind: 3 });
         }
         get selections() {
@@ -501,7 +512,7 @@ function createWorkspace(host) {
             this.selection = list[0];
         }
         async edit(callback) {
-            if (this !== editor || this.document._readOnly) return false;
+            if (!isVisible(this) || this.document._readOnly) return false;
             const edits = [];
             const builder = {
                 insert: (pos, text) => edits.push(TextEdit.insert(pos, text)),
@@ -511,17 +522,17 @@ function createWorkspace(host) {
                 setEndOfLine: eol => edits.push(TextEdit.setEndOfLine(eol))
             };
             callback(builder);
-            return applyEdits(this.document, edits);
+            return applyEdits(this.document, edits, this);
         }
         async insertSnippet(snippet, at = this.selection) {
-            if (this !== editor || this.document._readOnly) return false;
+            if (!isVisible(this) || this.document._readOnly) return false;
             if (Array.isArray(at)) {
                 if (at.length !== 1) throw new Error('Extension snippets require one cursor');
                 at = at[0];
             }
             const doc = this.document;
             return dispatchEdit('snippet', {
-                ...identity(doc),
+                ...viewIdentity(this),
                 text: snippet.value,
                 start: doc.offsetAt(at.start || at),
                 end: doc.offsetAt(at.end || at)
@@ -599,110 +610,218 @@ function createWorkspace(host) {
         return doc;
     }
 
-    const group = {
-        isActive: true,
-        viewColumn: 1,
+    // Text documents are shared by URI. Tab and editor identity additionally
+    // includes the stable group id so moving focus never aliases two selections.
+    class Group {
+        constructor(id, column) {
+            this.id = id;
+            this.viewColumn = column;
+            this._tabs = new Map();
+        }
+        get isActive() {
+            return this === activeGroup;
+        }
         get tabs() {
-            return [...tabs.values()];
-        },
+            return [...this._tabs.values()];
+        }
         get activeTab() {
-            return group.tabs.find(t => t.isActive);
+            return this.tabs.find(t => t.isActive);
         }
-    };
-    function syncTabs({ tabs: entries, active }) {
-        const before = new Map(tabs),
-            opened = [],
-            changed = [],
-            closed = [];
+    }
+    let activeGroup = new Group(1, 1);
+    let groups = new Map([[activeGroup.id, activeGroup]]);
+    let views = new Map();
+    function syncTabs({ tabs: entries = [], active, groups: layout, activeGroup: focused }) {
+        const split = supports('tabGroups') && Array.isArray(layout) && layout.length > 0;
+        const rows = split ? layout : [{ id: 1, viewColumn: 1, active, tabs: entries }];
+        const snapshots = new Map(entries.map(d => [d.path, d]));
+        const old = groups;
+        const previousFocus = activeGroup;
+        const before = new Map(tabs);
+        const tabChange = { opened: [], changed: [], closed: [] };
+        const groupChange = { opened: [], changed: [], closed: [] };
+        const changedGroups = new Set();
+        groups = new Map();
         tabs.clear();
-        for (const snapshot of entries || []) {
-            const uri = snapshotUri(snapshot),
-                key = uriKey(uri);
-            const old = before.get(key);
-            const tab = old || { input: new TabInputText(uri), group };
-            const state = {
-                label: snapshot.title ?? path.posix.basename(uri.path),
-                isActive: snapshot.path === active,
-                isDirty: !!snapshot.dirty,
-                isPinned: !!snapshot.pinned,
-                isPreview: !!snapshot.preview
-            };
-            if (!old) opened.push(tab);
-            else if (Object.entries(state).some(([k, v]) => tab[k] !== v)) changed.push(tab);
-            Object.assign(tab, state, { _path: snapshot.path, _version: snapshot.version });
-            tabs.set(key, tab);
-            before.delete(key);
-            if (!tab.isActive && (snapshot.text !== undefined || docs.has(key))) fromSnapshot(snapshot, false);
+        for (const row of rows) {
+            const id = row.id;
+            const group = old.get(id) ?? new Group(id, row.viewColumn);
+            groups.set(id, group);
+            if (!old.has(id)) groupChange.opened.push(group);
+            if (group.viewColumn !== row.viewColumn) {
+                group.viewColumn = row.viewColumn;
+                changedGroups.add(group);
+            }
+            const previous = group._tabs;
+            const positions = [...previous.keys()];
+            group._tabs = new Map();
+            for (const item of row.tabs ?? []) {
+                const view = typeof item === 'string' ? { path: item } : item;
+                const d = snapshots.get(view.path);
+                if (!d) continue;
+                const uri = snapshotUri(d),
+                    key = uriKey(uri);
+                if (group._tabs.has(key)) continue;
+                const existing = previous.get(key);
+                const tab = existing ?? { input: new TabInputText(uri), group };
+                const state = {
+                    label: view.title ?? d.title ?? path.posix.basename(uri.path),
+                    isActive: d.path === row.active,
+                    isDirty: !!d.dirty,
+                    isPinned: !!(view.pinned ?? d.pinned),
+                    isPreview: !!(view.preview ?? d.preview)
+                };
+                if (!existing) {
+                    tabChange.opened.push(tab);
+                    if (old.has(id)) changedGroups.add(group);
+                } else if (
+                    positions[group._tabs.size] !== key ||
+                    Object.entries(state).some(([k, v]) => tab[k] !== v)
+                ) {
+                    tabChange.changed.push(tab);
+                    changedGroups.add(group);
+                }
+                Object.assign(tab, state, {
+                    _path: d.path,
+                    _version: d.version,
+                    _key: key,
+                    // Discard the source text here. Only the shared document keeps it.
+                    _view: {
+                        anchor: view.anchor ?? d.anchor,
+                        head: view.head ?? d.head,
+                        visible: view.visible ?? d.visible,
+                        tabSize: d.tabSize,
+                        insertSpaces: d.insertSpaces
+                    }
+                });
+                group._tabs.set(key, tab);
+                if (!tabs.has(key)) tabs.set(key, tab);
+                previous.delete(key);
+            }
+            if (previous.size) {
+                changedGroups.add(group);
+                tabChange.closed.push(...previous.values());
+            }
         }
-        for (const [key, tab] of before) {
-            closed.push(tab);
+        activeGroup = groups.get(focused) ?? groups.values().next().value;
+        for (const [id, group] of old)
+            if (!groups.has(id)) {
+                groupChange.closed.push(group);
+                tabChange.closed.push(...group.tabs);
+            }
+        if (previousFocus !== activeGroup) {
+            if (groups.has(previousFocus.id)) changedGroups.add(previousFocus);
+            if (old.has(activeGroup.id)) changedGroups.add(activeGroup);
+        }
+        groupChange.changed = [...changedGroups];
+        for (const d of entries) {
+            if (d.path === active) continue;
+            const key = uriKey(snapshotUri(d));
+            if (tabs.has(key) && (d.text !== undefined || docs.has(key))) fromSnapshot(d, false);
+        }
+        for (const key of before.keys()) {
+            if (tabs.has(key)) continue;
             const doc = docs.get(key);
             if (doc && doc !== editor?.document) retire(doc);
             languageOverrides.delete(key);
         }
-        if (opened.length || changed.length || closed.length) {
-            events.ChangeTabs.fire({ opened, changed, closed });
-            events.ChangeTabGroups.fire({ opened: [], changed: [group], closed: [] });
-        }
+        // A focus change is paired with an adjacent sync containing the active
+        // text. A split appearing beside an unchanged editor has no such sync.
+        if (
+            split &&
+            (active ?? undefined) === editor?.document._path &&
+            (!editor || editor._group === activeGroup)
+        )
+            refreshViews(editor?.document);
+        if (Object.values(tabChange).some(items => items.length)) events.ChangeTabs.fire(tabChange);
+        if (Object.values(groupChange).some(items => items.length)) events.ChangeTabGroups.fire(groupChange);
     }
-
+    function refreshViews(activeDoc, snapshot) {
+        const previous = views,
+            last = editor,
+            changes = [];
+        views = new Map();
+        editor = undefined;
+        for (const group of groups.values()) {
+            const tab = group.activeTab;
+            const doc = group.isActive ? activeDoc : tab && docs.get(tab._key);
+            if (!doc || doc.isClosed) continue;
+            const reuse = previous.get(group.id);
+            const view = reuse?.document === doc ? reuse : new Editor(doc, group);
+            views.set(group.id, view);
+            if (group.isActive) editor = view;
+            const data = group.isActive ? snapshot : tab?._view;
+            const oldOptions = view.options,
+                oldSelection = view.selection;
+            if (view.viewColumn !== group.viewColumn) {
+                view.viewColumn = group.viewColumn;
+                changes.push(['ChangeTextEditorViewColumn', { textEditor: view, viewColumn: view.viewColumn }]);
+            }
+            const previousOptions = group.isActive && snapshot ? undefined : oldOptions;
+            view.options = {
+                tabSize: data?.tabSize ?? previousOptions?.tabSize ?? 4,
+                insertSpaces: data?.insertSpaces ?? previousOptions?.insertSpaces ?? true,
+                indentSize: data?.tabSize ?? previousOptions?.indentSize ?? 4,
+                cursorStyle: 1,
+                lineNumbers: 1
+            };
+            if (
+                oldOptions &&
+                (oldOptions.tabSize !== view.options.tabSize ||
+                    oldOptions.insertSpaces !== view.options.insertSpaces)
+            )
+                changes.push(['ChangeTextEditorOptions', { textEditor: view, options: view.options }]);
+            const selection = new Selection(
+                data?.anchor === undefined
+                    ? (oldSelection?.anchor ?? doc.positionAt(0))
+                    : doc.positionAt(data.anchor),
+                data?.head === undefined ? (oldSelection?.active ?? doc.positionAt(0)) : doc.positionAt(data.head)
+            );
+            if (
+                !oldSelection ||
+                !oldSelection.anchor.isEqual(selection.anchor) ||
+                !oldSelection.active.isEqual(selection.active)
+            ) {
+                view._selection = selection;
+                changes.push(['ChangeTextEditorSelection', { textEditor: view, selections: [selection] }]);
+            }
+            if (Array.isArray(data?.visible)) {
+                const ranges = data.visible.map(r => new Range(doc.positionAt(r.start), doc.positionAt(r.end)));
+                if (
+                    ranges.length !== view.visibleRanges.length ||
+                    ranges.some((r, i) => !r.isEqual(view.visibleRanges[i]))
+                ) {
+                    view.visibleRanges = ranges;
+                    changes.push(['ChangeTextEditorVisibleRanges', { textEditor: view, visibleRanges: ranges }]);
+                }
+            }
+        }
+        if (previous.size !== views.size || [...views].some(([key, v]) => previous.get(key) !== v))
+            events.ChangeVisibleTextEditors.fire([...views.values()]);
+        if (last !== editor) events.ChangeActiveTextEditor.fire(editor);
+        for (const [event, value] of changes) events[event].fire(value);
+    }
     function sync(next) {
-        const previous = editor?.document,
-            selection = editor?.selection;
-        const changing = !!previous && (!next || previous._path !== next.path);
-        if (changing) {
-            editor = undefined;
+        const previous = editor?.document;
+        if (previous && (!next || previous._path !== next.path)) {
             const tab = tabs.get(uriKey(previous.uri));
             if (!supports('tabs') || !tab || (tab._version !== undefined && tab._version !== previous.version))
                 retire(previous);
         }
         if (!supports('tabs')) syncTabs({ tabs: next ? [next] : [], active: next?.path ?? null });
+        if (supports('tabGroups') && groups.has(next?.group)) activeGroup = groups.get(next.group);
         const doc = next && fromSnapshot(next, true);
-        if (!doc) {
-            editor = undefined;
-            if (previous) {
-                events.ChangeActiveTextEditor.fire(undefined);
-                events.ChangeVisibleTextEditors.fire([]);
-            }
-            return;
-        }
-        const switching = previous !== doc;
-        if (switching) editor = new Editor(doc);
-        const oldOptions = editor.options;
-        editor.options = {
-            tabSize: next.tabSize ?? 4,
-            insertSpaces: next.insertSpaces ?? true,
-            indentSize: next.tabSize ?? 4,
-            cursorStyle: 1,
-            lineNumbers: 1
-        };
-        const sel = new Selection(doc.positionAt(next.anchor), doc.positionAt(next.head));
-        editor._selection = sel;
-        if (switching) {
-            events.ChangeActiveTextEditor.fire(editor);
-            events.ChangeVisibleTextEditors.fire([editor]);
-        } else if (
-            oldOptions.tabSize !== editor.options.tabSize ||
-            oldOptions.insertSpaces !== editor.options.insertSpaces
-        )
-            events.ChangeTextEditorOptions.fire({ textEditor: editor, options: editor.options });
-        if (switching || !selection.anchor.isEqual(sel.anchor) || !selection.active.isEqual(sel.active))
-            events.ChangeTextEditorSelection.fire({ textEditor: editor, selections: [sel] });
-        if (Array.isArray(next.visible)) {
-            const ranges = next.visible.map(r => new Range(doc.positionAt(r.start), doc.positionAt(r.end)));
-            if (
-                ranges.length !== editor.visibleRanges.length ||
-                ranges.some((r, i) => !r.isEqual(editor.visibleRanges[i]))
-            ) {
-                editor.visibleRanges = ranges;
-                events.ChangeTextEditorVisibleRanges.fire({ textEditor: editor, visibleRanges: ranges });
+        refreshViews(doc, next);
+        if (!doc) return;
+        const changed = [];
+        for (const group of groups.values()) {
+            const tab = group._tabs.get(uriKey(doc.uri));
+            if (tab && tab.isDirty !== doc.isDirty) {
+                tab.isDirty = doc.isDirty;
+                changed.push(tab);
             }
         }
-        const tab = tabs.get(uriKey(doc.uri));
-        if (tab && tab.isDirty !== doc.isDirty) {
-            tab.isDirty = doc.isDirty;
-            events.ChangeTabs.fire({ opened: [], closed: [], changed: [tab] });
-        }
+        if (changed.length) events.ChangeTabs.fire({ opened: [], closed: [], changed });
     }
 
     async function setTextDocumentLanguage(doc, language) {
@@ -721,7 +840,7 @@ function createWorkspace(host) {
         next._path = doc._path;
         next._native = doc._native;
         next._readOnly = doc._readOnly;
-        if (doc === editor?.document) editor.document = next;
+        for (const view of views.values()) if (view.document === doc) view.document = next;
         register(next);
         await host.activateFor('onLanguage', 'onLanguage:' + language);
         return next;
@@ -746,11 +865,12 @@ function createWorkspace(host) {
         send(op, data);
         return true;
     }
-    async function applyEdits(doc, changes) {
+    async function applyEdits(doc, changes, target) {
         if (!doc || doc.isClosed || doc._readOnly) return false;
         const edits = normalizeEdits(doc, changes);
         if (!edits.length) return true;
-        if (doc === editor?.document) return dispatchEdit('edit', { ...identity(doc), edits });
+        if (target || doc === editor?.document)
+            return dispatchEdit('edit', { ...viewIdentity(target ?? editor), edits });
         if (!doc._native && doc.uri.scheme !== 'file') {
             updateText(doc, { text: replace(doc.getText(), edits), dirty: true });
             return true;
@@ -761,7 +881,7 @@ function createWorkspace(host) {
         if (plans.some(({ doc }) => doc.isClosed || doc._readOnly)) return false;
         if (plans.length === 0) return true;
         if (plans.length === 1 && plans[0].doc === editor?.document)
-            return dispatchEdit('edit', { ...identity(plans[0].doc), edits: plans[0].edits });
+            return dispatchEdit('edit', { ...viewIdentity(editor), edits: plans[0].edits });
         if (!supports('workspaceEdits')) throw new Error('This workbench only accepts edits to the active editor');
         const documents = plans.map(({ doc, edits }) => ({
             path: doc._path,
@@ -809,22 +929,31 @@ function createWorkspace(host) {
     }
     const tabGroups = {
         get all() {
-            return [group];
+            return [...groups.values()];
         },
         get activeTabGroup() {
-            return group;
+            return activeGroup;
         },
         ...expose('ChangeTabs', 'ChangeTabGroups'),
-        async close(target) {
-            const list = [...new Set([].concat(target).flatMap(t => (t === group ? group.tabs : [t])))];
+        async close(target, preserveFocus = false) {
+            const requested = [].concat(target);
+            if (requested.some(t => t instanceof Group && groups.get(t.id) !== t)) return false;
+            const list = [...new Set(requested.flatMap(t => (t instanceof Group ? t.tabs : [t])))];
             if (!supports('document')) return false;
             for (const tab of list) {
-                if (!tab?.input || !tabs.has(uriKey(tab.input.uri))) return false;
+                if (
+                    !tab?.input ||
+                    !tab.group ||
+                    groups.get(tab.group.id) !== tab.group ||
+                    tab.group._tabs.get(tab._key) !== tab
+                )
+                    return false;
                 const doc = docFor(tab.input.uri);
                 if (
                     !(await request('document', {
                         action: 'close',
                         path: tab._path,
+                        ...(supports('tabGroups') ? { group: tab.group.id, preserveFocus: !!preserveFocus } : {}),
                         version: doc?.version ?? tab._version
                     }))
                 )
@@ -973,7 +1102,8 @@ function createWorkspace(host) {
         }
     }
 
-    async function showTextDocument(input, opts = {}) {
+    async function showTextDocument(input, opts = {}, preserveFocus = false) {
+        if (typeof opts === 'number') opts = { viewColumn: opts, preserveFocus };
         const doc = input instanceof Document ? input : await openTextDocument(input);
         if (doc.isClosed) throw new Error('Cannot reveal a closed document');
         const uri = doc.uri,
@@ -982,7 +1112,11 @@ function createWorkspace(host) {
             if (opts.selection) next.selection = new Selection(opts.selection.start, opts.selection.end);
             return next;
         };
-        if (editor?.document === doc) return select(editor);
+        const column = supports('tabGroups') && Number.isInteger(opts.viewColumn) ? opts.viewColumn : -1;
+        const before = activeGroup;
+        const activeTarget = column === -1 || column === before.viewColumn;
+        if (editor?.document === doc && activeTarget && (!supports('tabGroups') || opts.preview === undefined))
+            return select(editor);
         if (uri.scheme === 'file') {
             const target = await fs.promises.realpath(uri.fsPath);
             if (
@@ -1000,15 +1134,26 @@ function createWorkspace(host) {
                 column: start.character,
                 action: virtual ? 'virtual' : 'open',
                 language: doc.languageId,
+                ...(supports('tabGroups')
+                    ? { viewColumn: column, preserveFocus: !!opts.preserveFocus, preview: opts.preview }
+                    : {}),
                 readOnly: doc._readOnly
             };
             if (virtual) {
                 payload.title = path.posix.basename(uri.path) || uri.authority || uri.scheme;
                 payload.text = doc.getText();
             }
-            if (!(await request('document', payload)) || !editor || uriKey(editor.document.uri) !== uriKey(uri))
-                throw FileSystemError.Unavailable(uri);
-            return select(editor);
+            if (!(await request('document', payload))) throw FileSystemError.Unavailable(uri);
+            const candidates = [...views.values()].filter(view => uriKey(view.document.uri) === uriKey(uri));
+            const shown = candidates.find(view =>
+                column === -2
+                    ? view._group !== before
+                    : activeTarget
+                      ? view._group === before
+                      : view.viewColumn === column
+            );
+            if (!shown) throw FileSystemError.Unavailable(uri);
+            return select(shown);
         }
         if (uri.scheme !== 'file' || !editor)
             throw new Error('This workbench cannot display the requested document');
@@ -2034,7 +2179,7 @@ function createWorkspace(host) {
             return editor;
         },
         get visibleTextEditors() {
-            return editor ? [editor] : [];
+            return [...views.values()];
         },
         ...expose(
             'ChangeActiveTextEditor',

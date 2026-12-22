@@ -117,7 +117,7 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
             &[2, 3, 6],
         ),
         9 => (
-            &[Sidebar, RightSide, TogglePanel, PanelSize, Split, Minimap, Centered, Zen],
+            &[Sidebar, RightSide, TogglePanel, PanelSize, SplitRight, SplitDown, JoinGroups, Minimap, Centered, Zen],
             &[3, 4],
         ),
         10 => (
@@ -876,9 +876,14 @@ impl App {
                         ChangeIndent,
                     );
                     add(&cursors, "Go to Line  Ctrl+G", Line);
-                    if !self.extensions.status.is_empty() {
-                        add(&self.extensions.status, "Extensions", Extensions);
-                    }
+                }
+                if self.trusted && right - x > 24. {
+                    let free = self.extensions.paint_status(
+                        ui, Rect::from_min_max(pos2(x, r.top()), pos2(right, r.bottom())),
+                        status_fg, self.prefs.motion,
+                    );
+                    x = free.left();
+                    right = free.right();
                 }
                 if right - x > 60. {
                     let note = if let Some((msg, _)) = &self.status {

@@ -1056,6 +1056,10 @@ security-framework-sys v2.17.0    MIT OR Apache-2.0    texts 5, 163
     Steven Fackler <sfackler@gmail.com>, Kornel <kornel@geekhood.net>
     https://crates.io/crates/security-framework-sys/2.17.0
 
+semver v1.0.28    MIT OR Apache-2.0    texts 10, 4
+    David Tolnay <dtolnay@gmail.com>
+    https://crates.io/crates/semver/1.0.28
+
 serde v1.0.230    MIT OR Apache-2.0    texts 10, 4
     Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
     https://crates.io/crates/serde/1.0.230

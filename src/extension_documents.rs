@@ -6,6 +6,8 @@ use crate::buffer::Buffer;
 use ropey::Rope;
 use std::ops::Range;
 
+#[path="extension_groups.rs"]
+mod groups;
 const INACTIVE_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_BATCH: usize = 16 * 1024 * 1024;
 type Edit = (Range<usize>, String);
@@ -34,6 +36,7 @@ pub(super) struct State {
     // Includes hidden and out-of-scope tabs to avoid stat calls on every frame.
     seen: Vec<Tab>,
     active: Option<PathBuf>,
+    layout:groups::Layout,
 }
 struct Tab {
     path: Option<PathBuf>,
@@ -43,6 +46,7 @@ struct Tab {
     listed: bool,
     visible: bool,
     read_only: bool,
+    groups:[bool;2],
 }
 impl State {
     pub(super) fn known(&self, path: &Path) -> bool {
@@ -60,6 +64,7 @@ impl State {
                     && d.b.revision == tab.version
                     && d.dirty() == tab.dirty
                     && d.b.read_only == tab.read_only
+                    && tab.groups==[d.contains_group(false),d.contains_group(true)]
             })
     }
 }
@@ -112,7 +117,9 @@ impl App {
         let Some(host) = mgr.host.as_ref() else {
             return;
         };
-        if !mgr.tabs.matches(&self.docs, active) {
+        let layout=groups::Layout::new(self);
+        let focus_changed=layout.right!=mgr.tabs.layout.right;
+        if layout!=mgr.tabs.layout || !mgr.tabs.matches(&self.docs, active) {
             let mut list = Vec::new();
             let mut seen = Vec::with_capacity(self.docs.len());
             let mut snapshots = Vec::new();
@@ -140,6 +147,7 @@ impl App {
                     listed: d.listed,
                     visible,
                     read_only: d.b.read_only,
+                    groups:[d.contains_group(false),d.contains_group(true)],
                     language: d.language_id.clone(),
                 });
                 if let Some(key) = key
@@ -156,7 +164,8 @@ impl App {
                 }
             }
             if !host.enqueue(
-                json!({"op":"tabs","active":active,"tabs":list}),
+                json!({"op":"tabs","active":active,"tabs":list,"groups":layout.json(self,&seen,active),
+                    "activeGroup":if layout.right{2}else{1}}),
                 Payload::Tabs(snapshots),
             ) {
                 return;
@@ -164,10 +173,11 @@ impl App {
             next_tabs = Some(State {
                 seen,
                 active: active.map(Path::to_owned),
+                layout,
             });
         }
         let mut sent = false;
-        if next != mgr.sent {
+        if next != mgr.sent || mgr.force_sync || focus_changed {
             let mut payload = Payload::Empty;
             let data = match &next {
                 Some((path, version, anchor, head, _)) => {
@@ -175,6 +185,7 @@ impl App {
                     let mut data = metadata(mgr, doc, path);
                     data["anchor"] = json!(rope.char_to_utf16_cu(*anchor));
                     data["head"] = json!(rope.char_to_utf16_cu(*head));
+                    data["group"]=json!(if layout.right{2}else{1});
                     if !mgr
                         .sent
                         .as_ref()
@@ -192,8 +203,10 @@ impl App {
             self.extensions.diags.retain(|p, _| tabs.known(p));
             self.extensions.tabs = tabs;
         }
+        if focus_changed && !sent{self.extensions.force_sync=true;}
         if sent {
             self.extensions.sent = next;
+            self.extensions.force_sync = false;
         }
     }
 
@@ -226,6 +239,7 @@ impl App {
                 let (line, column) = b.row_col(offset(&b.rope, &i["start"])?);
                 let (end_line, end_column) = b.row_col(offset(&b.rope, &i["end"])?);
                 Some(lsp::Diagnostic {
+                    source: string(&i["source"]),
                     line,
                     column,
                     end_line,
@@ -247,21 +261,24 @@ impl App {
             "document" => self.host_document(v)?,
             "workspaceEdits" => self.workspace_edits(v)?,
             "edit" | "snippet" => {
-                let d = self.doc();
-                if !self.extension_document_visible()
-                    || d.b.read_only
-                    || d.host_path() != v["path"].as_str().map(Path::new)
-                    || Some(d.b.revision) != v["version"].as_u64()
-                {
-                    return Ok(json!(false));
-                }
-                if op == "edit" {
-                    let edits = decode_edits(&d.b, &v["edits"])?;
-                    if !self.doc_mut().b.replace_ranges(edits) {
-                        return Ok(json!(false));
+                let Some((ix,right))=self.extension_editor_target(v) else{return Ok(json!(false));};
+                let d=&self.docs[ix];
+                if d.b.read_only{return Ok(json!(false));}
+                if op=="edit" {
+                    let edits=decode_edits(&d.b,&v["edits"])?;
+                    let changed=self.docs[ix].in_group(right,|d|{
+                        let changed=d.b.replace_ranges(edits);
+                        if changed{d.view.reveal=true;}
+                        changed
+                    }).unwrap_or(false);
+                    if changed && ix==self.current(){
+                        self.snippet=None;
+                        self.suggest=Default::default();
                     }
-                    self.snippet = None;
+                    return Ok(json!(changed));
                 } else {
+                    // Interactive tab stops belong to the focused view.
+                    if right!=self.focus_right{return Ok(json!(false));}
                     let a = offset(&d.b.rope, &v["start"]).ok_or("Invalid snippet start")?;
                     let h = offset(&d.b.rope, &v["end"]).ok_or("Invalid snippet end")?;
                     let text = v["text"].as_str().ok_or("Missing snippet")?;
@@ -293,6 +310,18 @@ impl App {
             return Ok(false);
         }
         let action = v["action"].as_str().unwrap_or("");
+        let original=self.focus_right;
+        let preserve=v["preserveFocus"].as_bool().unwrap_or(false);
+        let right=match v.get("viewColumn"){
+            Some(value) if !value.is_null()=>match value.as_i64(){
+                Some(-2)=>!original,
+                Some(-1)=>original,
+                Some(1)=>false,
+                Some(2)=>true,
+                _=>return Ok(false),
+            },
+            _=>original,
+        };
         match action {
             "language" => {
                 let Some(ix) = ix else {
@@ -317,11 +346,15 @@ impl App {
                 {
                     return Ok(false);
                 }
-                self.remember();
-                self.open(path.to_path_buf());
-                if self.doc().path.as_deref() != Some(path) {
-                    return Ok(false);
-                }
+                let index=if let Some(i)=ix{i}else{
+                    let mut doc=Doc::open(path).map_err(|e|e.to_string())?;
+                    if right!=original{
+                        doc.group.right=right;
+                        self.docs.push(doc);
+                        self.docs.len()-1
+                    }else{self.add(doc)}
+                };
+                self.host_activate_in(index,right);
             }
             "virtual" | "refresh" => {
                 let uri = v["uri"].as_str().ok_or("Missing virtual document URI")?;
@@ -383,10 +416,14 @@ impl App {
                             .as_str()
                             .filter(|s| s.len() <= 128)
                             .map(str::to_owned);
-                        self.add(doc)
+                        if right!=original{
+                            doc.group.right=right;
+                            self.docs.push(doc);
+                            self.docs.len()-1
+                        }else{self.add(doc)}
                     }
                 };
-                self.activate(ix);
+                self.host_activate_in(ix,right);
             }
             "save" | "saveAs" => {
                 let Some(ix) = ix else {
@@ -401,10 +438,15 @@ impl App {
                 let Some(ix) = ix else {
                     return Ok(false);
                 };
-                if self.docs[ix].dirty() {
-                    return Ok(false);
-                }
+                let target=match v.get("group"){
+                    None|Some(Value::Null)=>if self.docs[ix].contains_group(original){original}else{!original},
+                    Some(g)=>match g.as_u64(){Some(1)=>false,Some(2)=>true,_=>return Ok(false)},
+                };
+                if !self.docs[ix].contains_group(target)
+                    || self.docs[ix].dirty() && !self.docs[ix].contains_group(!target){return Ok(false);}
+                self.focus_group(target);
                 self.close(ix);
+                if self.second.is_some() && (preserve || target!=original){self.focus_group(original);}
                 return Ok(true);
             }
             _ => return Err("Unknown document operation".into()),
@@ -416,6 +458,7 @@ impl App {
             let column = v["column"].as_u64().unwrap_or(0) as usize;
             d.go(row, line.utf16_cu_to_char(column.min(line.len_utf16_cu())));
         }
+        if preserve && self.focus_right!=original {self.focus_group(original);}
         Ok(true)
     }
     fn workspace_edits(&mut self, v: &Value) -> Result<bool, String> {
@@ -712,9 +755,12 @@ impl App {
 }
 
 #[cfg(test)]
+#[path="extension_group_tests.rs"]
+mod group_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> (tempfile::TempDir, Context, App, PathBuf, PathBuf) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Context, App, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::default();
         let a = dir.path().join("a.ts");
@@ -725,6 +771,36 @@ mod tests {
         app.trusted = true;
         (dir, ctx, app, a, b)
     }
+    #[test]
+    fn invalidation_retries_a_lost_active_document_after_a_full_channel() {
+        let (_dir, _ctx, mut app, a, _) = fixture();
+        app.has_folder = true;
+        app.welcome = true;
+        app.extensions = Manager::default();
+        let (tx, recv) = mpsc::sync_channel(1);
+        let (_send, rx) = mpsc::channel();
+        app.extensions.host = Some(Host {
+            tx: Some(tx),
+            rx,
+            child: None,
+            dir: None,
+        });
+        app.extensions.sent = Some((a, app.doc().b.revision, 0, 0, false));
+        app.extensions.invalidate_document();
+        app.extensions.invalidate_document();
+        app.sync_extensions();
+        assert_eq!(recv.try_recv().unwrap().0["op"], "tabs");
+        assert!(app.extensions.force_sync);
+        app.sync_extensions();
+        assert_eq!(
+            recv.try_recv().unwrap().0,
+            json!({"op":"sync","document":null})
+        );
+        assert!(!app.extensions.force_sync);
+        app.sync_extensions();
+        assert!(recv.try_recv().is_err());
+    }
+
     #[test]
     fn language_mode_updates_refresh_tabs_and_reject_stale_requests() {
         let (_dir, _ctx, mut app, a, b) = fixture();

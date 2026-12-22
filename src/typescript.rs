@@ -107,12 +107,14 @@ enum Query {
     FixDiagnostics(ProviderRequest, bool),
     Complete(usize, usize, u64),
     Details(Vec<Completion>),
-    Hover(usize, usize),
+    Hover(usize, usize, u8),
     Definition(usize, usize),
-    Signature(usize, usize),
+    Signature(usize, usize, u64),
     Format(usize, bool),
     Syntax,
     Semantic,
+    Tokens(crate::semantic::Request),
+    Highlights(crate::document_highlights::Request),
 }
 impl Query {
     fn group(&self) -> u8 {
@@ -125,6 +127,8 @@ impl Query {
             Self::Syntax => 5,
             Self::Semantic => 6,
             Self::Provider(_) | Self::FixDiagnostics(..) => 7,
+            Self::Tokens(_) => 8,
+            Self::Highlights(_) => 9,
         }
     }
 }
@@ -248,11 +252,20 @@ impl Client {
     pub fn complete(&mut self, path: &Path, line: usize, column: usize, revision: u64) {
         self.ask(path, Query::Complete(line, column, revision));
     }
-    pub fn signature(&mut self, path: &Path, line: usize, column: usize) {
-        self.ask(path, Query::Signature(line, column));
+    pub fn highlights(&mut self, path: &Path, request: crate::document_highlights::Request) {
+        self.ask(path, Query::Highlights(request));
+    }
+    pub fn semantic(&mut self, path: &Path, request: crate::semantic::Request) {
+        self.ask(path, Query::Tokens(request));
+    }
+    pub fn signature(&mut self, path: &Path, line: usize, column: usize, ticket: u64) {
+        self.ask(path, Query::Signature(line, column, ticket));
     }
     pub fn hover(&mut self, path: &Path, line: usize, column: usize) {
-        self.ask(path, Query::Hover(line, column));
+        self.hover_at(path, line, column, 0);
+    }
+    pub fn hover_at(&self, path: &Path, line: usize, column: usize, level: u8) {
+        self.ask(path, Query::Hover(line, column, level.min(10)));
     }
     pub fn definition(&mut self, path: &Path, line: usize, column: usize) {
         self.ask(path, Query::Definition(line, column));
@@ -391,6 +404,7 @@ impl Source {
         };
         let message = format!("{}  ts({})", d["text"].as_str()?, d["code"].as_u64()?);
         Some(Diagnostic {
+            source: d["source"].as_str().unwrap_or("ts").into(),
             line,
             column,
             end_line,
@@ -439,6 +453,7 @@ impl Session<'_> {
         self.send("configure",json!({"hostInfo":"oxide","preferences":{
             "providePrefixAndSuffixTextForRename":true,
             "includePackageJsonAutoImports":"off","includeCompletionsForModuleExports":!self.partial,
+            "allowTextChangesInNewFiles":!self.partial,
             "includeCompletionsWithSnippetText":true,"includeCompletionsForImportStatements":!self.partial}}));
         self.send(
             "compilerOptionsForInferredProjects",
@@ -568,9 +583,9 @@ impl Session<'_> {
                 json!({"file":p}),
             ),
             Query::Complete(r, c, _)
-            | Query::Hover(r, c)
+            | Query::Hover(r, c, _)
             | Query::Definition(r, c)
-            | Query::Signature(r, c) => {
+            | Query::Signature(r, c, _) => {
                 let Some(line) = doc.line(r) else { return };
                 let offset = line.chars().take(c).map(char::len_utf16).sum::<usize>() + 1;
                 let mut args = json!({"file":p,"line":r+1,"offset":offset});
@@ -582,7 +597,10 @@ impl Session<'_> {
                         args["includeInsertTextCompletions"] = json!(true);
                         "completionInfo"
                     }
-                    Query::Hover(..) => "quickinfo",
+                    Query::Hover(_, _, level) => {
+                        args["verbosityLevel"] = json!(level);
+                        "quickinfo"
+                    }
                     Query::Definition(..) => "definition",
                     _ => "signatureHelp",
                 };
@@ -596,6 +614,18 @@ impl Session<'_> {
                     json!({"file":p,"line":1,"offset":1,"endLine":line,"endOffset":col}),
                 )
             }
+            Query::Highlights(request) => (
+                "documentHighlights",
+                json!({
+                    "file":p,"line":request.row+1,"offset":request.column+1,"filesToSearch":[p]
+                }),
+            ),
+            Query::Tokens(request) => (
+                "encodedSemanticClassifications-full",
+                json!({
+                    "file":p,"start":request.start,"length":request.end-request.start,"format":"2020",
+                }),
+            ),
             Query::Syntax => ("syntacticDiagnosticsSync", json!({"file":p})),
             Query::Semantic => ("semanticDiagnosticsSync", json!({"file":p})),
             Query::Details(_) => return,
@@ -646,6 +676,20 @@ impl Session<'_> {
                         body,
                     )
                 };
+                if request.kind == Provider::QuickFix
+                    && request.trusted
+                    && !self.partial
+                    && matches!(&reply,ProviderResult::Actions(actions) if actions.is_empty())
+                {
+                    self.ask(
+                        path,
+                        Query::Provider(ProviderRequest {
+                            kind: Provider::Refactors,
+                            ..request
+                        }),
+                    );
+                    return;
+                }
                 (self.emit)(Event::Provider(path, request.id, reply));
             }
             Query::FixDiagnostics(request, semantic) => {
@@ -656,12 +700,32 @@ impl Session<'_> {
                         self.pending.insert(key, (path, Query::Provider(request)));
                     }
                     Err(_) if semantic => self.ask(path, Query::FixDiagnostics(request, false)),
+                    Err(_) if request.trusted && !self.partial => {
+                        self.ask(
+                            path,
+                            Query::Provider(ProviderRequest {
+                                kind: Provider::Refactors,
+                                ..request
+                            }),
+                        );
+                    }
                     Err(message) => (self.emit)(Event::Provider(
                         path,
                         request.id,
                         ProviderResult::Error(message.into()),
                     )),
                 }
+            }
+            Query::Highlights(request) => {
+                let data = crate::document_highlights::typescript(&path, &doc.text, body);
+                (self.emit)(Event::Highlights(path, request, data));
+            }
+            Query::Tokens(request) => {
+                (self.emit)(Event::Semantic(
+                    path,
+                    request,
+                    crate::semantic::Data::typescript(body),
+                ));
             }
             Query::Syntax | Query::Semantic => {
                 if matches!(q, Query::Syntax) {
@@ -764,17 +828,19 @@ impl Session<'_> {
                     (self.emit)(Event::Completions(items));
                 }
             }
-            Query::Hover(r, c) => {
+            Query::Hover(r, c, level) => {
                 if let Some(display) = body["displayString"].as_str() {
-                    let doc = parts(&body["documentation"]);
+                    let doc = documentation(body);
                     let s = format!("{display}\n\n{doc}");
-                    (self.emit)(Event::Hover(path, r, c, s.trim().into()));
+                    let verbosity = crate::lsp::Verbosity {
+                        level,
+                        more: level < 10 && body["canIncreaseVerbosityLevel"] == true,
+                    };
+                    (self.emit)(Event::Hover(path, r, c, s.trim().into(), Some(verbosity)));
                 }
             }
-            Query::Signature(r, c) => {
-                if let Some(s) = signature(body) {
-                    (self.emit)(Event::Signature(path, r, c, s))
-                }
+            Query::Signature(_, _, ticket) => {
+                (self.emit)(Event::Signature(path, ticket, signature(body)))
             }
             Query::Definition(..) => {
                 if let Some(loc) = body.as_array().and_then(|locs| locs.first())
@@ -860,38 +926,72 @@ fn documentation(detail: &Value) -> String {
     }
     result
 }
-fn signature(body: &Value) -> Option<String> {
-    let index = body["selectedItemIndex"].as_u64().unwrap_or(0) as usize;
-    let item = body["items"].get(index)?;
-    let params = item["parameters"].as_array()?;
-    let args = params
-        .iter()
-        .map(|p| parts(&p["displayParts"]))
-        .collect::<Vec<_>>()
-        .join(&parts(&item["separatorDisplayParts"]));
-    let mut label = format!(
-        "{}{}{}",
-        parts(&item["prefixDisplayParts"]),
-        args,
-        parts(&item["suffixDisplayParts"])
-    );
+fn signature(body: &Value) -> Option<crate::lsp::SignatureHelp> {
+    use crate::lsp::{Signature, SignatureHelp};
+    let selected = body["selectedItemIndex"].as_u64().unwrap_or(0) as usize;
     let active = body["argumentIndex"].as_u64().unwrap_or(0) as usize;
-    let docs = parts(&item["documentation"]);
-    if !docs.is_empty() {
-        label.push_str(&format!("\n\n{docs}"))
-    }
-    if let Some(p) = params.get(active) {
-        let docs = parts(&p["documentation"]);
-        if !docs.is_empty() {
-            label.push_str(&format!(
-                "\n{} — {}",
-                p["name"].as_str().unwrap_or(""),
-                docs
-            ))
+    let list = body["items"].as_array()?;
+    let selected = if selected < list.len() { selected } else { 0 };
+    let mut help = SignatureHelp {
+        items: Vec::new(),
+        selected: 0,
+    };
+    for (n, item) in list
+        .iter()
+        .enumerate()
+        .skip(selected.saturating_sub(31))
+        .take(32)
+    {
+        let Some(params) = item["parameters"].as_array() else {
+            continue;
+        };
+        let mut label = parts(&item["prefixDisplayParts"]);
+        let separator = parts(&item["separatorDisplayParts"]);
+        let mut argument = None;
+        let mut parameter = String::new();
+        let index = if item["isVariadic"] == true {
+            active.min(params.len().saturating_sub(1))
+        } else {
+            active
+        };
+        for (i, p) in params.iter().enumerate() {
+            if i > 0 {
+                label.push_str(&separator);
+            }
+            let start = label.len();
+            label.push_str(&parts(&p["displayParts"]));
+            if i == index {
+                argument = Some(start..label.len());
+                let docs = parts(&p["documentation"]);
+                if !docs.is_empty() {
+                    parameter = format!("{} — {}", p["name"].as_str().unwrap_or(""), docs);
+                }
+            }
+            if label.len() > 2048 {
+                break;
+            }
         }
+        label.push_str(&parts(&item["suffixDisplayParts"]));
+        if label.trim().is_empty() {
+            continue;
+        }
+        if n == selected {
+            help.selected = help.items.len();
+        }
+        label.truncate(label.floor_char_boundary(2048.min(label.len())));
+        parameter.truncate(parameter.floor_char_boundary(768.min(parameter.len())));
+        let mut documentation = parts(&item["documentation"]);
+        documentation.truncate(documentation.floor_char_boundary(2048.min(documentation.len())));
+        help.items.push(Signature {
+            argument: argument.filter(|r| r.end <= label.len()),
+            label,
+            parameter,
+            documentation,
+        });
     }
-    Some(label)
+    (!help.items.is_empty()).then_some(help)
 }
+
 fn pending(item: &Completion) -> Option<&Value> {
     item.edit.as_ref()?.pending_import.as_ref()
 }
@@ -973,7 +1073,8 @@ fn complete_at(
                 return None;
             }
             let rank = item["sortText"].as_str().unwrap_or("99");
-            Some((rank, lower, item))
+            let default_score = !prefix.is_empty() || !at.matches_accessor(item, body);
+            Some(((default_score, rank), lower, item))
         })
         .collect();
     entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
@@ -1142,6 +1243,30 @@ mod tests {
         session.sync(file, "/*🐻*/x.g".into());
         session.handle(json!({"request_seq":stale["seq"], "body":body}));
         assert_eq!(results.borrow().len(), 3);
+    }
+
+    #[test]
+    fn member_replacement_matches_dot_before_default_sort_text() {
+        let rope = ropey::Rope::from_str("target.length");
+        let at = completion::Snapshot::native(&rope, Path::new("index.ts"), 0, 0, 7).unwrap();
+        let mut body = json!({
+            "isMemberCompletion":true,
+            "optionalReplacementSpan":{"start":{"line":1,"offset":8},"end":{"line":1,"offset":14}},
+            "entries":[
+                {"name":"map","kind":"method","sortText":"11"},
+                {"name":"iterator","kind":"var","sortText":"15","insertText":"[iterator]",
+                    "replacementSpan":{"start":{"line":1,"offset":7},"end":{"line":1,"offset":8}}}
+            ]
+        });
+        let items = complete_at(&body, "", &at, false);
+        assert_eq!(items[0].label, "iterator");
+        assert_eq!(items[0].edit.as_ref().unwrap().replace, Some(6..7));
+        assert_eq!(items[1].edit.as_ref().unwrap().insert_end, Some(7));
+        // With no word to the right, all members match the same dot.
+        body.as_object_mut()
+            .unwrap()
+            .remove("optionalReplacementSpan");
+        assert_eq!(complete_at(&body, "", &at, false)[0].label, "map");
     }
 
     #[test]

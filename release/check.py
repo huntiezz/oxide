@@ -126,7 +126,19 @@ def check_packaged_services(host, root, env):
         "installed_typescript_completes_an_unsaved_member_and_shows_parameter_help",
         "switches_web_services_and_replays_early_completion_requests",
         "tsserver_auto_import_is_scoped_to_the_active_root_and_one_undo",
+        "tsserver_upgrades_from_open_files_after_indexing_without_losing_pending_imports",
+        "manual_completion_during_service_startup_does_not_depend_on_quick_suggestions",
+        "live_typescript_member_detail_verbosity_and_signature_geometry",
+        "live_typescript_rename_preview_cancels_then_applies_with_one_undo",
+        "live_typescript_references_and_move_refactor_do_not_write_disk",
         "typescript_hover_and_definition_use_pointer_coordinates",
+        "real_js_debug_javascript",
+        "real_js_debug_typescript",
+        "real_js_debug_native_review_pause_and_stop",
+        "real_js_debug_worker_breakpoint",
+        "real_js_debug_attach_detaches_without_killing_target",
+        "real_js_debug_compiled_typescript_source_map",
+        "real_host_split_groups_share_one_document_and_keep_focus",
         "real_host_command_inserts_snippet_and_completes",
         "real_host_edits_saves_opens_and_refreshes",
         "real_host_quick_input_and_document_language_round_trip",
@@ -137,7 +149,7 @@ def check_packaged_services(host, root, env):
             raise RuntimeError(f"Missing integration test {name}")
     run = subprocess.run([runner, "--ignored", "--test-threads=1", *names], env=env, text=True,
                          encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
-                         stdout=subprocess.PIPE, timeout=180)
+                         stdout=subprocess.PIPE, timeout=300)
     print(run.stdout, flush=True)
     run.check_returncode()
     if f"test result: ok. {len(names)} passed" not in run.stdout:
@@ -150,12 +162,12 @@ def check(host, cache, offline):
         raise ValueError(f"Expected a native {host} Rust toolchain.")
     cache.mkdir(exist_ok=True, parents=True)
     target = TARGETS[host]
-    archive, ts = runtime.downloads(target, cache, offline)
+    archives = runtime.downloads(target, cache, offline)
     with tempfile.TemporaryDirectory(dir=cache.parent, prefix="oxide-test-") as directory:
         root = Path(directory).resolve() / "runtime"
         home = root.parent / "home"
         home.mkdir()
-        runtime.stage(target, archive, ts, root, False)
+        runtime.stage(target, *archives, root, False)
         node = root / ("node.exe" if os.name == "nt" else "bin/node")
         env = test_environment(home, node)
         test_runtime(node, root, env, home)

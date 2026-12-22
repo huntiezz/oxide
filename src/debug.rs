@@ -31,8 +31,20 @@ pub(crate) enum Command {
     OpenConfig,
 }
 
+#[derive(Clone, Debug, Default)]
+struct Rule {
+    condition: String,
+    hits: String,
+    log: String,
+}
+struct EditPoint {
+    path: PathBuf,
+    row: usize,
+    rule: Rule,
+}
 #[derive(Clone, Debug)]
 struct Point {
+    rule: Rule,
     enabled: bool,
     verified: bool,
     id: Option<i64>,
@@ -41,6 +53,7 @@ struct Point {
 impl Point {
     fn new() -> Self {
         Self {
+            rule: Rule::default(),
             enabled: true,
             verified: true,
             id: None,
@@ -74,6 +87,7 @@ impl Gutter {
 pub(crate) struct State {
     breakpoints: Breakpoints,
     session: Option<session::Session>,
+    edit: Option<EditPoint>,
     catalog: Option<(PathBuf, Option<PathBuf>)>,
     configs: Vec<config::Config>,
     selected: usize,
@@ -89,7 +103,7 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn modal(&self) -> bool {
-        self.review.is_some()
+        self.review.is_some() || self.edit.is_some()
     }
     pub(crate) fn active(&self) -> bool {
         self.session.as_ref().is_some_and(session::Session::active)
@@ -98,7 +112,7 @@ impl State {
         let instruction_line = self
             .session
             .as_ref()
-            .and_then(|s| s.location.as_ref())
+            .and_then(|s| s.focused().location.as_ref())
             .filter(|(p, _)| p == path)
             .map(|(_, row)| *row);
         Gutter {

@@ -14,41 +14,36 @@ enum Choice {
     File(PathBuf, Option<(usize, usize)>),
     Untitled(usize, Option<(usize, usize)>),
     Row(usize, usize),
+    Symbol(usize,bool),
     Task(String, Option<PathBuf>),
     Root(PathBuf),
 }
 impl App {
     pub(super) fn split_divider(&mut self, ui: &mut Ui, area: Rect) -> f32 {
-        let w = area.width().max(1.);
-        let min = (185. / w).min(0.5);
-        let x = |ratio: f32| (area.left() + w * ratio.clamp(min, 1. - min)).round();
-        let mid = x(self.prefs.split_ratio);
-        let hit = Rect::from_center_size(pos2(mid, area.center().y), vec2(8., area.height()));
-        let resp = ui
-            .interact(hit, ui.id().with("editor-divider"), Sense::click_and_drag())
-            .on_hover_cursor(CursorIcon::ResizeHorizontal)
+        let vertical=self.groups_below;
+        let size=if vertical{area.height()}else{area.width()}.max(1.);
+        let base=if vertical{area.top()}else{area.left()};
+        let min=((if vertical{115.}else{185.})/size).min(0.5);
+        let boundary=|ratio:f32|(base+size*ratio.clamp(min,1.-min)).round();
+        let mid=boundary(self.prefs.split_ratio);
+        let hit=if vertical{
+            Rect::from_center_size(pos2(area.center().x,mid),vec2(area.width(),8.))
+        }else{Rect::from_center_size(pos2(mid,area.center().y),vec2(8.,area.height()))};
+        let resp=ui.interact(hit,ui.id().with("editor-divider"),Sense::click_and_drag())
+            .on_hover_cursor(if vertical{CursorIcon::ResizeVertical}else{CursorIcon::ResizeHorizontal})
             .on_hover_text("Drag to resize editors. Double-click to reset.");
-        if resp.double_clicked() {
-            self.prefs.split_ratio = 0.5;
-        } else if resp.dragged()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            self.prefs.split_ratio = ((p.x - area.left()) / w).clamp(min, 1. - min);
+        if resp.double_clicked(){self.prefs.split_ratio=0.5;}
+        else if resp.dragged() && let Some(p)=resp.interact_pointer_pos(){
+            self.prefs.split_ratio=(((if vertical{p.y}else{p.x})-base)/size).clamp(min,1.-min);
         }
-        let mid = x(self.prefs.split_ratio);
-        let active = resp.hovered() || resp.dragged();
-        ui.painter().vline(
-            mid,
-            area.y_range(),
-            if active {
-                Stroke::new(2f32, colors().focus)
-            } else {
-                Stroke::new(1f32, colors().line)
-            },
-        );
+        let mid=boundary(self.prefs.split_ratio);
+        let stroke=if resp.hovered()||resp.dragged(){Stroke::new(2f32,colors().focus)}else{Stroke::new(1f32,colors().line)};
+        if vertical{ui.painter().hline(area.x_range(),mid,stroke);}else{ui.painter().vline(mid,area.y_range(),stroke);}
         mid
     }
-    pub fn tabs(&mut self, ui: &mut Ui) {
+    pub(super) fn group_tabs(&mut self, ui:&mut Ui, group:Option<bool>){
+        let selected=match group{Some(true)=>self.second.unwrap_or(self.active),Some(false)=>self.active,None=>self.current()};
+        let focused=group.is_none_or(|right|right==self.focus_right);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::hover());
         let corners = CornerRadius {
             nw: 6,
@@ -87,6 +82,9 @@ impl App {
                                         + usize::from(self.page_open)
                                         + usize::from(utility);
                                 let doc = self.docs.get(j);
+                                if let Some(right)=group{
+                                    if doc.is_some_and(|d|!d.contains_group(right)) || right && doc.is_none(){continue;}
+                                }
                                 if self.welcome
                                     && self.docs.len() == 1
                                     && doc.is_some_and(|d| {
@@ -117,7 +115,7 @@ impl App {
                                 } else if doc.is_none() {
                                     utility
                                 } else {
-                                    !self.welcome && !utility && j == self.current()
+                                    !self.welcome && !utility && j == selected
                                 };
                                 let dirty = doc.is_some_and(|d| d.dirty());
                                 let w = (ui
@@ -216,7 +214,7 @@ impl App {
                                 } else if resp.clicked() && (doc.is_some() || page) {
                                     n = Some(j);
                                 }
-                                if active && self.focus_tab {
+                                if active && focused && self.focus_tab {
                                     resp.scroll_to_me(None);
                                 }
                                 if let Some(p) = doc.and_then(|d| d.path.as_ref()) {
@@ -227,7 +225,8 @@ impl App {
                     });
             },
         );
-        self.focus_tab = false;
+        if focused{self.focus_tab=false;}
+        if (n.is_some() || close.is_some()) && let Some(right)=group{self.focus_group(right);}
         if let Some(j) = n {
             if j == self.docs.len() {
                 self.action(ui.ctx(), if self.notes { Notes } else { Welcome });
@@ -275,6 +274,9 @@ impl App {
                             Save,
                             SaveAs,
                             Review,
+                            SplitRight,
+                            SplitDown,
+                            JoinGroups,
                             FileHistory,
                             Format,
                             StartTools,
@@ -287,8 +289,7 @@ impl App {
             },
         );
     }
-    pub fn editor(&mut self, ui: &mut Ui, ix: usize) {
-        let active = ix == self.current();
+    pub(super) fn editor_view(&mut self, ui: &mut Ui, ix: usize, active:bool) {
         if !self.zen {
             self.breadcrumbs(ui,ix,active);
         }
@@ -325,6 +326,8 @@ impl App {
             inline_diagnostics: self.prefs.inline_diagnostics,
             minimap: self.prefs.minimap,
             overlay:active && self.provider.modal(),
+            peek_preview:None,
+            peek_height:self.provider.peek_height(ix,ui.available_height(),(self.prefs.size*1.38).round()),
             active: active && self.palette.is_none() && !self.provider.modal() && !self.debug.modal() && !self.agents.modal() && !self.themes.is_open() && !self.extensions.modal() && !ui.ctx().wants_keyboard_input() && !Popup::is_any_open(ui.ctx()),
             block: self.prefs.vim && self.vim.label() != "INSERT",
             matches: if active && self.find.visible {
@@ -539,25 +542,10 @@ fn choices(app: &mut App, pal: &PaletteState) -> Vec<(String, String, Choice)> {
         }
         Symbol => {
             app.update_outline();
-            let mut list: Vec<_> = app
-                .outline
-                .iter()
-                .filter_map(|(n, kind, label)| {
-                    let score = if q.is_empty() {
-                        0
-                    } else {
-                        project::fuzzy_score(q, label)?
-                    };
-                    Some((std::cmp::Reverse(score), label, kind, *n))
-                })
-                .collect();
-            list.sort_by_key(|(s, ..)| *s);
-            for (_, label, kind, n) in list.into_iter().take(100) {
-                results.push((
-                    format!("{label}    {kind}"),
-                    format!("Line {}", n + 1),
-                    Choice::Row(n, 0),
-                ));
+            for ix in outline::matches(&app.outline,q){
+                let item=&app.outline[ix];
+                let container=item.parent.map(|p|app.outline[p].label.clone()).unwrap_or_default();
+                results.push((item.label.clone(),container,Choice::Symbol(ix,false)));
             }
         }
         Line => {
@@ -626,7 +614,7 @@ impl App {
             ChangeIndent => "Select Action",
             Palette => "",
             Shortcuts => "Search Keyboard Shortcuts",
-            Symbol => "Go to symbol in editor",
+            Symbol => "",
             Line => "Line number, optionally followed by :column",
             Task => "Select a task or type a shell command",
             Recent => "Open a recent project in a new window",
@@ -663,12 +651,50 @@ impl App {
                         }
                         if input.changed() {
                             palette.index = 0;
+                            palette.navigation.manual = false;
+                        }
+                        let symbol_query=match palette.mode {
+                            Quick=>palette.query.trim_start().strip_prefix('@'),
+                            Symbol=>Some(palette.query.as_str()),
+                            _=>None,
+                        };
+                        if symbol_query.is_some(){
+                            self.update_breadcrumbs(ctx,self.current());
                         }
                         let list = choices(self, &palette);
                         let len = list.len();
                         let mut move_to = input.changed() || first;
+                        let with_provider = symbol_query.is_some() && self.doc().navigation.current_symbols(self.doc().b.revision).is_some();
+                        let mut sections=std::collections::BTreeMap::new();
+                        if let Some(q)=symbol_query {
+                            if !palette.navigation.manual && q.trim().is_empty() &&
+                               (move_to || palette.navigation.provider!=with_provider){
+                                let b=&self.doc().b;
+                                palette.index=outline::enclosing(&self.outline,b.row_col(b.primary().head)).unwrap_or_default();
+                                move_to=true;
+                            }
+                            if q.starts_with(':'){
+                                let mut first=0;
+                                let mut last="";
+                                for (n,(_,_,choice)) in list.iter().enumerate(){
+                                    if let Choice::Symbol(ix,_)=choice{
+                                        let current=outline::group(self.outline[*ix].kind);
+                                        if current!=last{
+                                            if !last.is_empty(){sections.insert(first,format!("{last} ({})",n-first));}
+                                            last=current;
+                                            first=n;
+                                        }
+                                    }
+                                }
+                                if !last.is_empty(){sections.insert(first,format!("{last} ({})",len-first));}
+                            }else{
+                                sections.insert(0,format!("symbols ({len})"));
+                            }
+                        }
+                        palette.navigation.provider=with_provider;
                         ui.add_space(6.);
                         if list.is_empty() {
+                            palette.navigation.preview(self,None);
                             ui.label(
                                 RichText::new(match palette.mode {
                                     Task => "Enter runs the command in the integrated terminal",
@@ -681,6 +707,24 @@ impl App {
                             return;
                         }
                         palette.index = palette.index.min(len - 1);
+                        let height=(screen.height()*0.398).clamp(44.,600.).round().min(len as f32 * 22.);
+                        ui.set_min_height(height);
+                        ui.visuals_mut().clip_rect_margin=0.;
+                        let bar=&mut ui.spacing_mut().scroll;
+                        bar.floating_width=3.;
+                        bar.bar_width=8.;
+                        bar.dormant_handle_opacity=0.28;
+                        let page=((height/22.).floor() as usize).saturating_sub(1).max(1);
+                        let pressed=ctx.input(|i|[Key::ArrowDown,Key::ArrowUp,Key::PageDown,Key::PageUp].iter().any(|k|i.key_pressed(*k)));
+                        if pressed{palette.navigation.manual=true;}
+                        if ctx.input(|i|i.key_pressed(Key::PageDown)){
+                            palette.index=(palette.index+page).min(len-1);
+                            move_to=true;
+                        }
+                        if ctx.input(|i|i.key_pressed(Key::PageUp)){
+                            palette.index=palette.index.saturating_sub(page);
+                            move_to=true;
+                        }
                         if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
                             palette.index = (palette.index + 1) % len;
                             move_to = true;
@@ -689,15 +733,27 @@ impl App {
                             palette.index = (palette.index + len - 1) % len;
                             move_to = true;
                         }
+                        let point=match list[palette.index].2{
+                            Choice::Symbol(ix,_)=>Some((self.outline[ix].line,self.outline[ix].column)),
+                            Choice::Row(line,column)=>Some((line,column)),_=>None,
+                        };
+                        palette.navigation.preview(self,point);
                         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
+                        let beside=enter && ctx.input(|i|i.modifiers.command || i.events.iter().any(|e|matches!(e,Event::Key{key:Key::Enter,modifiers,pressed:true,..} if modifiers.command)));
                         if !enter && !close {
                             input.request_focus();
                         }
-                        ScrollArea::vertical()
-                            .max_height((screen.height()*0.405).min(600.).round())
-                            .id_salt("picklist")
-                            .show(ui, |ui| {
-                                for (n, (label, detail, choice)) in list.into_iter().enumerate() {
+                        let id=ui.make_persistent_id(Id::new("picklist"));
+                        let mut scroll=ScrollArea::vertical().min_scrolled_height(height).max_height(height).id_salt("picklist");
+                        if move_to || enter {
+                            let old=if first || input.changed(){0.}else{
+                                scroll_area::State::load(ctx,id).map_or(0.,|s|s.offset.y)
+                            };
+                            let target=palette.index as f32 *22.;
+                            scroll=scroll.vertical_scroll_offset(old.clamp((target+22.-height).max(0.),target));
+                        }
+                        scroll.show_rows(ui,22.,len,|ui,range| {
+                                for (n, (label, detail, choice)) in list.into_iter().enumerate().skip(range.start).take(range.len()) {
                                     let (r, resp) = ui.allocate_exact_size(
                                         vec2(ui.available_width(), 22.),
                                         Sense::click(),
@@ -707,14 +763,17 @@ impl App {
                                     if active || resp.hovered() {
                                         p.rect_filled(r, 4, if active { colors().quick_selected } else { colors().hover });
                                     }
-                                    if active && move_to {
-                                        resp.scroll_to_me(None);
-                                    }
                                     let mut x=r.left()+9.;
                                     let mut end=r.right()-5.;
                                     let fg=if active {colors().quick_selected_fg}else{colors().quick_fg};
                                     let dim=if active {fg.gamma_multiply(0.90)}else{colors().dim};
                                     let selected=active || resp.hovered();
+                                    if let Some(section)=sections.get(&n){
+                                        if n>0{
+                                            p.hline(r.x_range().shrink(2.),r.top(),Stroke::new(1f32,colors().rule));
+                                        }
+                                        end=p.text(pos2(end-1.,r.center().y),Align2::RIGHT_CENTER,section,FontId::proportional(11.),dim).left()-6.;
+                                    }
                                     let mut tool_choice=None;
                                     let mut button=|glyph:&str,label:&str| {
                                         let rect=Rect::from_center_size(pos2(end-9.,r.center().y),vec2(21.,21.));
@@ -731,12 +790,20 @@ impl App {
                                             x+=22.;
                                             if selected{
                                                 if let Some(ix)=self.docs.iter().position(|doc|doc.path.as_ref()==Some(path)) && button(i::CLOSE,"Close Editor"){tool_choice=Some(Choice::RemoveTab(ix));}
-                                                if button(i::SPLIT_HORIZONTAL,"Open to the Side") || active && enter && ctx.input(|i|i.modifiers.command){
+                                                if button(i::SPLIT_HORIZONTAL,"Open to the Side") || active && beside{
                                                     tool_choice=Some(Choice::OpenBeside(path.clone()));
                                                 }
                                             }
                                             if n==0 && palette.query.is_empty(){
                                                 end=p.text(pos2(end-2.,r.center().y),Align2::RIGHT_CENTER,"recently opened",FontId::proportional(11.),dim).left()-6.;
+                                            }
+                                        },
+                                        Choice::Symbol(ix,_)=>{
+                                            let (glyph,tint)=breadcrumbs::glyph(self.outline[*ix].kind);
+                                            p.text(pos2(x+8.,r.center().y),Align2::CENTER_CENTER,glyph,FontId::proportional(16.),if active{fg}else{tint});
+                                            x+=19.;
+                                            if selected && (button(i::SPLIT_HORIZONTAL,"Open to the Side") || active && beside){
+                                                tool_choice=Some(Choice::Symbol(*ix,true));
                                             }
                                         },
                                         Choice::Cmd(action)=>{
@@ -768,17 +835,16 @@ impl App {
                     });
             });
         close |= !first && res.response.clicked_elsewhere();
+        if close || chosen.is_some(){
+            palette.navigation.preview(self,None);
+        }
         if let Some(choice) = chosen {
             clear_focus(ctx);
             match choice {
                 Choice::Setting(setting)=>self.apply_status(ctx,setting),
                 Choice::Cmd(a) if palette.mode==Shortcuts=>self.record_shortcut(ctx,a),
                 Choice::Configure(a)=>self.record_shortcut(ctx,a),
-                Choice::OpenBeside(path)=>{
-                    if self.second.is_none() {self.action(ctx,Split);}
-                    self.focus_right=self.second.is_some();
-                    self.open(path);
-                }
+                Choice::OpenBeside(path)=>self.open_file_beside(path),
                 Choice::RemoveTab(ix)=>{if ix<self.docs.len(){self.close(ix);}},
                 Choice::Cmd(a) => self.action(ctx, a),
                 Choice::Extension(id) => self.run_extension_command(ctx, &id),
@@ -800,6 +866,16 @@ impl App {
                     }
                 }
                 Choice::Root(p) => self.open_folder(p),
+                Choice::Symbol(ix,beside) => {
+                    let item=&self.outline[ix];
+                    let (r,c)=(item.line,item.column);
+                    self.multiple=None;
+                    self.welcome=false;
+                    self.review=None;
+                    self.remember();
+                    if beside{self.duplicate_group(false);}
+                    self.doc_mut().go(r,c);
+                }
                 Choice::Row(r, c) => {
                     self.multiple = None;
                     self.welcome = false;
@@ -815,10 +891,6 @@ impl App {
             clear_focus(ctx)
         }
     }
-}
-
-impl App {
-
 }
 
 #[cfg(test)]

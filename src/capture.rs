@@ -20,6 +20,7 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Search", "Dark 2026"),
     ("Aurora-Changes", "Dark 2026"),
     ("Aurora-IntelliSense", "Dark 2026"),
+    ("Aurora-Terminal", "Dark 2026"),
     ("Aurora-Signature", "Dark 2026"),
     ("Aurora-Hover", "Dark 2026"),
     ("Aurora-Rename", "Dark 2026"),
@@ -55,6 +56,7 @@ impl Suite {
         app.side = Side::Explorer;
         app.sidebar = true;
         app.terminal_open=false;
+        app.terminal=Default::default();
         app.panel=Default::default();
         app.right_bar=false;app.agents=Default::default();
         app.extensions=Default::default();
@@ -64,6 +66,7 @@ impl Suite {
         app.suggest = Default::default();
         app.review = None;
         app.provider = Default::default();
+        app.language.dismiss_hints();
         app.language.hover = None;
         app.themes = Default::default();
         if app.doc().dirty() {
@@ -97,6 +100,10 @@ impl Suite {
                 let z=b.rope.line_to_char(9);
                 b.replace_range(a,z,"    const progress = 1 - (1 - tClamped) ** 3;\n");
                 app.action(ctx, Action::Review);
+            }
+            "Aurora-Terminal" => {
+                app.terminal.prepare_capture(ctx,&app.project.root);
+                app.action(ctx,Action::Terminal);
             }
             "Aurora-IntelliSense" => {
                 let b=&mut app.doc_mut().b;
@@ -165,7 +172,7 @@ impl eframe::App for Suite {
             let names=std::env::var("OXIDE_VISUAL_SCENES").ok();
             let live=std::env::var_os("OXIDE_VISUAL_LIVE").is_some();
             while SCENES.get(self.index).is_some_and(|s|{
-                let needs_live=matches!(s.0,"Aurora-IntelliSense" |
+                let needs_live=matches!(s.0,"Aurora-Terminal" | "Aurora-IntelliSense" |
                     "Aurora-Signature" | "Aurora-Hover" | "Aurora-Rename" | "Aurora-References" |
                     "Aurora-QuickFix" | "Aurora-Symbols" | "Aurora-Marketplace" | "Aurora-ExtensionDetails" |
                     "Aurora-ExtensionFeatures" | "Aurora-Agents" | "Aurora-MCP" | "Aurora-Skills");
@@ -195,11 +202,13 @@ impl eframe::App for Suite {
             }
             let ready=match scene.0{
                 "Aurora-Signature" | "Aurora-Hover"=>self.app.language.hover.is_some() && self.frames>20,
-                "Aurora-Rename" | "Aurora-References" | "Aurora-QuickFix" =>
-                    self.frames>20 && (self.app.provider.modal() || self.app.status.is_some() && !self.app.provider.busy()),
+                "Aurora-References"=>self.frames>20 && self.app.provider.peek_ready(),
+                "Aurora-Rename" | "Aurora-QuickFix" => self.frames>20 && self.app.provider.modal(),
                 "Aurora-Symbols"=>self.frames>20 && self.app.palette.is_some() && self.started.elapsed()>Duration::from_secs(2),
 
-                "Aurora-IntelliSense"=>self.app.suggest.items.iter().any(|c|c.label=="push"),
+                "Aurora-Terminal"=>self.app.terminal.capture_ready() && self.frames>20,
+                "Aurora-IntelliSense"=>self.app.suggest.items.iter().any(|c|c.label=="push")
+                    && self.app.suggest.items.first().is_some_and(|c|c.detail.len()>10),
                 "Aurora-Marketplace"=>{
                     self.app.poll_marketplace(ctx);
                     !self.app.extensions.searching() && !self.app.extensions.results.is_empty()
@@ -220,7 +229,16 @@ impl eframe::App for Suite {
                 "Aurora-Agents" | "Aurora-MCP" | "Aurora-Skills"=>self.app.agents.loaded_catalog() && self.started.elapsed()>Duration::from_secs(5),
                 _=>true,
             };
-            if ready && self.frames >= 7 && self.started.elapsed()>=Duration::from_millis(if self.index==0 { 3500 } else { 580 })
+            // Avoid capturing a stale theme, the first gray frame of the
+            // asynchronous syntax worker, or a mid-scroll reference peek.
+            let rendered=if matches!(scene.0,"Aurora-IntelliSense"|"Aurora-Signature"|"Aurora-Hover"|
+                "Aurora-References"|"Aurora-Rename"|"Aurora-QuickFix"|"Aurora-Terminal"){
+                let doc=self.app.doc();
+                let row=doc.b.row_col(doc.b.primary().head).0;
+                doc.view.settled() && doc.syntax.cached_line(row,doc.b.revision).is_some()
+                    && (scene.0=="Aurora-Terminal" || doc.syntax.semantic_ready(doc.b.revision))
+            }else{true};
+            if ready && rendered && self.frames >= 7 && self.started.elapsed()>=Duration::from_millis(if self.index==0 { 3500 } else { 580 })
                 && !self.pending && !self.app.project.indexing && !self.app.project.searching {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
                 self.pending=true;
@@ -238,6 +256,7 @@ pub(super) fn run(output: PathBuf) -> eframe::Result {
     let native=eframe::NativeOptions{
         viewport:ViewportBuilder::default().with_inner_size([1440.,900.])
             .with_decorations(false).with_active(false),
+        dithering:false,
         renderer:eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -246,6 +265,7 @@ pub(super) fn run(output: PathBuf) -> eframe::Result {
         let prefs=Settings{auto_tools:false,sticky_scroll:false,..Default::default()};
         let mut app=App::configured(ctx, root, files, None, true, prefs);
         app.visual_test=true;
+        app.ts_partial=Some(false);
         app.trusted=true;
         app.banner=false;
         Ok(Box::new(Suite{app,output,index:0,frames:0,started:Instant::now(),pending:false}))

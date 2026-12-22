@@ -37,6 +37,7 @@ impl App {
         else {"Search".into()}
     }
     fn recent_workspace(&mut self,path:PathBuf) {
+        if crate::cli::profile().skip_recent{return;}
         self.prefs.recent.retain(|p|p!=&path);
         self.prefs.recent.insert(0,path);
         self.prefs.recent.truncate(12);

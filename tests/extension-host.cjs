@@ -38,6 +38,7 @@ function createFixture(t, useDemo = false) {
     fs.mkdirSync(runtime);
     for (const name of [
         'host',
+        'links',
         'output',
         'quick-input',
         'types',
@@ -124,6 +125,47 @@ function createFixture(t, useDemo = false) {
     const addPackage = (dir, id, options = {}) => extensions.push({ dir, id, ...options });
     return { doc, root, storage, fixture, extension, start, send, take, reply, output, errors, addPackage };
 }
+test('native notification actions preserve original objects, modal detail and explicit dismissal', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const apply = { title: 'Apply', metadata: 'extension private' };
+        apply.circular = apply;
+        const close = { title: 'Keep Editing', isCloseAffordance: true };
+        const choice = await v.window.showWarningMessage(
+            'Replace this file?',
+            { modal: true, detail: 'The saved version will change.' },
+            apply,
+            close
+        );
+        assert.equal(choice, close);
+        assert.equal(await v.window.showErrorMessage('Build failed', 'Retry', 'Logs'), 'Logs');
+        assert.equal(await v.window.showInformationMessage('Review'), undefined);
+        assert.equal(await v.window.showInformationMessage('Read before continuing', { modal: true }), undefined);
+        assert.equal(await v.window.showWarningMessage('Can be closed', 'Retry', close), undefined);
+    });
+    f.start(f.doc, ['messageActions', 'quickInput']);
+    const first = await f.take('messageAction');
+    assert.equal(first.extension, 'fixture.check');
+    assert.equal(first.level, 'warn');
+    assert.equal(first.modal, true);
+    assert.equal(first.detail, 'The saved version will change.');
+    assert.deepEqual(first.actions, [
+        { title: 'Apply', close: false },
+        { title: 'Keep Editing', close: true }
+    ]);
+    assert.ok(!JSON.stringify(first).includes('extension private'));
+    f.reply(first, 1);
+    const second = await f.take('messageAction');
+    assert.equal(second.modal, false);
+    assert.equal(second.level, 'error');
+    f.reply(second, 1);
+    await f.take('message', e => e.text === 'Review');
+    const info = await f.take('messageAction');
+    assert.deepEqual(info.actions, []);
+    f.reply(info, null);
+    f.reply(await f.take('messageAction'), null);
+    await f.take('ready');
+});
 test('enabled manifest-only dependencies are discoverable without running their entry points', async t => {
     const f = createFixture(t);
     const dir = path.join(f.root, 'library');
@@ -227,7 +269,7 @@ test('ESM onLanguage activation, completion, definition, hover, diagnostics, for
             " const s={language:'abc',scheme:'file',pattern:'**/*.abc'}, d=window.activeTextEditor.document;",
             " const collection=v.languages.createDiagnosticCollection('diag');",
             ' const word=new v.Range(0,2,0,5);',
-            " collection.set(d.uri,[new v.Diagnostic(word,'warning',v.DiagnosticSeverity.Warning)]);",
+            " const warning=new v.Diagnostic(word,'warning',v.DiagnosticSeverity.Warning);warning.source='Fixture';collection.set(d.uri,[warning]);",
             ' v.languages.registerCompletionItemProvider(s,{provideCompletionItems(){',
             " return new v.CompletionList([new v.CompletionItem('onlyOne',v.CompletionItemKind.Method)]);}});",
             ' v.languages.registerDefinitionProvider(s,{provideDefinition(){return new v.Location(d.uri,new v.Position(1,2));}});',
@@ -240,7 +282,7 @@ test('ESM onLanguage activation, completion, definition, hover, diagnostics, for
     await take('ready');
     send({ op: 'sync', document: doc });
     const result = await take('diagnostics');
-    assert.deepEqual(result.items, [{ start: 2, end: 5, message: 'warning', severity: 2 }]);
+    assert.deepEqual(result.items, [{ start: 2, end: 5, message: 'warning', severity: 2, source: 'Fixture' }]);
     for (const op of ['complete', 'definition', 'hover', 'format']) send({ op, offset: 4 });
     assert.equal((await take('complete')).items[0].label, 'onlyOne');
     assert.equal((await take('definition')).column, 2);
@@ -326,6 +368,252 @@ test('selection-only sync, document lifecycle, stale async provider cancellation
     assert.ok(!output.some(m => m.op === 'hover'));
 });
 
+test('native document highlights preserve UTF-16 positions and read/write kinds, including empty responses', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const hit = (line, start, end, kind) => new v.DocumentHighlight(new v.Range(line, start, line, end), kind);
+        v.languages.registerDocumentHighlightProvider('abc', {
+            provideDocumentHighlights(doc, p) {
+                assert.equal(doc.languageId, 'abc');
+                if (p.character === 0) return [];
+                if (p.character === 2)
+                    return [
+                        hit(0, 2, 5, v.DocumentHighlightKind.Read),
+                        hit(1, 0, 3, v.DocumentHighlightKind.Write),
+                        hit(1, 4, 8, v.DocumentHighlightKind.Write),
+                        hit(0, 1, 1, v.DocumentHighlightKind.Text)
+                    ];
+            }
+        });
+        v.languages.registerDocumentHighlightProvider('*', {
+            provideDocumentHighlights(doc,p) {
+                if (p.character === 3) return;
+                return Array(5000).fill(hit(0, 2, 5));
+            }
+        });
+    });
+    f.start(f.doc, ['documentHighlights']);
+    await f.take('ready');
+    const ask = async offset => {
+        f.send({ op: 'documentHighlights', offset, ticket: 90 + offset });
+        const res = await f.take('documentHighlights');
+        assert.equal(res.ticket, 90 + offset);
+        assert.equal(res.handled, offset !== 3);
+        assert.equal(res.offset, offset);
+        assert.equal(res.path, f.doc.path);
+        assert.equal(res.version, f.doc.version);
+        assert.equal(res.language, 'abc');
+        return res.items;
+    };
+    assert.deepEqual(await ask(0), []);
+    assert.deepEqual(await ask(3), []);
+    assert.deepEqual(await ask(2), [
+        { start: 2, end: 5, kind: 1 },
+        { start: 7, end: 10, kind: 2 }
+    ]);
+    const bulk = await ask(4);
+    assert.equal(bulk.length, 4096);
+    assert.equal(bulk[0].kind, 0);
+});
+test('native semantic tokens keep each provider legend and absolute UTF-16 document deltas', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const changes = new v.EventEmitter();
+        const wrong = new v.SemanticTokensLegend(['variable']);
+        // A missing and a malformed result must not contaminate the fallback legend.
+        const skip = v.languages.registerDocumentSemanticTokensProvider(
+            'abc',
+            {
+                provideDocumentSemanticTokens: () => undefined
+            },
+            wrong
+        );
+        const invalid = v.languages.registerDocumentSemanticTokensProvider(
+            'abc',
+            {
+                provideDocumentSemanticTokens: () => new v.SemanticTokens(new Uint32Array([0, 2, 1, 1, 0]))
+            },
+            wrong
+        );
+        const legend = new v.SemanticTokensLegend(['keyword', 'property'], ['readonly']);
+        const full = v.languages.registerDocumentSemanticTokensProvider(
+            '*',
+            {
+                onDidChangeSemanticTokens: changes.event,
+                provideDocumentSemanticTokens(doc) {
+                    assert.equal(doc.getText(), '😀one\r\ntwo');
+                    const builder = new v.SemanticTokensBuilder(legend);
+                    builder.push(new v.Range(1, 0, 1, 3), 'keyword');
+                    builder.push(new v.Range(0, 2, 0, 5), 'property', ['readonly']);
+                    return builder.build('a');
+                }
+            },
+            legend
+        );
+        const range = v.languages.registerDocumentRangeSemanticTokensProvider(
+            'abc',
+            {
+                provideDocumentRangeSemanticTokens(doc, r) {
+                    assert.equal(doc.getText(r), 'two');
+                    const builder = new v.SemanticTokensBuilder(wrong);
+                    builder.push(r, 'variable');
+                    return builder.build();
+                }
+            },
+            wrong
+        );
+        v.commands.registerCommand('fixture.refresh', () => {
+            changes.fire();
+            changes.fire();
+            changes.fire();
+        });
+        v.commands.registerCommand('fixture.remove', () => {
+            skip.dispose();
+            invalid.dispose();
+            full.dispose();
+            range.dispose();
+        });
+    });
+    f.start(f.doc, ['semanticTokens']);
+    await f.take('ready');
+    const refresh = await f.take('refreshSemanticTokens');
+    assert.equal(refresh.path, f.doc.path);
+    assert.equal(refresh.language, 'abc');
+    f.send({ op: 'semanticTokens', ticket: 6 });
+    const whole = await f.take('semanticTokens');
+    assert.equal(whole.ticket, 6);
+    assert.equal(whole.handled,true);
+    assert.equal(whole.version, 3);
+    assert.equal(whole.language, 'abc');
+    assert.equal(whole.path, f.doc.path);
+    assert.deepEqual(whole.legend, { tokenTypes: ['keyword', 'property'], tokenModifiers: ['readonly'] });
+    assert.deepEqual(whole.data, [0, 2, 3, 1, 1, 1, 0, 3, 0, 0]);
+    f.send({ op: 'semanticTokens', ticket: 7, start: 7, end: 10 });
+    const part = await f.take('semanticTokens');
+    assert.equal(part.ticket, 7);
+    assert.deepEqual(part.legend, { tokenTypes: ['variable'], tokenModifiers: [] });
+    assert.deepEqual(part.data, [1, 0, 3, 0, 0]);
+    f.send({ op: 'command', id: 'fixture.refresh' });
+    await f.take('refreshSemanticTokens');
+    await wait(100);
+    assert.equal(
+        f.output.some(x => x.op === 'refreshSemanticTokens'),
+        false
+    );
+    f.send({ op: 'command', id: 'fixture.remove' });
+    await f.take('refreshSemanticTokens');
+    f.send({ op: 'semanticTokens', ticket: 8 });
+    const none = await f.take('semanticTokens');
+    assert.equal(none.handled,false);
+    assert.deepEqual(none.data, []);
+    assert.deepEqual(none.legend, { tokenTypes: [], tokenModifiers: [] });
+});
+test('native semantic tokens cancel superseded work and bound large documents to requested ranges', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const legend = new v.SemanticTokensLegend(['class']);
+        let first = true;
+        v.languages.registerDocumentSemanticTokensProvider(
+            '*',
+            {
+                async provideDocumentSemanticTokens(doc, token) {
+                    assert.ok(doc.getText().length <= 100000);
+                    if (first) {
+                        first = false;
+                        await v.window.showInformationMessage('Waiting');
+                        await new Promise(resolve =>
+                            token.isCancellationRequested ? resolve() : token.onCancellationRequested(resolve)
+                        );
+                        await v.window.showInformationMessage('Cancelled');
+                    }
+                    return new v.SemanticTokens(new Uint32Array([0, 2, 1, 0, 0]));
+                }
+            },
+            legend
+        );
+        v.languages.registerDocumentRangeSemanticTokensProvider(
+            '*',
+            {
+                provideDocumentRangeSemanticTokens(doc, r) {
+                    const b = new v.SemanticTokensBuilder(legend);
+                    b.push(r, 'class');
+                    return b.build();
+                }
+            },
+            legend
+        );
+    });
+    f.start(f.doc, ['semanticTokens']);
+    await f.take('ready');
+    f.send({ op: 'semanticTokens', ticket: 10 });
+    await f.take('message', x => x.text === 'Waiting');
+    f.send({ op: 'semanticTokens', ticket: 11 });
+    await f.take('message', x => x.text === 'Cancelled');
+    assert.equal((await f.take('semanticTokens')).ticket, 11);
+    f.send({ op: 'sync', document: { ...f.doc, text: 'x'.repeat(100007), version: 4 } });
+    for (const [ticket, params] of [
+        [12, {}],
+        [13, { start: 1, end: 100007 }],
+        [14, { start: -5, end: 4 }]
+    ]) {
+        f.send({ op: 'semanticTokens', ticket, ...params });
+        const response = await f.take('semanticTokens');
+        assert.equal(response.ticket, ticket);
+        assert.deepEqual(response.data, []);
+    }
+    f.send({ op: 'semanticTokens', ticket: 15, start: 100001, end: 100007 });
+    assert.deepEqual((await f.take('semanticTokens')).data, [0, 100001, 6, 0, 0]);
+    assert.equal(
+        f.output.some(x => x.op === 'semanticTokens'),
+        false
+    );
+});
+test('structured signature help preserves UTF-16 ranges, overload and argument selection and clears empty results', async t => {
+    const f = createFixture(t);
+    f.extension(async v => {
+        v.languages.registerSignatureHelpProvider('*', {
+            provideSignatureHelp(doc, pos) {
+                if (pos.character === 0) return;
+                if (pos.character === 2) throw new Error('test signature failure');
+                const result = new v.SignatureHelp();
+                result.activeSignature = 1;
+                result.activeParameter = 0;
+                const sig = new v.SignatureInformation('sum(\u{1f34e}, y)', new v.MarkdownString('Two numbers'));
+                sig.activeParameter = 1;
+                sig.parameters.push(
+                    new v.ParameterInformation([4, 6], 'First'),
+                    new v.ParameterInformation('y', 'Second')
+                );
+                result.signatures.push(new v.SignatureInformation('sum()'), sig);
+                return result;
+            }
+        });
+    });
+    f.start(f.doc, ['signatureHelp']);
+    await f.take('ready');
+    f.send({ op: 'command', id: 'editor.action.triggerParameterHints' });
+    const request = await f.take('requestSignature');
+    assert.equal(request.path, f.doc.path);
+    assert.equal(request.version, f.doc.version);
+    assert.equal(request.offset, f.doc.head);
+    const ask = offset => f.send({ op: 'signature', offset, ticket: 42 });
+    ask(5);
+    const selected = await f.take('signature');
+    assert.equal(selected.offset, 5);
+    assert.equal(selected.ticket, 42);
+    assert.equal(selected.activeSignature, 1);
+    assert.equal(selected.signatures[1].activeParameter, 1);
+    assert.equal(selected.signatures[1].documentation, 'Two numbers');
+    assert.deepEqual(selected.signatures[1].parameters, [
+        { label: [4, 6], documentation: 'First' },
+        { label: 'y', documentation: 'Second' }
+    ]);
+    ask(0);
+    assert.deepEqual((await f.take('signature')).signatures, []);
+    ask(2);
+    assert.match((await f.take('message', e => e.level === 'error')).text, /test signature failure/);
+    assert.deepEqual((await f.take('signature')).signatures, []);
+});
 test('signature help includes the active argument documentation', async t => {
     const { start, send, fixture, take } = createFixture(t);
     fixture(
@@ -618,6 +906,7 @@ require('./extension-output.cjs')(createFixture);
 require('./extension-providers.cjs')(createFixture);
 require('./extension-tasks.cjs')(createFixture);
 require('./extension-webview.cjs')(createFixture);
+if (process.env.OXIDE_WEBVIEW_PLAYWRIGHT) require('./extension-browser.cjs')(createFixture);
 require('./extension-debug.cjs')(createFixture);
 require('./extension-chat.cjs')(createFixture);
 if (process.env.OXIDE_OSS_SOURCE) require('./extension-upstream.cjs')(createFixture);

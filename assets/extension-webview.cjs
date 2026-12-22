@@ -60,7 +60,7 @@ async function browserShell() {
     history.replaceState(null, '', '/');
     const frame = document.querySelector('iframe');
     const headers = { Authorization: 'Bearer ' + token };
-    const send = body =>
+    const transmit = body =>
         fetch('/message', {
             method: 'POST',
             headers,
@@ -73,6 +73,20 @@ async function browserShell() {
                 return value instanceof ArrayBuffer ? { __oxideBuffer: btoa(text) } : { __oxideUint8: btoa(text) };
             })
         }).catch(() => {});
+    // State and message events from one interaction must reach the host
+    // in order even when the first body takes longer to upload.
+    let pending = Promise.resolve(),
+        backlog = 0;
+    const send = body => {
+        if (backlog >= 256) return;
+        backlog++;
+        pending = pending
+            .then(() => transmit(body))
+            .catch(() => {})
+            .finally(() => {
+                backlog--;
+            });
+    };
     const decode = (_, value) => {
         if (value && typeof value.__oxideUint8 === 'string')
             return Uint8Array.from(atob(value.__oxideUint8), c => c.charCodeAt(0));
@@ -88,8 +102,13 @@ async function browserShell() {
         const packet = event.data;
         if (packet && ['message', 'state', 'link'].includes(packet.kind)) send(packet);
     });
-    addEventListener('focus', () => send({ kind: 'focus', value: true }));
-    addEventListener('blur', () => send({ kind: 'focus', value: false }));
+    // Clicking the iframe moves focus off the shell window, but the
+    // document remains active. Distinguish that from leaving the preview.
+    const focus = () =>
+        setTimeout(() => send({ kind: 'focus', value: document.hasFocus() && !document.hidden }), 0);
+    addEventListener('focus', focus);
+    addEventListener('blur', focus);
+    document.addEventListener('visibilitychange', focus);
     let loaded = false;
     const queue = [];
     frame.addEventListener('load', () => {
@@ -135,7 +154,41 @@ async function browserShell() {
 
 // Serialized into the iframe before extension code. A single acquisition
 // mirrors the webview API's default one-time access semantics.
-function webviewApi(initialState) {
+function webviewApi(initialState, themeKey, initialTheme) {
+    const classes = [
+        'vscode-light',
+        'vscode-dark',
+        'vscode-high-contrast',
+        'vscode-high-contrast-light',
+        'vscode-reduce-motion'
+    ];
+    let current = initialTheme;
+    function applyTheme(theme) {
+        const body = document.body;
+        if (!body) return;
+        const root = document.documentElement;
+        for (const key of Object.keys(current.variables)) {
+            if (!(key in theme.variables)) root.style.removeProperty(key);
+        }
+        for (const [key, value] of Object.entries(theme.variables)) root.style.setProperty(key, value);
+        root.style.colorScheme = theme.scheme;
+        body.classList.remove(...classes);
+        body.classList.add(...theme.classes);
+        body.dataset.vscodeThemeKind = theme.classes[0];
+        body.dataset.vscodeThemeId = theme.name;
+        body.dataset.vscodeThemeName = theme.name;
+        current = theme;
+    }
+    document.addEventListener('DOMContentLoaded', () => applyTheme(current), { once: true });
+    addEventListener(
+        'message',
+        event => {
+            if (event.source !== parent || event.data?.__oxideColorTheme !== themeKey) return;
+            event.stopImmediatePropagation();
+            applyTheme(event.data.theme);
+        },
+        true
+    );
     let acquired = false,
         state = initialState;
     const post = (kind, value) => parent.postMessage({ kind, value }, '*');
@@ -160,14 +213,15 @@ function webviewApi(initialState) {
             const anchor = event.target.closest?.('a[href]');
             if (!anchor || anchor.getAttribute('href').startsWith('#')) return;
             event.preventDefault();
-            if (anchor.protocol === 'command:') post('link', anchor.href);
+            if (anchor.protocol === 'command:' || (event.isTrusted && anchor.protocol === 'https:'))
+                post('link', anchor.href);
         },
         true
     );
 }
 function shellPage(nonce) {
     return (
-        '<!doctype html><meta charset="utf-8"><title>Oxide Preview</title>' +
+        '<!doctype html><meta charset="utf-8"><title>Oxide Preview</title><link rel="icon" href="data:,">' +
         '<style nonce="' +
         nonce +
         '">body{margin:0;color:#ddd;background:#121314;font:13px system-ui}' +
@@ -180,26 +234,84 @@ function shellPage(nonce) {
         ')().catch(()=>{});</script>'
     );
 }
-function render(html, options, origin, placeholder, state) {
+function themeStyle(input = {}) {
+    const kind = [1, 2, 3, 4].includes(input.kind) ? input.kind : 2;
+    const dark = kind === 2 || kind === 3;
+    const classes = [
+        ['', 'vscode-light', 'vscode-dark', 'vscode-high-contrast', 'vscode-high-contrast-light'][kind]
+    ];
+    if (kind === 4) classes.push('vscode-high-contrast');
+    if (input.motion === false) classes.push('vscode-reduce-motion');
+    const size = Number.isFinite(input.size) ? Math.round(Math.min(72, Math.max(8, input.size)) * 100) / 100 : 14;
+    const variables = {
+        '--vscode-editor-background': dark ? '#121314' : '#ffffff',
+        '--vscode-foreground': dark ? '#ccc' : '#3b3b3b',
+        '--vscode-editor-foreground': dark ? '#ccc' : '#333',
+        '--vscode-font-family': '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif',
+        '--vscode-font-size': '13px',
+        '--vscode-font-weight': '400',
+        '--vscode-button-background': '#176d91',
+        '--vscode-button-foreground': '#ffffff',
+        '--vscode-focusBorder': '#007acc',
+        '--vscode-editor-font-family': 'Consolas,Menlo,"Liberation Mono",monospace',
+        '--vscode-editor-font-size': size + 'px',
+        '--vscode-editor-font-weight': '400',
+        '--vscode-textLink-foreground': dark ? '#4ab5e0' : '#005fb8'
+    };
+    for (const [key, value] of Object.entries(input.colors || {}).slice(0, 512)) {
+        if (
+            /^[a-zA-Z][a-zA-Z0-9-]{0,80}$/.test(key) &&
+            typeof value === 'string' &&
+            /^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$/.test(value)
+        )
+            variables['--vscode-' + key] = value;
+    }
+    const name = typeof input.name === 'string' ? input.name.replace(/\p{Cc}/gu, '').slice(0, 128) : '';
+    return { classes, scheme: dark ? 'dark' : 'light', variables, name };
+}
+function render(html, options, origin, placeholder, state, theme, themeKey) {
     const script = options.enableScripts
-        ? '<script>(' + webviewApi.toString() + ')(' + jsonInScript(state) + ');</script>'
+        ? '<script>(' +
+          webviewApi.toString() +
+          ')(' +
+          [state, themeKey, theme].map(jsonInScript).join(',') +
+          ');</script>'
         : '';
+    const vars = Object.entries(theme.variables)
+        .map(([k, v]) => k + ':' + v)
+        .join(';');
     const css =
-        '<style>:root{color-scheme:dark;--vscode-editor-background:#121314;--vscode-foreground:#ccc;' +
-        '--vscode-editor-foreground:#ccc;--vscode-font-family:system-ui;--vscode-font-size:13px;' +
-        '--vscode-button-background:#176d91;--vscode-button-foreground:white;--vscode-focusBorder:#007acc;' +
-        '--vscode-editor-font-family:Consolas,monospace;--vscode-editor-font-size:14px;' +
-        '--vscode-textLink-foreground:#4ab5e0}body{color:var(--vscode-foreground);background:var(--vscode-editor-background);' +
-        'font:13px var(--vscode-font-family)}</style>';
+        '<style>:root{color-scheme:' +
+        theme.scheme +
+        ';' +
+        vars +
+        '}body{color:var(--vscode-foreground);background:var(--vscode-editor-background);' +
+        'font:var(--vscode-font-size) var(--vscode-font-family)}</style>';
     const prefix = '<meta charset="utf-8">' + script + css;
     let result = html.split(placeholder).join(origin);
     if (/<head[\s>]/i.test(result)) result = result.replace(/<head(?:\s[^>]*)?>/i, tag => tag + prefix);
     else result = '<!doctype html>' + prefix + result.replace(/^<!doctype[^>]*>/i, '');
+    const name = theme.name
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
     return result.replace(/<body\b([^>]*)>/i, (_, attributes) => {
+        const classes = theme.classes.join(' ');
         const styled = /\bclass\s*=\s*['"]/i.test(attributes)
-            ? attributes.replace(/(\bclass\s*=\s*['"])/i, '$1vscode-dark ')
-            : ' class="vscode-dark"' + attributes;
-        return '<body' + styled + ' data-vscode-theme-kind="vscode-dark">';
+            ? attributes.replace(/(\bclass\s*=\s*['"])/i, '$1' + classes + ' ')
+            : ' class="' + classes + '"' + attributes;
+        return (
+            '<body' +
+            styled +
+            ' data-vscode-theme-kind="' +
+            theme.classes[0] +
+            '" data-vscode-theme-name="' +
+            name +
+            '" data-vscode-theme-id="' +
+            name +
+            '">'
+        );
     });
 }
 function secureHeaders(response) {
@@ -212,40 +324,57 @@ function secureHeaders(response) {
     );
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
 }
-function resources(host, owner, prefix, options) {
+function resources(host, owner, prefix, options, mounts) {
     const extension = host.registry.get(owner);
     const currentRoots = () => [...host.roots, extension?.extensionPath].filter(Boolean).map(p => path.resolve(p));
-    const allowed = currentRoots();
-    const roots = options.localResourceRoots ?? allowed.map(file => Uri.file(file));
-    const local = roots
-        .filter(uri => uri?.scheme === 'file')
-        .map(uri => path.resolve(uri.fsPath))
-        .filter(p => allowed.some(root => within(root, p)));
+    const requestedRoots = Array.isArray(options.localResourceRoots)
+        ? options.localResourceRoots.filter(uri => uri?.scheme === 'file').map(uri => path.resolve(uri.fsPath))
+        : undefined;
+    function scope(file) {
+        const allowed = currentRoots();
+        return (requestedRoots ?? allowed)
+            .filter(root => within(root, file) && allowed.some(base => within(base, root)))
+            .sort((a, b) => b.length - a.length)[0];
+    }
     function asWebviewUri(uri) {
         if (uri?.scheme !== 'file') throw new Error('Only local webview resources are supported');
         const requested = path.resolve(uri.fsPath);
-        const index = local.findIndex(root => within(root, requested));
-        if (index < 0) throw new Error('Resource is outside localResourceRoots');
-        const rel = path.relative(local[index], requested).split(path.sep).join('/');
+        const root = scope(requested);
+        if (!root) throw new Error('Resource is outside localResourceRoots');
+        // Keep a stable mount for URLs produced before a provider changes
+        // options. Never interpret old URLs relative to a different root.
+        let index = mounts.indexOf(root);
+        if (index < 0) {
+            if (mounts.length >= 1024) throw new Error('Too many webview resource roots');
+            index = mounts.push(root) - 1;
+        }
+        const rel = path.relative(root, requested).split(path.sep).join('/');
         return Uri.from({
             scheme: 'oxide-webview',
             authority: prefix,
-            path: '/asset/' + prefix + '/' + index + '/' + rel,
+            path: '/asset/' + prefix + '/' + index + (rel ? '/' + rel : ''),
             query: uri.query,
             fragment: uri.fragment
         });
     }
     async function read(route) {
         const match = /^\/asset\/([a-f0-9]+)\/(\d+)\/(.*)$/.exec(route);
-        if (!match || match[1] !== prefix || !local[+match[2]]) return;
+        if (!match || match[1] !== prefix || !mounts[+match[2]]) return;
         const relative = decodeURIComponent(match[3]).replace(/^\/+/, '');
         if (relative.includes('\0') || /[\\:]/.test(relative) || relative.split('/').includes('..')) return;
-        const base = await fs.promises.realpath(local[+match[2]]);
-        const file = await fs.promises.realpath(path.resolve(base, relative));
-        const bases = await Promise.all(currentRoots().map(p => fs.promises.realpath(p)));
+        const mount = mounts[+match[2]];
+        const requested = path.resolve(mount, relative);
+        if (!within(mount, requested)) return;
+        const root = scope(requested);
+        if (!root) return;
+        const [base, file, bases] = await Promise.all([
+            fs.promises.realpath(root),
+            fs.promises.realpath(requested),
+            Promise.all(currentRoots().map(p => fs.promises.realpath(p)))
+        ]);
         if (!bases.some(root => within(root, base)) || !within(base, file)) return;
         const info = await fs.promises.stat(file);
-        if (!info.isFile() || info.size > 32 * 1024 * 1024) return;
+        if (!info.isFile() || info.size > 32 * 1024 * 1024 || scope(requested) !== root) return;
         const type = mediaTypes[path.extname(file).slice(1).toLowerCase()];
         return { file, type: type || 'application/octet-stream' };
     }
@@ -300,6 +429,15 @@ async function renderCell(entrypoint, descriptor) {
 
 module.exports = function createPreviewService(host, window, workspace, builtins, notebooks) {
     const { EventEmitter, CancellationTokenSource, Disposable } = host;
+    const updateStyles = new Set();
+    let theme = themeStyle();
+    function setTheme(input) {
+        const next = themeStyle(input);
+        if (JSON.stringify(theme) === JSON.stringify(next)) return false;
+        theme = next;
+        for (const update of updateStyles) update();
+        return true;
+    }
     const panels = new Set(),
         views = new Map(),
         serializers = new Map(),
@@ -345,7 +483,12 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             panel.onDidDispose(() => channel.opened.delete(panel));
         }
         const entrypoint = panel.webview.asWebviewUri(entry).toString();
-        const output = { id: secret(), mime: item.mime, metadata, data: Buffer.from(item.data).toString('base64') };
+        const output = {
+            id: secret(),
+            mime: item.mime,
+            metadata,
+            data: Buffer.from(item.data).toString('base64')
+        };
         panel.webview.html =
             '<!doctype html><html><head></head><body><div id="output"></div><script>(' +
             renderCell.toString() +
@@ -373,6 +516,7 @@ module.exports = function createPreviewService(host, window, workspace, builtins
         custom = new Map(),
         openViews = new Map();
     function createPanel(type, title, column, initialOptions = {}, owner = host.owner(), initialState) {
+        const themeKey = secret();
         const channel = secret(),
             prefix = secret(),
             pathToken = secret();
@@ -394,7 +538,8 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             launch,
             renderId = 0;
         const queue = [];
-        let local = resources(host, owner, prefix, options);
+        const mounts = [];
+        let local = resources(host, owner, prefix, options, mounts);
         function update() {
             changed.fire({ webviewPanel: panel });
         }
@@ -404,7 +549,7 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             if (Buffer.byteLength(data) > sizeLimit) return false;
             if (stream && !stream.destroyed) {
                 if (stream.writableLength > sizeLimit) return false;
-                stream.write(data + '\n');
+                stream.write(data.replaceAll(cspSource, origin) + '\n');
                 return true;
             }
             if (
@@ -426,8 +571,14 @@ module.exports = function createPreviewService(host, window, workspace, builtins
                     src: '/frame/' + pathToken + '/' + ++renderId
                 });
         }
+        function refreshTheme() {
+            if (!stream) return;
+            if (options.enableScripts) emit({ op: 'message', value: { __oxideColorTheme: themeKey, theme } });
+            else load();
+        }
         function dispose() {
             if (closed) return;
+            updateStyles.delete(refreshTheme);
             closed = true;
             if (timer) clearTimeout(timer);
             if (launch) clearImmediate(launch);
@@ -445,6 +596,9 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             Disposable.from(disposed, changed, incoming).dispose();
         }
         async function commandLink(value) {
+            if (typeof value === 'string' && value.startsWith('https:') && host.supports('external')) {
+                return host.runAs(owner, () => host.invoke('vscode.open', Uri.parse(value, true)));
+            }
             const allow = options.enableCommandUris;
             if (!allow || typeof value !== 'string' || !value.startsWith('command:')) return;
             const uri = Uri.parse(value, true),
@@ -475,13 +629,14 @@ module.exports = function createPreviewService(host, window, workspace, builtins
                         nonce +
                         "'; style-src 'nonce-" +
                         nonce +
-                        "'; frame-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+                        "'; frame-src 'self'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"
                 );
                 return finish(200, shellPage(nonce), 'text/html; charset=utf-8');
             }
             if (route.startsWith('/asset/') && approved && req.method === 'GET') {
-                const resource = await local.read(route);
-                if (!resource) return finish(404);
+                const policy = local;
+                const resource = await policy.read(route);
+                if (!resource || policy !== local) return finish(404);
                 // Only an opaque-origin, sandboxed preview needs CORS here.
                 if (req.headers.origin && req.headers.origin !== 'null' && req.headers.origin !== origin)
                     return finish(403);
@@ -516,7 +671,11 @@ module.exports = function createPreviewService(host, window, workspace, builtins
                         ' blob: data:; worker-src blob:; sandbox' +
                         (options.enableScripts ? ' allow-scripts' : '')
                 );
-                return finish(200, render(html, options, origin, cspSource, state), 'text/html; charset=utf-8');
+                return finish(
+                    200,
+                    render(html, options, origin, cspSource, state, theme, themeKey),
+                    'text/html; charset=utf-8'
+                );
             }
             if (
                 req.headers.authorization !== 'Bearer ' + channel ||
@@ -530,7 +689,7 @@ module.exports = function createPreviewService(host, window, workspace, builtins
                 stream = res;
                 res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
                 load();
-                while (queue.length) res.write(queue.shift() + '\n');
+                while (queue.length) res.write(queue.shift().replaceAll(cspSource, origin) + '\n');
                 visible = true;
                 active = true;
                 update();
@@ -621,7 +780,7 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             },
             set options(next) {
                 options = { ...next };
-                local = resources(host, owner, prefix, options);
+                local = resources(host, owner, prefix, options, mounts);
                 if (html) schedule();
             },
             get html() {
@@ -675,6 +834,7 @@ module.exports = function createPreviewService(host, window, workspace, builtins
             }
         };
         panels.add(panel);
+        updateStyles.add(refreshTheme);
         return panel;
     }
     function register(table, id, provider, options) {
@@ -883,5 +1043,5 @@ module.exports = function createPreviewService(host, window, workspace, builtins
         for (const panel of panels) panel.dispose();
         saved.clear();
     }
-    return { enable, palette, dispose, cellActions };
+    return { enable, palette, dispose, cellActions, setTheme };
 };

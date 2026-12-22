@@ -45,6 +45,23 @@ node tests/extension-api-inventory.cjs --missing
 
 The two language clients connect to in-memory protocol servers. A separate test uses the real Microsoft JSON language service for validation, completions, hover and formatting. The optional upstream suite transpiles seven built-in extensions into temporary workspaces and exercises Git Base, Search Result, References View, PHP Language Features, Extension Editing, IPYNB and PDF Preview. The PDF test checks HTML generation and document transport to a synthetic client. It does not evaluate browser rendering. PHP validation and notebook kernel execution remain disabled.
 
+## Optional browser integration
+
+The synthetic preview tests above need no browser. To run real rendering checks, install Playwright 1.61.1 and esbuild 0.28.1 into a disposable tool directory. The pinned checkout needs `extensions/markdown-language-features` and `extensions/pdf-preview` dependencies. These checks build only temporary copies. They use fresh browser profiles and limit test-page network requests to the fixture's approved loopback origin.
+
+~~~powershell
+$browserTools = Join-Path $scratch 'browser-tools'
+npm.cmd install --prefix $browserTools --no-save --ignore-scripts --no-audit --no-fund playwright@1.61.1 esbuild@0.28.1
+$env:OXIDE_WEBVIEW_PLAYWRIGHT = Join-Path $browserTools 'node_modules/playwright'
+$env:OXIDE_WEBVIEW_ESBUILD = Join-Path $browserTools 'node_modules/esbuild'
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $scratch 'browsers'
+node (Join-Path $env:OXIDE_WEBVIEW_PLAYWRIGHT 'cli.js') install chromium --only-shell
+node (Join-Path $env:OXIDE_WEBVIEW_PLAYWRIGHT 'cli.js') install firefox
+node --test --test-name-pattern='browser webview' tests/extension-host.cjs
+~~~
+
+Chromium runs a sample ES module with pointer, link, binary message, theme change and state restoration checks. A second test bundles Code OSS Markdown Language Features, removes its optional telemetry key to select the built-in null reporter, launches the bundled Markdown language server, opens an actual preview and verifies a changed heading. Firefox renders and zooms a one-page document with PDF Preview and PDF.js. The Chromium build used here fails to load module workers from opaque frames. The [web-platform test](https://github.com/web-platform-tests/wpt/pull/64316) documents that browser difference. Oxide retains the sandbox origin boundary.
+
 ## Reading the inventory
 
 [The checked-in report](extension-api-inventory.json) compares public runtime names and enum values with the pinned stable declaration file after enabling all [protocol features](../assets/bridge.md). The report includes a declaration digest after normalizing line endings to LF. To produce JSON use the --json argument. To measure a legacy single-document connection use --v1. The inventory excludes interfaces, overloads, proposed APIs and built-in commands. It checks class methods and static names by reflection, without instantiating each class. The counts measure discoverability only. They do not establish behavioral, visual or marketplace compatibility.

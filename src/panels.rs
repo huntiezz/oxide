@@ -18,9 +18,6 @@ pub fn toolbar(ui: &mut Ui, actions: &[Action]) -> Option<Action> {
     }
     None
 }
-fn flat(ui: &mut Ui, label: &str) -> bool {
-    ui.add(Button::new(label).frame(false)).clicked()
-}
 impl App {
     pub fn resize_windows(&self, ctx: &Context) {
         let Some(p) = ctx.pointer_hover_pos() else {
@@ -379,47 +376,6 @@ impl App {
                 ui.add_space(10.);
             }
         });
-    }
-    pub fn outline_panel(&mut self, ui: &mut Ui) {
-        self.update_outline();
-        if self.outline.is_empty() {
-            ui.indent("empty", |ui| {
-                ui.label("No symbols in this file");
-            });
-            return;
-        }
-        ScrollArea::vertical().id_salt("outline").show_rows(
-            ui,
-            24.,
-            self.outline.len(),
-            |ui, range| {
-                for j in range {
-                    let (n, kind, _label) = &self.outline[j];
-                    let is_fn = matches!(kind.as_str(), "fn" | "function" | "func" | "def");
-                    let r = *n;
-                    ui.horizontal(|ui| {
-                        ui.add_space(14.);
-                        ui.colored_label(
-                            if is_fn {
-                                Color32::from_rgb(198, 151, 229)
-                            } else {
-                                colors().orange
-                            },
-                            if is_fn {
-                                i::SYMBOL_METHOD
-                            } else {
-                                i::SYMBOL_CLASS
-                            },
-                        );
-                        if flat(ui, &self.outline[j].2) {
-                            self.remember();
-                            self.doc_mut().go(r, 0);
-                            clear_focus(ui.ctx());
-                        }
-                    });
-                }
-            },
-        );
     }
     fn settings_panel(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().id_salt("settings").show(ui, |ui| {

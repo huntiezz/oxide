@@ -90,7 +90,7 @@ impl App {
             self.trust_dialog = true;
             return;
         }
-        if self.debug.review.is_some() {
+        if self.debug.modal() {
             return;
         }
         let root = self.debug_root();
@@ -150,7 +150,13 @@ impl App {
             return;
         }
         match session::Session::new(launch, ctx) {
-            Ok(session) => {
+            Ok(mut session) => {
+                if let Some(old) = self.debug.session.as_mut()
+                    && old.launch.root == session.launch.root
+                    && old.launch.kind == session.launch.kind
+                {
+                    session.watches = std::mem::take(&mut old.watches);
+                }
                 self.debug.session = Some(session);
                 self.debug.error = None;
                 self.debug.input.clear();
@@ -259,7 +265,7 @@ impl App {
             let line = buffer.rope.line(row);
             let column = line.utf16_cu_to_char(column.min(line.len_utf16_cu()));
             if let Some(session) = self.debug.session.as_mut()
-                && let Some((source, current)) = session.location.as_mut()
+                && let Some((source, current)) = session.focused_mut().location.as_mut()
                 && *current == row
                 && cfg!(windows)
                 && source
@@ -273,7 +279,7 @@ impl App {
     }
 
     pub(crate) fn poll_debug(&mut self, ctx: &Context) {
-        if self.debug.session.is_none() && self.debug.review.is_none() {
+        if self.debug.session.is_none() && !self.debug.modal() {
             return;
         }
         if !self.trusted || !self.has_folder {

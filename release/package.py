@@ -181,7 +181,7 @@ def archive(stage, folder, output, target, archives):
             raise ValueError(f"Incorrect executable permissions: {packaged}")
     if archives:
         parent = copied / "Contents" / "Resources" if mac else copied
-        runtime.stage(target, archives[0], archives[1], parent / "runtime", True)
+        runtime.stage(target, *archives, parent / "runtime", True)
     sha = runtime.digest(path)
     path.replace(output)
     checksum = f"{sha}  {output.name}\n"
@@ -218,7 +218,7 @@ def package(host, binary, output, cache):
         archives = None
         if cache:
             archives = runtime.downloads(target, cache, offline=True)
-            runtime.stage(target, archives[0], archives[1], resources / "runtime", False)
+            runtime.stage(target, *archives, resources / "runtime", False)
 
         if mac:
             macos_app(stage, folder, version)
@@ -234,7 +234,7 @@ if __name__ == "__main__":
     parser.add_argument("host", help="Rust host triple")
     parser.add_argument("binary", type=Path)
     parser.add_argument("--output", type=Path, help="Override the local archive filename.")
-    parser.add_argument("--runtime-cache", type=Path, help="Include Node and TypeScript from pinned downloads.")
+    parser.add_argument("--runtime-cache", type=Path, help="Include the pinned language tools, Node.js and JavaScript debugger.")
     opts = parser.parse_args()
     suffix = ".tar.gz" if "-linux-" in opts.host else ".zip"
     out = opts.output or (Path("dist") / f"oxide-{opts.host}{suffix}")

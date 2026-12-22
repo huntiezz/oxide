@@ -69,11 +69,14 @@ fn controls(
                 {
                     *pending = Some(Event::Install(Box::new(next.clone())));
                 }
-                if pkg.enabled {
+                if pkg.paused && primary(ui, "Review Dependencies") {
+                    *pending = Some(Event::Dependencies(pkg.id.clone()));
+                }
+                if pkg.enabled || pkg.paused {
                     if secondary(ui, "Disable") {
                         *pending = Some(Event::Disable(Box::new(pkg.clone())));
                     }
-                } else if primary(ui, "Enable") {
+                } else if !crate::cli::profile().disabled(&pkg.id) && primary(ui, "Enable") {
                     *pending = Some(Event::Enable(Box::new(pkg.clone())));
                 }
                 if pkg.owned {
@@ -117,6 +120,15 @@ fn controls(
                 RichText::new("Extension code is paused in Restricted Mode.")
                     .color(colors().orange),
             );
+        } else if pkg.paused {
+            ui.label(
+                RichText::new(
+                    "This extension will resume when its required extensions are enabled.",
+                )
+                .color(colors().orange),
+            );
+        } else if crate::cli::profile().disabled(&pkg.id) {
+            ui.weak("This extension was disabled by the command line for this window.");
         } else if !pkg.enabled {
             ui.weak("This extension is disabled in Oxide.");
         }
@@ -374,7 +386,14 @@ fn feature_list(
         }
     }
 }
-fn dependencies(ui: &mut Ui, details: &Details, packages: &[Package], pending: &mut Option<Event>) {
+fn dependencies(
+    ui: &mut Ui,
+    source: &str,
+    details: &Details,
+    packages: &[Package],
+    busy: bool,
+    pending: &mut Option<Event>,
+) {
     for (heading, ids) in [
         ("Extension Dependencies", &details.dependencies),
         ("Extension Pack", &details.pack),
@@ -382,9 +401,23 @@ fn dependencies(ui: &mut Ui, details: &Details, packages: &[Package], pending: &
         if ids.is_empty() {
             continue;
         }
-        ui.label(RichText::new(heading).font(semibold(17.)));
+        let missing = extensions::missing_ids(ids, packages);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(heading).font(semibold(17.)));
+            if !missing.is_empty() {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if secondary(ui, &format!("Install Missing ({})", missing.len())) {
+                        *pending = Some(Event::Review(source.to_owned(), missing));
+                    }
+                });
+            }
+        });
         ui.weak("Select a package to inspect it before installing or enabling it.");
         for id in ids {
+            if !marketplace::valid_id(id) {
+                ui.weak("Invalid extension identifier");
+                continue;
+            }
             let local = packages.iter().find(|p| p.id.eq_ignore_ascii_case(id));
             ui.horizontal_wrapped(|ui| {
                 if ui.link(id).clicked() {
@@ -394,7 +427,17 @@ fn dependencies(ui: &mut Ui, details: &Details, packages: &[Package], pending: &
                     });
                 }
                 if let Some(pkg) = local {
-                    ui.weak(if pkg.enabled { "Enabled" } else { "Disabled" });
+                    if pkg.enabled {
+                        ui.weak("Enabled");
+                    } else if pkg.paused {
+                        if ui.link("Review Dependencies").clicked() {
+                            *pending = Some(Event::Dependencies(pkg.id.clone()));
+                        }
+                    } else if crate::cli::profile().disabled(&pkg.id) {
+                        ui.weak("Disabled by the command line");
+                    } else if !busy && ui.link("Enable").clicked() {
+                        *pending = Some(Event::Enable(Box::new(pkg.clone())));
+                    }
                 } else {
                     ui.weak("Open VSX");
                 }
@@ -552,9 +595,14 @@ impl App {
                                         ui.weak("A changelog is unavailable for this release.");
                                     }
                                 }
-                                Tab::Dependencies => {
-                                    dependencies(ui, data, &mgr.packages, &mut event)
-                                }
+                                Tab::Dependencies => dependencies(
+                                    ui,
+                                    entry.id(),
+                                    data,
+                                    &mgr.packages,
+                                    busy,
+                                    &mut event,
+                                ),
                                 Tab::Versions => {
                                     if let Item::Remote(p) = entry {
                                         versions(ui, p, data, local, busy, &mut event);

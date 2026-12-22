@@ -2415,6 +2415,7 @@ dependencies = [
  "ring",
  "ropey",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

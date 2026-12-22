@@ -23,6 +23,7 @@ pub(super) struct State {
     contexts_changed: bool,
     approvals: VecDeque<(Instant, Value)>,
     window: Option<(bool, bool)>,
+    pub(super) theme: Option<(u64, u32, bool)>,
     visible: Vec<PathBuf>,
     badges: HashMap<PathBuf, Badge>,
     reveal: Option<PathBuf>,
@@ -198,6 +199,14 @@ impl App {
             return;
         }
         self.release_output();
+        let theme = self.extension_theme_key();
+        if self.extensions.controls.theme != Some(theme)
+            && self
+                .extensions
+                .send(json!({"op":"colorTheme","theme":self.extension_theme()}))
+        {
+            self.extensions.controls.theme = Some(theme);
+        }
         let mgr = &mut self.extensions;
         if mgr.controls.contexts_changed {
             mgr.refresh_bindings();
@@ -387,7 +396,7 @@ impl App {
                 true
             }
             Some("range") => {
-                let Some(ix) = self.extension_doc_index(&path) else {
+                let Some((ix,right)) = self.extension_editor_target(v) else {
                     return false;
                 };
                 let d = &mut self.docs[ix];
@@ -403,12 +412,11 @@ impl App {
                 if end < start {
                     return false;
                 }
-                d.view.reveal_range(
+                d.in_group(right,|d|d.view.reveal_range(
                     d.b.rope.char_to_line(start),
                     d.b.rope.char_to_line(end),
                     v["mode"].as_u64().unwrap_or(0).min(3) as u8,
-                );
-                true
+                )).is_some()
             }
             _ => false,
         }
@@ -615,7 +623,7 @@ impl App {
         }
     }
 }
-fn escape_bidi(value: &str) -> String {
+pub(super) fn escape_bidi(value: &str) -> String {
     let mut out = String::new();
     for c in value.chars() {
         if matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{200b}'..='\u{200f}'|'\u{061c}'|'\u{feff}')

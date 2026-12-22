@@ -230,6 +230,27 @@ fn installed_typescript_completes_an_unsaved_member_and_shows_parameter_help() {
             text.contains("width: number") && text.contains("height: number")
         })
     });
+    let active = |app: &App| {
+        let sig = app.language.signature.as_ref()?.active();
+        Some(sig.label[sig.argument.clone()?].to_owned())
+    };
+    assert_eq!(active(&editor.app).as_deref(), Some("width: number"));
+    // Both events can arrive in one redraw. Completions use a different
+    // debounce timer and must not cancel the comma's signature request.
+    editor.frame(vec![Event::Text("1".into())]);
+    assert!(editor.app.language.signature.is_some());
+    editor.frame(vec![Event::Text(",".into()), Event::Text("2".into())]);
+    editor.until("second argument", |app| {
+        active(app).as_deref() == Some("height: number")
+    });
+    editor.press(Key::ArrowLeft, Modifiers::NONE);
+    editor.press(Key::ArrowLeft, Modifiers::NONE);
+    editor.until("first argument after moving left", |app| {
+        active(app).as_deref() == Some("width: number")
+    });
+    editor.press(Key::End, Modifiers::NONE);
+    assert!(editor.app.language.signature.is_none());
+    assert!(!editor.app.language.hints.is_active());
     editor.app.action(&editor.ctx, Action::Disconnect);
     for _ in 0..20 {
         editor.frame(vec![]);
@@ -250,6 +271,12 @@ fn rust_analyzer_runs_only_inside_the_trusted_project() {
     editor.app.trusted = true;
     editor.until("rust-analyzer startup", |app| {
         app.language.status.contains("rust-analyzer ready")
+    });
+    editor.frame(vec![Event::Paste(
+        "pub fn identity(n: usize) -> usize { n }".into(),
+    )]);
+    editor.until("rust-analyzer semantic highlighting", |app| {
+        app.doc().syntax.semantic_count() > 1
     });
     let external = tempfile::tempdir().unwrap();
     let path = external.path().join("other.rs");
@@ -652,4 +679,213 @@ fn language_mode_chord_and_fold_shortcuts_leave_the_buffer_unchanged() {
     );
     editor.press(Key::Escape, Modifiers::NONE);
     assert_eq!(editor.app.doc().b.text(), text);
+}
+
+fn typescript_fixture() -> Editor {
+    let mut editor = Editor::new("animation.ts");
+    let dir = editor._project.path();
+    let animation = dir.join("animation.ts");
+    fs::write(
+        &animation,
+        include_str!("../examples/aurora/src/animation.ts"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("geometry.ts"),
+        include_str!("../examples/aurora/src/geometry.ts"),
+    )
+    .unwrap();
+    fs::write(dir.join("tsconfig.json"),r#"{"compilerOptions":{"module":"ESNext","target":"ESNext","moduleResolution":"bundler","strict":true},"include":["*.ts"]}"#).unwrap();
+    *editor.app.doc_mut() = Doc::open(&animation).unwrap();
+    editor.app.trusted = true;
+    editor.app.ts_partial = Some(false);
+    editor.app.prefs.sticky_scroll = false;
+    editor.app.prefs.motion = false;
+    editor.app.start_tools(&editor.ctx);
+    editor.until("project TypeScript server", |app| {
+        app.language.supports("ts")
+    });
+    editor.frame(vec![]);
+    editor
+}
+fn move_to(editor: &mut Editor, needle: &str, col: usize) {
+    let b = &mut editor.app.doc_mut().b;
+    let at = b.rope.byte_to_char(b.text().find(needle).unwrap()) + col;
+    b.set_cursor(at, false);
+    editor.app.doc_mut().view.reveal = true;
+    editor.frame(vec![]);
+}
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn live_typescript_member_detail_verbosity_and_signature_geometry() {
+    let mut editor = typescript_fixture();
+    move_to(&mut editor, "this.frames.push", 12);
+    editor.press(Key::Space, Modifiers::COMMAND);
+    editor.until("member type detail", |app| {
+        app.suggest
+            .items
+            .first()
+            .is_some_and(|item| item.detail.len() > 10)
+    });
+    assert_eq!(editor.app.suggest.items[0].label, "Symbol");
+    editor.until("TypeScript semantic classifications", |app| {
+        app.doc().syntax.semantic_count() > 25
+    });
+    let rect = editor
+        .ctx
+        .memory(|m| m.area_rect(Id::new("completion")))
+        .unwrap();
+    assert_eq!(rect.size(), vec2(432., 230.));
+    editor.press(Key::Space, Modifiers::COMMAND);
+    assert!(editor.app.suggest.details);
+    editor.press(Key::PageDown, Modifiers::NONE);
+    assert_eq!(editor.app.suggest.selected, 11);
+    editor.press(Key::PageUp, Modifiers::NONE);
+    assert_eq!(editor.app.suggest.selected, 0);
+    editor.press(Key::Escape, Modifiers::NONE);
+    move_to(&mut editor, "interpolate(start", 4);
+    editor.app.action(&editor.ctx, Action::Hover);
+    editor.until("typed hover", |app| {
+        app.language.verbosity.is_some_and(|v| v.more)
+    });
+    editor.frame(vec![]);
+    editor.frame(vec![]);
+    let rect = editor
+        .ctx
+        .memory(|m| m.area_rect(Id::new("hover")))
+        .unwrap();
+    let pos = rect.left_bottom() + vec2(12., -19.);
+    editor.frame(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        editor.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    editor.until("expanded hover", |app| {
+        app.language.verbosity.is_some_and(|v| v.level == 1)
+    });
+    editor.press(Key::Escape, Modifiers::NONE);
+    move_to(&mut editor, "interpolate(start", 12);
+    editor.press(Key::Space, Modifiers::COMMAND | Modifiers::SHIFT);
+    editor.until("native signature", |app| app.language.signature.is_some());
+    let sig = editor.app.language.signature.as_ref().unwrap().active();
+    assert_eq!(&sig.label[sig.argument.clone().unwrap()], "a: Point");
+    assert!(sig.documentation.contains("Return the position"));
+    editor.until("symbol highlights for the local binding", |app| {
+        let doc = app.doc();
+        doc.view
+            .highlights
+            .current(doc.b.revision, doc.b.primary().head)
+            .is_some()
+    });
+    let d = editor.app.doc();
+    let marks = d
+        .view
+        .highlights
+        .current(d.b.revision, d.b.primary().head)
+        .unwrap();
+    // The start() method and the destructured local start variable share
+    // spelling. Only the local binding and its read should be highlighted.
+    assert_eq!(marks.iter().map(|m| m.row).collect::<Vec<_>>(), [26, 28]);
+    let theme = theme::current();
+    assert_ne!(
+        marks[0].background(&theme.language),
+        marks[1].background(&theme.language)
+    );
+}
+
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn live_typescript_rename_preview_cancels_then_applies_with_one_undo() {
+    let mut editor = typescript_fixture();
+    let source = editor.app.doc().b.text();
+    move_to(&mut editor, "interpolate(start", 4);
+    for apply in [false, true] {
+        editor.press(Key::F2, Modifiers::NONE);
+        assert!(editor.app.provider.modal());
+        editor.frame(vec![]);
+        editor.frame(vec![Event::Text("evaluatePoint".into())]);
+        editor.press(Key::Enter, Modifiers::COMMAND);
+        assert!(!editor.app.provider.modal());
+        editor.until("rename diff", |app| app.provider.modal());
+        assert_eq!(editor.app.doc().b.text(), source);
+        editor.press(
+            if apply { Key::Enter } else { Key::Escape },
+            Modifiers::NONE,
+        );
+        assert!(!editor.app.provider.modal());
+    }
+    assert_eq!(
+        editor.app.doc().b.text(),
+        source.replace("interpolate", "evaluatePoint")
+    );
+    editor.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(editor.app.doc().b.text(), source);
+    assert!(!editor.app.doc().b.dirty());
+}
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn live_typescript_references_and_move_refactor_do_not_write_disk() {
+    let mut editor = typescript_fixture();
+    let source = editor.app.doc().b.text();
+    move_to(&mut editor, "interpolate(start", 4);
+    editor.press(Key::F12, Modifiers::SHIFT);
+    editor.until("reference peek", |app| app.provider.modal());
+    editor.frame(vec![]);
+    let rect = editor
+        .ctx
+        .memory(|m| m.area_rect(Id::new("reference-peek")))
+        .unwrap();
+    assert!(rect.width() > 600. && rect.height() > 210.);
+    editor.press(Key::ArrowUp, Modifiers::NONE);
+    editor.press(Key::Enter, Modifiers::NONE);
+    let b = &editor.app.doc().b;
+    assert_eq!(b.selected_text(), "interpolate");
+    assert_eq!(b.row_col(b.primary().head).0, 5);
+    move_to(&mut editor, "interpolate(start", 4);
+    editor.press(Key::Period, Modifiers::COMMAND);
+    editor.until("move refactors", |app| app.provider.modal());
+    editor.frame(vec![]);
+    let rect = editor
+        .ctx
+        .memory(|m| m.area_rect(Id::new("code-actions")))
+        .unwrap();
+    assert_eq!(rect.size(), vec2(262., 111.));
+    editor.press(Key::ArrowDown, Modifiers::NONE);
+    editor.press(Key::Enter, Modifiers::NONE);
+    assert!(!editor.app.provider.modal());
+    editor.until("refactor preview", |app| app.provider.modal());
+    let new_path = editor._project.path().join("Timeline.ts");
+    assert!(!new_path.exists());
+    assert_eq!(editor.app.doc().b.text(), source);
+    editor.press(Key::Enter, Modifiers::NONE);
+    assert!(!editor.app.provider.modal());
+    assert!(!editor.app.doc().b.text().contains("class Timeline"));
+    let added = editor
+        .app
+        .docs
+        .iter()
+        .position(|doc| doc.path.as_ref() == Some(&new_path))
+        .unwrap();
+    assert!(editor.app.docs[added].b.text().contains("class Timeline"));
+    assert!(editor.app.docs[added].b.dirty());
+    editor.press(Key::Z, Modifiers::COMMAND);
+    assert!(editor.app.docs[added].b.is_empty());
+    assert_eq!(editor.app.doc().b.text(), source);
+    editor.press(Key::Y, Modifiers::COMMAND);
+    assert!(!editor.app.doc().b.text().contains("class Timeline"));
+    assert!(editor.app.docs[added].b.text().contains("class Timeline"));
+    assert!(!new_path.exists());
+    assert_eq!(
+        fs::read_to_string(editor._project.path().join("animation.ts"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        source
+    );
 }

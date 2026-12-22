@@ -7,7 +7,16 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const checkout = path.resolve(process.env.OXIDE_OSS_SOURCE);
 const ts = require(path.join(checkout, 'node_modules/typescript'));
-const features = ['tabs', 'document', 'workspaceEdits', 'editAck', 'dialogs', 'saveAs', 'decorations', 'clipboard'];
+const features = [
+    'tabs',
+    'document',
+    'workspaceEdits',
+    'editAck',
+    'dialogs',
+    'saveAs',
+    'decorations',
+    'clipboard'
+];
 
 function install(fixture, name) {
     const source = path.join(checkout, 'extensions', name);
@@ -53,6 +62,10 @@ function install(fixture, name) {
 }
 
 module.exports = createFixture => {
+    if (process.env.OXIDE_WEBVIEW_PLAYWRIGHT && process.env.OXIDE_WEBVIEW_ESBUILD) {
+        require('./extension-browser.cjs').pdf(createFixture, install, features);
+        require('./extension-browser.cjs').markdown(createFixture, features);
+    }
     test('upstream Git Base supplies comment and diff folds and exports a live extension API', async t => {
         const f = createFixture(t);
         install(f, 'git-base');
@@ -163,14 +176,16 @@ module.exports = createFixture => {
                 })
             );
             const text = '<?php\nstrlen("title");\nstrle';
-            f.start({ ...f.doc, language: 'php', text }, features);
+            f.start({ ...f.doc, language: 'php', text }, [...features, 'signatureHelp']);
             await f.take('ready');
             f.send({ op: 'complete', offset: text.length });
             assert.ok((await f.take('complete')).items.some(c => c.label === 'strlen'));
             f.send({ op: 'hover', offset: text.indexOf('strlen') + 2 });
             assert.match((await f.take('hover')).text, /strlen/);
             f.send({ op: 'signature', offset: text.indexOf('(') + 1 });
-            assert.match((await f.take('hover')).text, /strlen/);
+            const signature = await f.take('signature');
+            assert.match(signature.signatures[0].label, /strlen/);
+            assert.ok(signature.signatures[0].parameters.length > 0);
         }
     );
     test(

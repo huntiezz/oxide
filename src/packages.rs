@@ -2,6 +2,9 @@
 //! Scanning does not run code or write to either editor's profile.
 use crate::import;
 use crate::marketplace::signature::{self, EntryHashes, SignedVsix};
+#[path = "extension_dependency.rs"]
+mod dependency;
+pub(crate) use dependency::paused_by;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -34,6 +37,8 @@ pub struct Package {
     pub main: Option<PathBuf>,
     pub icon: Option<Vec<u8>>,
     pub enabled: bool,
+    /// Granted in this profile, waiting for required extensions to be available.
+    pub(crate) paused: bool,
     pub owned: bool,
     /// Signature checked at installation. Edited files are not re-attested.
     pub signed: bool,
@@ -290,6 +295,7 @@ impl Package {
             owned,
             signed,
             enabled: false,
+            paused: false,
             icon: m["icon"].as_str().and_then(|name| png(dir, name)),
             commands,
             debuggers: items(&c["debuggers"])
@@ -395,6 +401,7 @@ fn subdirs(parent: &Path) -> Vec<PathBuf> {
 }
 
 fn vscode_dirs(parent: &Path) -> Vec<PathBuf> {
+    if parent.as_os_str().is_empty(){return Vec::new();}
     let path = parent.join("extensions.json");
     if !path.exists() {
         return subdirs(parent);
@@ -416,10 +423,20 @@ fn vscode_dirs(parent: &Path) -> Vec<PathBuf> {
 
 impl Store {
     fn local() -> Result<Self> {
+        let profile = crate::cli::profile();
+        // An explicitly provided extension root must work without an OS user
+        // profile, including portable sessions and headless package checks.
+        if let Some(oxide) = profile.packages() {
+            return Ok(Self { oxide, vscode: PathBuf::new() });
+        }
         let home = directories::BaseDirs::new().ok_or("User data folder unavailable")?;
         Ok(Self {
             oxide: home.data_local_dir().join("Oxide/extensions"),
-            vscode: home.home_dir().join(".vscode/extensions"),
+            vscode: if profile.isolated() {
+                PathBuf::new()
+            } else {
+                home.home_dir().join(".vscode/extensions")
+            },
         })
     }
 
@@ -516,18 +533,44 @@ impl Store {
         fs::create_dir_all(&self.oxide).map_err(error)?;
         let staging = tempfile::tempdir_in(&self.oxide).map_err(error)?;
         let signed = archive.unpack(staging.path())?;
-        let pkg = Package::parse(staging.path(), true)?;
+        let mut pkg = Package::parse(staging.path(), true)?;
         if expected.is_some_and(|(id, version)| pkg.id != id || pkg.version != version) {
             return Err("Downloaded VSIX does not match the selected extension and version".into());
         }
         File::create_new(staging.path().join(RECEIPT))
             .and_then(|mut file| file.write_all(receipt(&pkg.id, &pkg.version, signed).as_bytes()))
             .map_err(error)?;
+        pkg.signed = signed;
         Ok((staging, pkg))
+    }
+
+    fn prepare_local(&self, path: &Path) -> Result<PreparedVsix> {
+        let (staging, package) = self.stage(path, None)?;
+        let dest = self.oxide.join(&package.id);
+        let previous = if dest.try_exists().map_err(error)? {
+            if !direct_child(&self.oxide, &dest) {
+                return Err("The existing package is not an Oxide installation.".into());
+            }
+            let old = Package::parse(&dest, true)?;
+            if old.id != package.id || !self.installed(&old) {
+                return Err("The existing package is not an Oxide installation.".into());
+            }
+            if old.version == package.version {
+                return Err(format!("{} v{} is already installed.", package.name, package.version));
+            }
+            Some(old)
+        } else {
+            None
+        };
+        Ok(PreparedVsix { staging, package, previous })
     }
 
     fn install(&self, archive: impl Archive, expected: Option<(&str, &str)>) -> Result<Package> {
         let (staging, pkg) = self.stage(archive, expected)?;
+        self.publish_install(staging, pkg)
+    }
+
+    fn publish_install(&self, staging: tempfile::TempDir, pkg: Package) -> Result<Package> {
         let dest = self.oxide.join(&pkg.id);
         if dest.try_exists().map_err(error)? {
             return Err(format!(
@@ -552,6 +595,16 @@ impl Store {
             return Err("Choose a different version of the same Oxide extension.".into());
         }
         let (stage, _) = self.stage(archive, Some((id, version)))?;
+        self.publish_update(stage, id, version, old)
+    }
+
+    fn publish_update(
+        &self,
+        stage: tempfile::TempDir,
+        id: &str,
+        version: &str,
+        old: &Package,
+    ) -> Result<Package> {
         // All moves stay on the same filesystem. Keep the prior directory and
         // its version-specific grant until the new package is in place.
         let rollback = tempfile::tempdir_in(&self.oxide).map_err(error)?;
@@ -600,6 +653,43 @@ impl Store {
         }
         self.forget(&self.state(pkg))?;
         fs::remove_dir_all(&pkg.path).map_err(error)
+    }
+}
+
+/// Keep a staged local archive across the replacement decision. The file
+/// originally selected by the user is never reopened after confirmation.
+pub(crate) struct PreparedVsix {
+    staging: tempfile::TempDir,
+    pub(crate) package: Package,
+    pub(crate) previous: Option<Package>,
+}
+
+impl PreparedVsix {
+    pub(crate) fn prepare(path: &Path) -> Result<Self> {
+        Store::local()?.prepare_local(path)
+    }
+
+    pub(crate) fn publish(self) -> Result<Package> {
+        self.publish_into(&Store::local()?)
+    }
+
+    fn publish_into(self, store: &Store) -> Result<Package> {
+        let Self { staging, package, previous } = self;
+        if !direct_child(&store.oxide, staging.path()) {
+            return Err("The extension storage directory changed during review.".into());
+        }
+        let current = Package::parse(staging.path(), true)?;
+        if current.id != package.id
+            || current.version != package.version
+            || current.signed != package.signed
+            || current.main != package.main
+        {
+            return Err("The staged VSIX changed during review.".into());
+        }
+        match previous {
+            Some(old) => store.publish_update(staging, &package.id, &package.version, &old),
+            None => store.publish_install(staging, package),
+        }
     }
 }
 
@@ -719,10 +809,18 @@ fn extract<R: Read + Seek>(
 }
 
 pub fn discover() -> Vec<Package> {
-    Store::local().map(|s| s.discover()).unwrap_or_default()
+    let mut installed=Store::local().map(|s| s.discover()).unwrap_or_default();
+    for package in &mut installed{
+        if crate::cli::profile().disabled(&package.id){package.enabled=false;}
+    }
+    dependency::apply(&mut installed);
+    installed
 }
 
 pub fn set_enabled(pkg: &Package, enabled: bool) -> Result<()> {
+    if enabled && crate::cli::profile().disabled(&pkg.id){
+        return Err("Extensions disabled by the command line stay inactive in this window.".into());
+    }
     Store::local()?.set_enabled(pkg, enabled)
 }
 
@@ -901,6 +999,45 @@ mod tests {
         assert!(store.discover().is_empty());
         store.install(&path, None).unwrap();
         assert!(!store.discover()[0].enabled);
+    }
+
+    #[test]
+    fn local_review_keeps_existing_files_until_confirmed_and_uses_the_staged_version() {
+        let (dir, store) = scratch();
+        let file = vsix(dir.path(), None);
+        let fresh = store.prepare_local(&file).unwrap();
+        assert!(fresh.previous.is_none() && store.discover().is_empty());
+        let installed = fresh.publish_into(&store).unwrap();
+        store.set_enabled(&installed, true).unwrap();
+        assert!(store.prepare_local(&file).is_err());
+        let second = archive(dir.path(), None, &MANIFEST.replace("1.0.0", "2.0.0"));
+        let pending = store.prepare_local(&second).unwrap();
+        assert_eq!(pending.previous.as_ref().unwrap().version, "1.0.0");
+        assert_eq!(pending.package.version, "2.0.0");
+        let staged = pending.staging.path().to_owned();
+        drop(pending);
+        assert!(!staged.exists());
+        let current = store.discover().pop().unwrap();
+        assert!(current.enabled && current.version == "1.0.0");
+        let approved = store.prepare_local(&second).unwrap();
+        archive(dir.path(), None, &MANIFEST.replace("1.0.0", "3.0.0"));
+        let new = approved.publish_into(&store).unwrap();
+        assert_eq!(new.version, "2.0.0");
+        assert!(!store.discover().pop().unwrap().enabled);
+    }
+
+    #[test]
+    fn local_review_rejects_stale_package_identity() {
+        let (dir, store) = scratch();
+        let file = vsix(dir.path(), None);
+        let pending = store.prepare_local(&file).unwrap();
+        fs::write(
+            pending.staging.path().join("package.json"),
+            MANIFEST.replace("1.0.0", "2.0.0"),
+        )
+        .unwrap();
+        assert!(pending.publish_into(&store).is_err());
+        assert!(store.discover().is_empty());
     }
 
     #[test]

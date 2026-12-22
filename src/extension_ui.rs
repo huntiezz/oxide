@@ -71,6 +71,8 @@ impl Item<'_> {
 enum Event {
     Select(String, bool),
     Install(Box<Listing>),
+    Review(String, Vec<String>),
+    Dependencies(String),
     Enable(Box<Package>),
     Disable(Box<Package>),
     Remove(Box<Package>),
@@ -177,7 +179,17 @@ fn row_actions(
     ui.separator();
     ui.add_enabled_ui(!busy, |ui| {
         if let Some(pkg) = local {
-            if pkg.enabled {
+            if pkg.paused {
+                menu_item(
+                    ui,
+                    "Review Dependencies",
+                    || Event::Dependencies(pkg.id.clone()),
+                    event,
+                );
+            }
+            if crate::cli::profile().disabled(&pkg.id) {
+                ui.weak("Disabled by the command line");
+            } else if pkg.enabled || pkg.paused {
                 menu_item(
                     ui,
                     "Disable",
@@ -252,6 +264,8 @@ fn row(
         Item::Remote(_) => existing,
     };
     let label = match p {
+        Item::Local(pkg) if crate::cli::profile().disabled(&pkg.id) => i::SETTINGS_GEAR,
+        Item::Local(pkg) if pkg.paused => "Review",
         Item::Local(pkg) if !pkg.enabled => "Enable",
         Item::Local(_) => i::SETTINGS_GEAR,
         Item::Remote(item) if local.is_some_and(|p| p.version == item.version) => i::SETTINGS_GEAR,
@@ -395,6 +409,7 @@ fn row(
     } else if action.clicked() && !busy {
         event = Some(match p {
             Item::Remote(item) => Event::Install(Box::new(item.clone())),
+            Item::Local(pkg) if pkg.paused => Event::Dependencies(pkg.id.clone()),
             Item::Local(pkg) => Event::Enable(Box::new(pkg.clone())),
         });
     }
@@ -422,6 +437,10 @@ fn row(
             } else if let Some(pkg) = local {
                 ui.weak(if pkg.enabled {
                     "Enabled in Oxide"
+                } else if pkg.paused {
+                    "Waiting for required extensions"
+                } else if crate::cli::profile().disabled(&pkg.id) {
+                    "Disabled by the command line"
                 } else {
                     "Disabled in Oxide"
                 });
@@ -780,10 +799,25 @@ impl App {
                 clear_focus(ctx);
             }
             Event::Install(item) => self.extensions.install_listing(ctx, *item),
+            Event::Review(source, ids) => self.extensions.review_related(source, ids),
+            Event::Dependencies(id) => {
+                self.extensions.select_entry(ctx, &id, false);
+                self.extensions.browser.tab = Tab::Dependencies;
+                self.welcome = false;
+                self.suggest = Default::default();
+                self.focus_tab = true;
+                clear_focus(ctx);
+            }
             Event::Enable(pkg) => self.extensions.decision = Some(Decision::Enable(*pkg)),
             Event::Disable(pkg) => {
-                self.reset_tools();
-                self.extensions.toggle(ctx, *pkg, false);
+                if pkg.enabled
+                    && !packages::paused_by(&self.extensions.packages, &pkg.id).is_empty()
+                {
+                    self.extensions.decision = Some(Decision::Disable(*pkg));
+                } else {
+                    self.reset_tools();
+                    self.extensions.toggle(ctx, *pkg, false);
+                }
             }
             Event::Remove(pkg) => self.extensions.decision = Some(Decision::Remove(*pkg)),
             Event::More => self.extensions.search_market(ctx, true),
@@ -801,6 +835,7 @@ impl App {
     pub fn extensions_panel(&mut self, ui: &mut Ui) {
         let mgr = &mut self.extensions;
         let mut event = input_bar(ui, mgr);
+        mgr.install_progress(ui);
         let busy = mgr.busy();
         let querying = mgr.searching();
         let remote = mgr.searched.is_some();
@@ -969,39 +1004,100 @@ impl App {
             return;
         }
         let mgr = &mut self.extensions;
+        if mgr.install_review(ctx) {
+            return;
+        }
         if let Some(decision) = &mgr.decision {
-            let (pkg,title,button,explanation) = match decision {
-                Decision::Enable(p) => (p,"Enable this extension?", "Enable","Only enable extensions you trust. Code can access files and the network with your permissions in trusted folders. This choice applies to this installation in Oxide.".to_owned()),
-                Decision::Remove(p) => (p,"Uninstall this extension?", "Uninstall","This will remove the Oxide installation. Your VS Code profile will be left untouched.".to_owned()),
-                Decision::Update(p,new)=>(p,"Replace this extension?","Update",format!("Replace the Oxide installation with version {} from Open VSX. The new version will be disabled until you enable it.",new.version))
+            let (pkg, title, button, explanation) = match decision {
+                Decision::Enable(p) => (
+                    p,
+                    "Enable this extension?",
+                    "Enable",
+                    "Only enable extensions you trust. Extension code can access files and the network with your permissions in trusted folders.".to_owned(),
+                ),
+                Decision::Disable(p) => (
+                    p,
+                    "Disable this extension?",
+                    "Disable",
+                    "This extension will stay installed. You can enable it again at any time.".to_owned(),
+                ),
+                Decision::Remove(p) => (
+                    p,
+                    "Uninstall this extension?",
+                    "Uninstall",
+                    "This will remove the Oxide installation. Your VS Code profile will be left untouched.".to_owned(),
+                ),
+                Decision::Update(p, new) => (
+                    p,
+                    "Replace this extension?",
+                    "Update",
+                    format!(
+                        "Replace the Oxide installation with version {} from Open VSX. Review and enable the new version after installation.",
+                        new.version
+                    ),
+                ),
             };
+            let enabling = matches!(decision, Decision::Enable(_));
+            let required = if enabling {
+                pkg.dependencies
+                    .iter()
+                    .filter(|id| {
+                        !mgr.packages
+                            .iter()
+                            .any(|p| p.enabled && p.id.eq_ignore_ascii_case(id))
+                    })
+                    .count()
+            } else {
+                0
+            };
+            let mut review = false;
             let mut accept = false;
             let mut cancel = false;
             let response = egui::Modal::new(Id::new("extension-decision")).show(ctx, |ui| {
-                ui.set_width(410.);
-                ui.spacing_mut().item_spacing.y = 12.;
+                ui.set_width((ctx.content_rect().width() - 56.).clamp(204., 410.));
+                ui.spacing_mut().item_spacing.y = 10.;
                 ui.label(RichText::new(title).font(semibold(18.)));
-                ui.label(format!("{}    v{}\n{}", pkg.name, pkg.version, pkg.id));
-                if matches!(decision, Decision::Enable(_)) {
+                ui.add(Label::new(format!("{}    v{}", pkg.name, pkg.version)).truncate())
+                    .on_hover_text(&pkg.name);
+                ui.add(Label::new(RichText::new(&pkg.id).size(12.).color(colors().dim)).truncate())
+                    .on_hover_text(&pkg.id);
+                if enabling {
                     let (text, color) = if pkg.signed {
                         ("Open VSX signature verified at installation.", colors().dim)
                     } else {
-                        (
-                            "Oxide has not verified a signature for this package.",
-                            colors().orange,
-                        )
+                        ("Oxide has not verified a signature for this package.", colors().orange)
                     };
                     ui.label(RichText::new(text).size(12.).color(color));
+                } else if pkg.enabled {
+                    extensions::dependency_notice(ui, &mgr.packages, &pkg.id);
                 }
-                ui.label(explanation);
-                ui.horizontal(|ui| {
-                    accept = primary(ui, button);
+                match required {
+                    0 => { ui.label(explanation); }
+                    1 => { ui.label("A required extension is missing or disabled. Enable it first."); }
+                    _ => { ui.label(format!("{required} required extensions are missing or disabled. Enable them first.")); }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if required > 0 {
+                        review = primary(ui, "Review Dependencies");
+                    } else {
+                        accept = primary(ui, button);
+                    }
                     cancel = secondary(ui, "Cancel");
                 });
             });
-            if accept {
+            if review {
+                let id = pkg.id.clone();
+                mgr.decision = None;
+                mgr.select_entry(ctx, &id, false);
+                mgr.browser.tab = extensions::Tab::Dependencies;
+                self.welcome = false;
+            } else if accept {
                 match mgr.decision.take().unwrap() {
                     Decision::Enable(p) => mgr.toggle(ctx, p, true),
+                    Decision::Disable(p) => {
+                        mgr.toggle(ctx, p, false);
+                        self.reset_tools();
+                    }
                     Decision::Update(old, new) => {
                         mgr.replace(ctx, old, *new);
                         self.reset_tools();
@@ -1014,6 +1110,8 @@ impl App {
             } else if cancel || response.should_close() {
                 mgr.decision = None;
             }
+        } else if mgr.has_message_priority() {
+            mgr.message_ui(ctx);
         } else {
             mgr.quick_ui(ctx);
         }

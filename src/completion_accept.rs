@@ -245,10 +245,10 @@ impl App {
                     self.notice("The extension could not run its completion command.");
                 }
             }
-            Some(Command::TriggerSuggest | Command::ParameterHints) => {
-                let signature = matches!(command, Some(Command::ParameterHints));
+            Some(Command::ParameterHints) => self.queue_hints(ctx, 0.),
+            Some(Command::TriggerSuggest) => {
                 let b = &self.docs[ix].b;
-                self.language.pending = Some((ix, b.revision, b.primary().head, 0., signature));
+                self.language.pending = Some((ix, b.revision, b.primary().head, 0.));
             }
             Some(Command::Server(params)) if self.trusted_file() => {
                 if let Some(path) = self.docs[ix].path.as_deref()

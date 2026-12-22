@@ -1,6 +1,8 @@
 //! Stdio transport for the Debug Adapter Protocol. Keep process creation,
 // framed I/O, backpressure, and child cleanup off the UI update thread.
 use super::config::Launch;
+#[path = "debug_node.rs"]
+mod node;
 use eframe::egui::Context;
 use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -95,16 +97,11 @@ pub(super) struct Transport {
     requests: SyncSender<Value>,
     pub events: Receiver<Event>,
     shutdown: Sender<()>,
+    endpoint: Option<std::sync::Arc<node::Endpoint>>,
+    supervisor: Option<thread::JoinHandle<()>>,
 }
 impl Transport {
     pub fn spawn(launch: &Launch, ctx: &Context) -> io::Result<Self> {
-        let (requests, queue) = mpsc::sync_channel(256);
-        let (events, input) = mpsc::sync_channel(24);
-        let (shutdown, stop) = mpsc::channel();
-        let sink = Sink {
-            events,
-            ctx: ctx.clone(),
-        };
         let mut command = Command::new(&launch.program);
         command
             .args(&launch.args)
@@ -123,7 +120,17 @@ impl Transport {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000);
         }
-        thread::Builder::new()
+        if launch.js_debug {
+            return node::spawn(command, ctx);
+        }
+        let (requests, queue) = mpsc::sync_channel(256);
+        let (events, input) = mpsc::sync_channel(24);
+        let (shutdown, stop) = mpsc::channel();
+        let sink = Sink {
+            events,
+            ctx: ctx.clone(),
+        };
+        let supervisor = thread::Builder::new()
             .name("oxide-dap".into())
             .spawn(move || {
                 if let Err(error) = supervise(command, queue, stop, &sink) {
@@ -135,7 +142,15 @@ impl Transport {
             requests,
             events: input,
             shutdown,
+            endpoint: None,
+            supervisor: Some(supervisor),
         })
+    }
+    pub fn target(&self, id: &str) -> io::Result<Self> {
+        let endpoint = self.endpoint.clone().ok_or_else(|| {
+            io::Error::other("Only a local JavaScript debugger may request a target")
+        })?;
+        node::child(endpoint, id)
     }
     pub fn send(&self, message: Value) -> Result<(), String> {
         self.requests.try_send(message).map_err(|e| {
@@ -153,6 +168,24 @@ impl Transport {
 impl Drop for Transport {
     fn drop(&mut self) {
         self.close();
+        // Normally poll() receives Closed after the adapter has been reaped.
+        // On process exit or workspace revocation the UI can go away first.
+        // Keep draining bounded output so the supervisor can disconnect, then
+        // reap the owned adapter before the Rust process terminates.
+        if let Some(worker) = self.supervisor.take() {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !worker.is_finished() && Instant::now() < deadline {
+                if matches!(
+                    self.events.recv_timeout(Duration::from_millis(8)),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                ) {
+                    break;
+                }
+            }
+            if worker.is_finished() {
+                let _ = worker.join();
+            }
+        }
     }
 }
 

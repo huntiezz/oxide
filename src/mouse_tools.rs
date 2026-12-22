@@ -1,5 +1,4 @@
 //! Pointer-driven language requests are independent of caret-based help.
-use crate::style::palette as colors;
 use super::*;
 use editor::PointerTarget;
 
@@ -13,6 +12,9 @@ struct Intent {
     sent: bool,
     text: Option<String>,
     popup: Option<Rect>,
+    verbosity: Option<lsp::Verbosity>,
+    ext: String,
+    size: f32,
 }
 
 #[derive(Default)]
@@ -37,6 +39,16 @@ impl MouseTools {
 
 impl App {
     pub fn mouse_hover(&mut self, path: &Path, row: usize, column: usize, text: &str) -> bool {
+        self.mouse_hover_with(path, row, column, text, None)
+    }
+    pub(super) fn mouse_hover_with(
+        &mut self,
+        path: &Path,
+        row: usize,
+        column: usize,
+        text: &str,
+        verbosity: Option<lsp::Verbosity>,
+    ) -> bool {
         let current = self.current();
         let doc = &self.docs[current];
         let mouse = &mut self.language.mouse;
@@ -57,6 +69,7 @@ impl App {
             && !text.trim().is_empty()
         {
             intent.text = Some(text.chars().take(16384).collect());
+            intent.verbosity = verbosity;
         }
         true
     }
@@ -64,6 +77,7 @@ impl App {
     fn pointer_definition(&mut self, ctx: &Context, target: PointerTarget) {
         clear_focus(ctx);
         self.language.pending = None;
+        self.language.dismiss_hints();
         self.language.hover = None;
         self.suggest = Default::default();
         if self.language.supports(&self.doc().ext)
@@ -97,13 +111,13 @@ impl App {
         self.update_outline();
         self.outline
             .iter()
-            .find(|(row, _, label)| *row != target.row && label == &name)
-            .map(|entry| entry.0)
+            .find(|entry| entry.line != target.row && entry.label == name)
+            .map(|entry| entry.line)
     }
 
     pub fn mouse_tools(&mut self, ctx: &Context) {
         let current = self.current();
-        let doc = self.doc();
+        let doc = &self.docs[current];
         let revision = doc.b.revision;
         let pointer = doc.view.pointer;
         let (now, pos, pressed, interrupt) = ctx.input(|i| {
@@ -162,7 +176,14 @@ impl App {
                 .popup
                 .is_some_and(|rect| pos.is_some_and(|p| rect.expand(4.).contains(p)))
         {
-            draw_popup(ctx, intent);
+            if let Some(level) = draw_popup(ctx, intent)
+                && let Some(path) = &doc.path
+                && let Some(intelligence::Client::TypeScript(client)) = &self.language.client
+            {
+                let target = intent.symbol;
+                client.hover_at(path, target.row, target.column, level);
+                mouse.request = Some((path.clone(), target.row, target.column));
+            }
             return;
         }
         if pressed {
@@ -197,6 +218,9 @@ impl App {
                 sent: false,
                 text: None,
                 popup: None,
+                verbosity: None,
+                ext: doc.ext.clone(),
+                size: self.prefs.size,
             });
         }
         let Some(intent) = mouse.intent.as_mut() else {
@@ -242,64 +266,21 @@ impl App {
     }
 }
 
-fn draw_popup(ctx: &Context, intent: &mut Intent) {
-    let Some(text) = &intent.text else {
-        return;
+fn draw_popup(ctx: &Context, intent: &mut Intent) -> Option<u8> {
+    let help = language_ui::Help::Hover {
+        text: intent.text.as_deref()?,
+        ext: &intent.ext,
+        verbosity: intent.verbosity,
     };
-    let screen = ctx.content_rect().shrink(5.);
-    let width = (screen.width() - 20.).clamp(60., 430.);
-    let rect = intent.symbol.rect;
-    let x = rect
-        .left()
-        .min(screen.right() - width - 20.)
-        .max(screen.left());
-    let above = screen.bottom() - rect.bottom() < 150. && rect.top() - screen.top() > 150.;
-    let (anchor, y, room) = if above {
-        (
-            Align2::LEFT_BOTTOM,
-            rect.top() - 2.,
-            rect.top() - screen.top(),
-        )
-    } else {
-        (
-            Align2::LEFT_TOP,
-            rect.bottom() + 2.,
-            screen.bottom() - rect.bottom(),
-        )
-    };
-    let popup = Area::new(Id::new("symbol_documentation"))
-        .pivot(anchor)
-        .fixed_pos(pos2(x, y))
-        .order(Order::Foreground)
-        .movable(false)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style())
-                .fill(colors().menu)
-                .stroke(Stroke::new(1f32, colors().input_edge))
-                .corner_radius(4)
-                .inner_margin(9)
-                .show(ui, |ui| {
-                    ui.set_width(width);
-                    ScrollArea::vertical()
-                        .id_salt((intent.doc, intent.symbol.start))
-                        .max_height((room - 22.).clamp(24., 210.))
-                        .show(ui, |ui| {
-                            let mut rows = text.lines();
-                            if let Some(signature) = rows.next() {
-                                ui.add(
-                                    Label::new(RichText::new(signature).monospace().color(colors().text))
-                                        .wrap(),
-                                );
-                            }
-                            let docs = rows.take(100).collect::<Vec<_>>().join("\n");
-                            if !docs.trim().is_empty() {
-                                ui.separator();
-                                ui.add(Label::new(docs.trim()).wrap());
-                            }
-                        });
-                });
-        });
-    intent.popup = Some(popup.response.rect);
+    let reply = language_ui::help_popup(
+        ctx,
+        Id::new("symbol_documentation"),
+        intent.symbol.rect,
+        intent.size,
+        help,
+    );
+    intent.popup = Some(reply.rect);
+    reply.verbosity
 }
 
 #[cfg(test)]

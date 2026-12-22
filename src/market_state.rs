@@ -24,6 +24,7 @@ pub struct Browser {
     pub focus_row: Option<usize>,
     pub keyboard: bool,
     pub generation: u64,
+    pub(super) reveal: Option<String>,
     deferred: Option<(String, Instant)>,
     documentation: Option<Receiver<DocumentResult>>,
 }
@@ -36,6 +37,7 @@ impl Browser {
         self.deferred.is_some()
     }
     pub(super) fn cancel(&mut self) {
+        self.reveal = None;
         self.deferred = None;
         self.collapsed = false;
         self.keyboard = false;
@@ -106,10 +108,12 @@ impl Manager {
         self.changed_query(ctx);
         if !query.local() {
             self.search_market(ctx, false);
+            self.browser.reveal = query.exact;
         }
     }
     pub fn select_entry(&mut self, ctx: &Context, id: &str, remote: bool) {
         self.browser.deferred = None;
+        self.browser.reveal = None;
         self.browser.tab = Tab::Details;
         self.browser.documentation = None;
         self.browser.remote = None;
@@ -146,7 +150,9 @@ impl Manager {
         if let Some(id) = self.selected.clone()
             && self.browser.remote.is_none()
         {
+            let tab = self.browser.tab;
             self.select_entry(ctx, &id, false);
+            self.browser.tab = tab;
         }
     }
 }

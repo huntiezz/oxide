@@ -14,6 +14,7 @@ const features = process.argv.includes('--v1')
     ? []
     : [
           'tabs',
+          'tabGroups',
           'document',
           'workspaceEdits',
           'editAck',
@@ -24,6 +25,11 @@ const features = process.argv.includes('--v1')
           'terminals',
           'terminalState',
           'statusBar',
+          'colorTheme',
+          'signatureHelp',
+          'semanticTokens',
+          'documentHighlights',
+          'messageActions',
           'taskApproval',
           'windowState',
           'fileDecorations',

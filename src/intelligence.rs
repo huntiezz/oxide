@@ -94,7 +94,7 @@ pub struct Auto {
 }
 
 impl Auto {
-    fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         matches!(self.phase, Phase::Delay(_) | Phase::Loading(_))
     }
 }
@@ -119,7 +119,9 @@ impl Client {
     dispatch!(sync(path: &Path, language: &str, text: &str));
     dispatch!(close(path: &Path));
     dispatch!(complete(path: &Path, line: usize, column: usize, revision: u64));
-    dispatch!(signature(path: &Path, line: usize, column: usize));
+    dispatch!(semantic(path: &Path, request: crate::semantic::Request));
+    dispatch!(highlights(path: &Path, request: crate::document_highlights::Request));
+    dispatch!(signature(path: &Path, line: usize, column: usize, ticket: u64));
     dispatch!(hover(path: &Path, line: usize, column: usize));
     dispatch!(definition(path: &Path, line: usize, column: usize));
     dispatch!(format(path: &Path, tab: usize, spaces: bool));
@@ -411,7 +413,7 @@ impl App {
         }
     }
 
-    pub(crate) fn queue_manual_completion(&mut self, ctx: &Context, signature: bool) {
+    pub(crate) fn queue_manual_completion(&mut self, ctx: &Context) {
         if !self.language.auto.loading() {
             return;
         }
@@ -420,13 +422,7 @@ impl App {
             return;
         }
         let at = ctx.input(|i| i.time);
-        self.language.pending = Some((
-            self.current(),
-            d.b.revision,
-            d.b.primary().head,
-            at,
-            signature,
-        ));
+        self.language.pending = Some((self.current(), d.b.revision, d.b.primary().head, at));
         ctx.request_repaint();
     }
 
@@ -530,13 +526,17 @@ impl App {
                 self.language.pending.or_else(|| {
                     let origin = self.suggest.origin?;
                     (Some(origin) == self.language.requested)
-                        .then_some((origin.0, origin.1, origin.2, now, false))
+                        .then_some((origin.0, origin.1, origin.2, now))
                 })
             } else {
                 None
             };
+            let rehint = restart && self.language.hints.is_active();
             self.reset_tools();
             self.language.pending = replay;
+            if rehint {
+                self.queue_hints(ctx, 0.);
+            }
             self.language.auto.service = service.clone();
             self.language.auto.scope = Some(self.language_root().to_owned());
             match service {
@@ -610,21 +610,22 @@ impl App {
             return;
         }
         let ch = d.b.rope.char(h - 1);
-        let signature = matches!(ch, '(' | ',');
-        if !signature
-            && !matches!(ch, '.' | ':' | '_' | '$' | '<' | '"' | '#')
-            && !ch.is_alphanumeric()
-        {
+        if matches!(ch, '(' | ',') {
+            self.queue_hints(ctx, 0.045);
             return;
         }
-        self.language.pending = Some((self.current(), d.b.revision, h, now + 0.065, signature));
+        if !matches!(ch, '.' | ':' | '_' | '$' | '<' | '"' | '#') && !ch.is_alphanumeric() {
+            return;
+        }
+        self.language.pending = Some((self.current(), d.b.revision, h, now + 0.065));
         ctx.request_repaint_after(Duration::from_millis(67));
     }
     pub fn autocomplete(&mut self, ctx: &Context) {
+        self.update_hints(ctx);
         if self.language.auto.loading() {
             return;
         }
-        let Some((ix, revision, head, at, signature)) = self.language.pending else {
+        let Some((ix, revision, head, at)) = self.language.pending else {
             return;
         };
         let now = ctx.input(|i| i.time);
@@ -644,9 +645,7 @@ impl App {
         let Some(path) = d.path.clone() else { return };
         let (r, c) = d.b.row_col(head);
         self.sync_language(ctx, true);
-        if self.extension_provider(if signature { "signature" } else { "complete" }, head)
-            && !signature
-        {
+        if self.extension_provider("complete", head) {
             self.suggest.origin = Some((ix, revision, head));
         }
         if !self.language.supports(&self.doc().ext) {
@@ -655,14 +654,10 @@ impl App {
         let Some(client) = &mut self.language.client else {
             return;
         };
-        if signature {
-            client.signature(&path, r, c)
-        } else {
-            self.suggest.origin = Some((ix, revision, head));
-            self.language.requested = self.suggest.origin;
-            self.language.waiting = Some(Instant::now());
-            client.complete(&path, r, c, revision);
-        }
+        self.suggest.origin = Some((ix, revision, head));
+        self.language.requested = self.suggest.origin;
+        self.language.waiting = Some(Instant::now());
+        client.complete(&path, r, c, revision);
     }
 }
 

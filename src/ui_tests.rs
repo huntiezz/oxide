@@ -562,3 +562,151 @@ fn keyboard_breadcrumb_picker_filters_files_and_navigates_without_typing_in_code
     assert!(!r.app.docs.iter().any(Doc::dirty));
     assert!(!Popup::is_any_open(&r.ctx));
 }
+
+#[test]
+fn docked_panel_retains_empty_height_maximization_and_editor_focus() {
+    let mut r = Runner::new();
+    r.app.action(&r.ctx, Action::Problems);
+    for _ in 0..5 { r.frame(vec![]); }
+    let body = |r:&Runner| r.ctx.read_response(Id::new("problem-list")).expect("docked problems view").rect;
+    let initial=body(&r);
+    assert!((200.0..236.0).contains(&initial.height()),"{initial:?}");
+    r.app.action(&r.ctx,Action::PanelSize);
+    r.frame(vec![]);r.frame(vec![]);
+    assert!(body(&r).height() > initial.height()*2.);
+    r.app.action(&r.ctx,Action::PanelSize);
+    r.frame(vec![]);r.frame(vec![]);
+    assert!((body(&r).height()-initial.height()).abs()<1.1);
+    r.app.action(&r.ctx,Action::TogglePanel);
+    r.send(text("ok"));
+    assert!(!r.app.terminal_open);
+    assert_eq!(r.app.doc().b.text(),"ok");
+}
+
+#[test]
+fn problems_keyboard_search_reveal_and_escape_do_not_edit_the_file() {
+    let mut r=Runner::new();
+    r.send(Event::Paste("alpha\nbeta\ngamma\n".into()));
+    let file=r.app.doc().path.clone().unwrap();
+    let marker=|line,source:&str| lsp::Diagnostic {
+        source:source.into(),line,column:1,end_line:line,end_column:2,
+        severity:2,message:format!("A warning from {}",source),
+    };
+    r.app.language.diags.insert(file,vec![marker(0,"preview"),marker(1,"rust"),marker(2,"rust")]);
+    r.app.action(&r.ctx,Action::Problems);
+    r.frame(vec![]);r.frame(vec![]);
+    r.send(cmd(Key::F));
+    assert!(r.ctx.memory(|m|m.has_focus(Id::new("problem-list-filter"))));
+    r.send(text("@source:rust"));
+    r.send(key(Key::Enter,Modifiers::NONE));
+    assert!(r.ctx.memory(|m|m.has_focus(Id::new("problem-list"))));
+    r.send(key(Key::ArrowDown,Modifiers::NONE));
+    assert!(r.ctx.memory(|m|m.has_focus(Id::new("problem-list"))),"arrow keys must stay within the list");
+    assert_eq!(r.app.language.diags.values().map(Vec::len).sum::<usize>(),3);
+    r.send(key(Key::Enter,Modifiers::NONE));
+    let b=&r.app.doc().b;
+    assert_eq!(b.row_col(b.primary().head),(2,1));
+    assert_eq!(b.text(),"alpha\nbeta\ngamma\n");
+    assert!(!r.app.find.visible);
+}
+
+
+#[test]
+fn shared_groups_have_independent_views_with_one_history() {
+    let mut r=Runner::new();
+    r.send(text("alpha beta"));
+    r.app.doc_mut().go(0,6);
+    r.send(cmd(Key::Backslash));
+    assert_eq!(r.app.second,Some(r.app.active));
+    assert_eq!(r.app.docs.len(),1);
+    let right=r.app.doc().view.code.expect("right editor on screen");
+    r.app.doc_mut().go(0,0);
+    r.send(text("a "));
+    assert_eq!(r.app.doc().b.text(),"a alpha beta");
+    assert_eq!(r.app.doc().b.primary().head,2);
+    r.send(cmd(Key::Num1));
+    let left=r.app.doc().view.code.expect("left editor on screen");
+    assert!(left.right()<right.left());
+    assert_eq!(r.app.doc().b.primary().head,8);
+    r.send(cmd(Key::Z));
+    assert_eq!(r.app.doc().b.text(),"alpha beta");
+    assert_eq!(r.app.doc().b.primary().head,6);
+    r.send(cmd(Key::Num2));
+    assert_eq!(r.app.doc().b.primary().head,0);
+    r.app.action(&r.ctx,Action::Redo);
+    assert_eq!(r.app.doc().b.text(),"a alpha beta");
+    assert_eq!(r.app.doc().b.primary().head,2);
+    // The dirty file is still in the first group, so this needs no prompt.
+    r.send(cmd(Key::W));
+    assert!(r.app.second.is_none());
+    assert_eq!(r.app.doc().b.primary().head,8);
+    assert!(r.app.doc().dirty());
+    r.send(cmd(Key::S));
+    assert_eq!(fs::read_to_string(r._dir.path().join("sample.rs")).unwrap(),"a alpha beta");
+}
+
+#[test]
+fn shared_groups_track_tabs_and_close_the_correct_document() {
+    let mut r=Runner::new();
+    let extra=r._dir.path().join("two.rs");
+    fs::write(&extra,"fn two() {}\n").unwrap();
+    r.app.open_file_beside(extra.clone());
+    r.frame(vec![]);
+    assert_eq!(r.app.current(),1);
+    assert_eq!(r.app.active,0);
+    assert_eq!(r.app.docs.len(),2);
+    assert!(!r.app.docs[0].contains_group(true));
+    assert!(!r.app.docs[1].contains_group(false));
+    r.send(cmd(Key::N));
+    assert_eq!(r.app.current(),2);
+    r.send(cmd(Key::Tab));
+    assert_eq!(r.app.current(),1);
+    r.send(cmd(Key::W));
+    assert_eq!(r.app.current(),1);
+    assert_eq!(r.app.active,0);
+    assert!(r.app.doc().path.is_none());
+    r.send(cmd(Key::Num1));
+    r.send(cmd(Key::W));
+    assert!(r.app.second.is_none());
+    assert_eq!(r.app.docs.len(),1);
+    assert!(r.app.doc().path.is_none());
+    assert!(r.app.doc().contains_group(false));
+    r.app.action(&r.ctx,Action::SplitDown);
+    r.frame(vec![]);
+    let bottom=r.app.doc().view.code.unwrap();
+    r.send(cmd(Key::Num1));
+    let top=r.app.doc().view.code.unwrap();
+    assert!(top.bottom()<bottom.top());
+    r.app.action(&r.ctx,Action::JoinGroups);
+    assert!(r.app.second.is_none());
+}
+
+#[test]
+fn symbol_picker_preserves_selection_on_cancel_and_opens_to_the_side(){
+    let mut r=Runner::new();
+    let source=(0..160).map(|i|format!("fn alpha{i}() {{}}\n")).collect::<String>();
+    r.send(Event::Paste(source.clone()));
+    r.app.doc_mut().go(0,1);
+    r.frame(vec![]);
+    let original=r.app.doc().view.navigation_scroll();
+    let cursor=r.app.doc().b.primary();
+    r.app.action(&r.ctx,Action::Symbol);
+    r.frame(vec![]);
+    r.send(text("alpha143"));
+    assert!(r.app.palette.is_some());
+    assert!(r.app.doc().view.navigation_scroll().y>original.y+100.);
+    r.send(key(Key::Escape,Modifiers::NONE));
+    assert_eq!(r.app.doc().view.navigation_scroll(),original);
+    assert_eq!(r.app.doc().b.primary(),cursor);
+    r.send(cmd(Key::P));
+    r.send(text("@alpha143"));
+    r.send(cmd(Key::Enter));
+    assert!(r.app.palette.is_none());
+    assert!(r.app.focus_right);
+    let b=&r.app.doc().b;
+    assert_eq!(b.row_col(b.primary().head),(143,3));
+    r.send(cmd(Key::Num1));
+    assert_eq!(r.app.doc().b.primary(),cursor);
+    assert_eq!(r.app.doc().b.text(),source);
+}
+

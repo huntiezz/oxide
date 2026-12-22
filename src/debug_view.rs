@@ -138,6 +138,17 @@ fn preview(ui: &mut Ui, launch: &config::Launch) {
     ui.label(
         "The debugger runs with your permissions. Check the program and arguments before starting.",
     );
+    if launch.js_debug {
+        ui.weak("This debugger uses a private local connection. Child targets remain part of the reviewed launch.");
+        if launch.arguments["program"].as_str().is_some_and(|p| {
+            matches!(
+                Path::new(p).extension().and_then(|e| e.to_str()),
+                Some("ts" | "cts" | "mts")
+            )
+        }) {
+            ui.weak("Node.js runs erasable TypeScript directly. For a build step, use compiled output and source maps.");
+        }
+    }
     if launch.console_changed {
         ui.label(
             RichText::new(
@@ -146,8 +157,12 @@ fn preview(ui: &mut Ui, launch: &config::Launch) {
             .color(colors().orange),
         );
     }
+    // Reserve the scroll viewport on the modal's sizing pass. Otherwise the
+    // footer moves between layout passes while an Area grows to fit it.
+    let height = (ui.ctx().content_rect().height() - 270.).clamp(110., 430.);
     ScrollArea::vertical()
-        .max_height((ui.ctx().content_rect().height() - 270.).clamp(110., 430.))
+        .min_scrolled_height(height)
+        .max_height(height)
         .show(ui, |ui| {
             let mut field = |label: &str, value: String| {
                 ui.label(RichText::new(label).font(semibold(12.)).color(colors().dim));
@@ -178,6 +193,64 @@ fn preview(ui: &mut Ui, launch: &config::Launch) {
 
 impl App {
     pub(super) fn debug_overlay(&mut self, ctx: &Context) {
+        if let Some(edit) = self.debug.edit.as_mut() {
+            let mut save = false;
+            let mut cancel = false;
+            let response = egui::Modal::new(Id::new("breakpoint-review")).show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 70.).clamp(225., 395.));
+                ui.spacing_mut().item_spacing = vec2(8., 7.);
+                ui.label(RichText::new("Edit Breakpoint").font(semibold(17.)));
+                ui.label(
+                    RichText::new(format!("{} · Line {}", name(&edit.path), edit.row + 1))
+                        .color(colors().dim),
+                );
+                ui.separator();
+                for (title, hint, field) in [
+                    (
+                        "Expression",
+                        "Break when this expression is true",
+                        &mut edit.rule.condition,
+                    ),
+                    (
+                        "Hit Count",
+                        "Break after a number of hits",
+                        &mut edit.rule.hits,
+                    ),
+                    (
+                        "Log Message",
+                        "Log text and {expressions} without pausing",
+                        &mut edit.rule.log,
+                    ),
+                ] {
+                    ui.label(RichText::new(title).font(semibold(12.)));
+                    ui.add(
+                        TextEdit::singleline(field)
+                            .hint_text(hint)
+                            .desired_width(ui.available_width())
+                            .char_limit(4096),
+                    );
+                }
+                ui.weak("Leave all fields empty for a regular breakpoint.");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    save = action_button(ui, "Save", true).clicked();
+                    cancel = action_button(ui, "Cancel", false).clicked();
+                });
+            });
+            if save {
+                let edit = self.debug.edit.take().unwrap();
+                if let Some(markers) = self.debug.breakpoints.get_mut(&edit.path)
+                    && let Some(point) = Arc::make_mut(markers).get_mut(&edit.row)
+                {
+                    point.rule = edit.rule;
+                    point.reset();
+                    self.debug.sync(&edit.path);
+                }
+            } else if cancel || response.should_close() {
+                self.debug.edit = None;
+            }
+            return;
+        }
         if let Some(launch) = self.debug.review.as_ref() {
             let mut start = false;
             let mut cancel = false;
@@ -208,7 +281,7 @@ impl App {
             return;
         }
         if let Some(session) = self.debug.session.as_ref().filter(|s| s.active()) {
-            let phase = session.phase;
+            let phase = session.focused().phase;
             let pos = pos2(
                 ctx.content_rect().center().x - 98.,
                 if self.zen { 6. } else { 37. },
@@ -325,7 +398,7 @@ fn variable_row(
         });
         return;
     }
-    let is_scope = path.is_empty();
+    let is_scope = path.is_empty() && item.value.is_empty();
     let title = if is_scope {
         RichText::new(&summary).font(semibold(12.))
     } else {
@@ -380,6 +453,80 @@ fn inspector(ui: &mut Ui, session: &mut Session) {
                 });
             }
         });
+    ui.separator();
+    let mut remove = None;
+    CollapsingHeader::new(RichText::new("Watch").font(semibold(12.)))
+        .id_salt("debug-watch")
+        .default_open(true)
+        .show(ui, |ui| {
+            let mut submit = false;
+            ui.horizontal(|ui| {
+                let id = ui.make_persistent_id("add-watch");
+                let enter = ui.memory(|m| m.has_focus(id))
+                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                ui.add(
+                    TextEdit::singleline(&mut session.watch_input)
+                        .id(id)
+                        .char_limit(2048)
+                        .font(FontId::monospace(12.))
+                        .hint_text("Expression")
+                        .desired_width((ui.available_width() - 30.).max(40.)),
+                );
+                submit = btn(ui, i::ADD, "Add Expression") || enter;
+            });
+            if submit && !session.watch_input.trim().is_empty() {
+                let expression = std::mem::take(&mut session.watch_input);
+                if let Err(message) = session.add_watch(&expression) {
+                    session.console.add(Channel::Error, &message);
+                }
+            }
+            for (index, watch) in session.watches.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2((ui.available_width() - 28.).max(24.), 18.),
+                            Layout::top_down(Align::Min),
+                            |ui| match &watch.result {
+                                Some(Ok(item)) => {
+                                    variable_row(ui, session, item, &mut vec![], &mut variables)
+                                }
+                                Some(Err(message)) => {
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(format!(
+                                                "{} = unavailable",
+                                                watch.expression
+                                            ))
+                                            .monospace()
+                                            .color(colors().red),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(message);
+                                }
+                                None => {
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(&watch.expression)
+                                                .monospace()
+                                                .color(colors().dim),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text("Evaluated when the debugger pauses");
+                                }
+                            },
+                        );
+                        if btn(ui, i::CLOSE, "Remove Expression") {
+                            remove = Some(index);
+                        }
+                    });
+                });
+            }
+        });
+    if let Some(index) = remove {
+        session.watches.remove(index);
+    }
     for (reference, next) in variables {
         if let Err(message) = session.expand(reference, next) {
             session.console.add(Channel::Error, &message);
@@ -532,6 +679,43 @@ impl App {
                 }
                 if let Some(session) = self.debug.session.as_mut() {
                     ui.add_space(4.);
+                    if session.targets.len() > 1
+                        || session
+                            .targets
+                            .iter()
+                            .any(|child| !child.targets.is_empty())
+                    {
+                        let mut targets = Vec::new();
+                        session.target_list(&mut targets);
+                        let mut chosen = None;
+                        ComboBox::from_id_salt("debug-target")
+                            .width(ui.available_width())
+                            .selected_text(&session.focused().launch.name)
+                            .show_ui(ui, |ui| {
+                                let active = session.focused().target_id();
+                                for (id, name, phase) in targets {
+                                    if ui
+                                        .selectable_label(
+                                            Some(id) == active,
+                                            format!("{name} · {phase:?}"),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some(id.to_owned());
+                                    }
+                                }
+                            });
+                        if let Some(id) = chosen
+                            && session.select_target(&id)
+                        {
+                            session.navigation = session
+                                .focused()
+                                .location
+                                .clone()
+                                .map(|(path, row)| (path, row, 0));
+                        }
+                    }
+                    let session = session.focused_mut();
                     let state = if session.reason.is_empty() {
                         session.label().to_owned()
                     } else {
@@ -566,7 +750,9 @@ impl App {
         let mut remove = None;
         let mut toggle = None;
         let mut navigate = None;
+        let mut edit = None;
         let mut clear = false;
+        let editable = self.trusted && self.has_folder;
         CollapsingHeader::new(RichText::new("Breakpoints").font(semibold(12.)))
             .id_salt("debug-breakpoints")
             .default_open(true)
@@ -585,7 +771,16 @@ impl App {
                             }
                             let (dot, _) = ui.allocate_exact_size(vec2(12., 18.), Sense::hover());
                             if point.enabled && point.verified {
-                                ui.painter().circle_filled(dot.center(), 4.5, colors().red);
+                                let color = if !point.rule.log.is_empty() {
+                                    colors().orange
+                                } else if !point.rule.condition.is_empty()
+                                    || !point.rule.hits.is_empty()
+                                {
+                                    colors().link
+                                } else {
+                                    colors().red
+                                };
+                                ui.painter().circle_filled(dot.center(), 4.5, color);
                             } else {
                                 ui.painter().circle_stroke(
                                     dot.center(),
@@ -597,7 +792,8 @@ impl App {
                                 .message
                                 .clone()
                                 .unwrap_or_else(|| path.display().to_string());
-                            let width = (ui.available_width() - 28.).max(28.);
+                            let width =
+                                (ui.available_width() - if editable { 55. } else { 28. }).max(28.);
                             ui.allocate_ui(vec2(width, 21.), |ui| {
                                 if interactive_label(ui, &name(path), &(row + 1).to_string(), false)
                                     .on_hover_text(tooltip)
@@ -606,6 +802,13 @@ impl App {
                                     navigate = Some((path.clone(), row));
                                 }
                             });
+                            if editable && btn(ui, i::EDIT, "Edit Breakpoint") {
+                                edit = Some(EditPoint {
+                                    path: path.clone(),
+                                    row,
+                                    rule: point.rule.clone(),
+                                });
+                            }
                             if btn(ui, i::CLOSE, "Remove Breakpoint") {
                                 remove = Some((path.clone(), row));
                             }
@@ -613,6 +816,9 @@ impl App {
                     }
                 }
             });
+        if let Some(edit) = edit {
+            self.debug.edit = Some(edit);
+        }
         if let Some((path, row)) = toggle {
             if let Some(lines) = self.debug.breakpoints.get_mut(&path)
                 && let Some(point) = Arc::make_mut(lines).get_mut(&row)
@@ -663,7 +869,7 @@ impl State {
         let enabled = self
             .session
             .as_ref()
-            .is_some_and(|s| matches!(s.phase, Phase::Running | Phase::Paused));
+            .is_some_and(|s| matches!(s.focused().phase, Phase::Running | Phase::Paused));
         let id = ui.make_persistent_id("debugger-repl");
         let focused = enabled && ui.memory(|m| m.has_focus(id));
         if focused {
@@ -676,7 +882,7 @@ impl State {
         let enter = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         ui.horizontal(|ui| {
             ui.label(RichText::new("›").size(17.).color(colors().link));
-            let placeholder = match self.session.as_ref().map(|s| s.phase) {
+            let placeholder = match self.session.as_ref().map(|s| s.focused().phase) {
                 Some(Phase::Finished) => "Debug session ended.",
                 Some(Phase::Starting) => "Starting debugger…",
                 Some(Phase::Stopping) => "Stopping debugger…",

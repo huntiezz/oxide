@@ -113,6 +113,7 @@ pub(crate) struct Compiled {
     pub syntax: Theme,
     pub code: CodeColors,
     pub language: LanguageColors,
+    pub semantic: Option<crate::semantic::Rules>,
 }
 /// These surfaces have independent color tokens in VS Code themes.
 /// Keep them in the compiled theme to avoid lookups while drawing rows.
@@ -133,6 +134,9 @@ pub(crate) struct LanguageColors {
     pub selected_icon: Option<Color32>,
     pub outline: Color32,
     pub highlight: Color32,
+    pub symbol_background: [Color32; 3],
+    pub symbol_marker: [Color32; 3],
+    pub symbol_mini: Color32,
     pub peek_bg: Color32,
     pub peek_title: Color32,
     pub peek_border: Color32,
@@ -253,7 +257,8 @@ fn readable(bg: Color32, fg: Color32) -> Color32 {
 #[derive(Default)]
 struct Data {
     colors: HashMap<String, Color32>,
-    semantic: HashMap<String, Color32>,
+    semantic: HashMap<String, crate::semantic::Patch>,
+    semantic_enabled: Option<bool>,
     scopes: Vec<ThemeItem>,
 }
 
@@ -666,6 +671,33 @@ impl Data {
                 list_bg,
                 get("editorSuggestWidget.highlightForeground", p.link),
             ),
+            symbol_background: [
+                get("editor.wordHighlightTextBackground", p.word_highlight),
+                p.word_highlight,
+                get(
+                    "editor.wordHighlightStrongBackground",
+                    if p.dark {
+                        Color32::from_rgba_unmultiplied(0, 73, 114, 184)
+                    } else {
+                        Color32::from_rgba_unmultiplied(14, 99, 156, 64)
+                    },
+                ),
+            ],
+            symbol_marker: [
+                get(
+                    "editorOverviewRuler.wordHighlightTextForeground",
+                    p.selection_highlight,
+                ),
+                get(
+                    "editorOverviewRuler.wordHighlightForeground",
+                    Color32::from_rgba_unmultiplied(160, 160, 160, 204),
+                ),
+                get(
+                    "editorOverviewRuler.wordHighlightStrongForeground",
+                    Color32::from_rgba_unmultiplied(192, 160, 192, 204),
+                ),
+            ],
+            symbol_mini: get("minimap.selectionOccurrenceHighlight", p.word_highlight),
             peek_bg,
             peek_title: get("peekViewTitle.background", p.current_line),
             peek_border: get("peekView.border", border),
@@ -700,25 +732,27 @@ impl Data {
         // keeps the first equal-scoring selector instead.
         self.scopes.reverse();
         syntax.scopes = self.scopes;
+        let scope_color = |scopes: &[&str]| {
+            scopes.iter().find_map(|name| {
+                let scope = syntect::parsing::Scope::new(name).ok()?;
+                syntax
+                    .scopes
+                    .iter()
+                    .filter_map(|item| {
+                        Some((item.scope.does_match(&[scope])?, item.style.foreground?))
+                    })
+                    .rev()
+                    .max_by_key(|(score, _)| *score)
+                    .map(|(_, c)| colors.bg.blend(ui_color(c)))
+            })
+        };
         let value = |semantic: &str, scopes: &[&str]| {
             self.semantic
                 .get(semantic)
-                .copied()
-                .or_else(|| {
-                    scopes.iter().find_map(|name| {
-                        let scope = syntect::parsing::Scope::new(name).ok()?;
-                        syntax
-                            .scopes
-                            .iter()
-                            .filter_map(|item| {
-                                Some((item.scope.does_match(&[scope])?, item.style.foreground?))
-                            })
-                            .rev()
-                            .max_by_key(|(score, _)| *score)
-                            .map(|(_, c)| ui_color(c))
-                    })
-                })
-                .map_or(fg, |c| colors.bg.blend(c))
+                .and_then(|style| style.color)
+                .map(|c| colors.bg.blend(c))
+                .or_else(|| scope_color(scopes))
+                .unwrap_or(fg)
         };
         let brackets: Vec<_> = (1..=6)
             .filter_map(|n| {
@@ -771,7 +805,12 @@ impl Data {
             string: value("string", &["string"]),
             brackets,
         };
+        let semantic = self
+            .semantic_enabled
+            .unwrap_or(!self.semantic.is_empty())
+            .then(|| crate::semantic::Rules::new(self.semantic, colors.bg, scope_color));
         Some(Arc::new(Compiled {
+            semantic,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             colors,
             syntax,
@@ -945,17 +984,27 @@ fn compile(
             }
             _ => {}
         }
-        if obj["semanticHighlighting"] == false {
-            data.semantic.clear();
-        } else if let Some(overrides) = obj["semanticTokenColors"].as_object() {
+        if let Some(enabled) = obj["semanticHighlighting"].as_bool() {
+            data.semantic_enabled = Some(enabled);
+            if !enabled {
+                data.semantic.clear();
+            }
+        }
+        if data.semantic_enabled != Some(false)
+            && let Some(overrides) = obj["semanticTokenColors"].as_object()
+        {
             for (name, value) in overrides {
-                if let Some(c) = value
+                if name.len() > 256 || data.semantic.len() >= 1024 {
+                    continue;
+                }
+                let color = value
                     .as_str()
                     .or_else(|| value["foreground"].as_str())
-                    .and_then(hex)
-                {
-                    data.semantic.insert(name.clone(), c);
-                }
+                    .and_then(hex);
+                data.semantic.insert(
+                    name.clone(),
+                    crate::semantic::Patch::from_theme(value, color),
+                );
             }
         }
     }
@@ -1222,6 +1271,14 @@ impl App {
             }
             Outcome::Settings => self.action(ctx, crate::Action::Settings),
             _ => {}
+        }
+    }
+    pub(super) fn extension_theme_kind(&self) -> u8 {
+        match self.themes.entry(self.themes.selected).kind {
+            Kind::Light => 1,
+            Kind::Dark => 2,
+            Kind::ContrastDark => 3,
+            Kind::ContrastLight => 4,
         }
     }
     pub(super) fn theme_name(&self) -> &str {

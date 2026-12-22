@@ -37,6 +37,9 @@ impl From<&Target> for Node {
 }
 
 impl Index {
+    pub(super) fn current_symbols(&self,revision:u64)->Option<&[Target]>{
+        (self.revision == Some(revision) && !self.entries.is_empty()).then_some(self.entries.as_slice())
+    }
     pub(super) fn pending(&self,id:u64)->bool{self.pending.is_some_and(|(key,_)|key==id)}
     pub(super) fn answer(&mut self,id:u64,path:&Path,source:Option<&Path>,revision:u64,result:ProviderResult){
         if !self.pending(id){return;}
@@ -116,7 +119,7 @@ fn nodes(doc:&mut Doc)->Vec<Node>{
     source.fallback=Some(Fallback{revision:doc.b.revision,line:point.0,headers,labels:labels.clone()});
     labels
 }
-fn glyph(kind:u32)->(&'static str,Color32){
+pub(super) fn glyph(kind:u32)->(&'static str,Color32){
     let completion_kind=match kind {
         2..=4=>9,5=>7,6=>2,7=>10,8=>5,9=>4,10=>13,11=>8,12=>3,13=>6,14=>21,22=>20,23=>22,24=>23,25=>24,26=>25,_=>1,
     };
@@ -124,7 +127,7 @@ fn glyph(kind:u32)->(&'static str,Color32){
 }
 
 impl App {
-    fn update_breadcrumbs(&mut self,ctx:&Context,ix:usize){
+    pub(super) fn update_breadcrumbs(&mut self,ctx:&Context,ix:usize){
         let doc=&self.docs[ix];
         let Some(path)=&doc.path else{return;};
         let version=doc.b.revision;
@@ -396,7 +399,7 @@ mod tests {
     fn target(path:&Path,label:&str,start:Point,end:Point)->Target{
         Target{
             path:path.into(),line:start.0,column:start.1,end_line:start.0,end_column:start.1+1,
-            label:label.into(),kind:5,scope:Some((start,end))
+            label:label.into(),kind:5,scope:Some((start,end)),tree_depth:None
         }
     }
 

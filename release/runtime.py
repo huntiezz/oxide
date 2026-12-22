@@ -23,6 +23,8 @@ import tempfile
 import urllib.request
 import zipfile
 
+import debugger
+
 
 NODE = "24.24.0"
 RELEASE = f"https://nodejs.org/dist/v{NODE}"
@@ -97,7 +99,7 @@ def downloads(target, cache, offline):
     node = acquire(url, "sha256", SHA256[target], cache, offline)
     ts_hash = base64.b64decode(TS_SRI[len("sha512-"):], validate=True).hex()
     ts = acquire(TS_URL, "sha512", ts_hash, cache, offline)
-    return node, ts
+    return node, ts, debugger.download(cache, offline)
 
 
 def member_path(name, prefix):
@@ -247,7 +249,7 @@ def web_servers(bundle):
     }
 
 
-def stage(target, node_archive, ts_archive, destination, verify):
+def stage(target, node_archive, ts_archive, debugger_archives, destination, verify):
     bundle = Bundle(destination, verify)
     windows = target.startswith("win-")
     npm_dir = ("node_modules" if windows else "lib/node_modules") + "/npm"
@@ -287,11 +289,12 @@ def stage(target, node_archive, ts_archive, destination, verify):
             "registry": "https://registry.npmjs.org/typescript/" + TYPESCRIPT,
             "license": ts_dir + "/LICENSE.txt", "notices": ts_dir + "/ThirdPartyNoticeText.txt",
         },
+        "javascript_debugger": debugger.stage(bundle, debugger_archives, target),
         "unix_executables": sorted(bundle.executables),
     }
     bundle.text("provenance.json", json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     bundle.finish()
-    print(f"Node.js {NODE}, npm {npm}, TypeScript {TYPESCRIPT}, HTML/CSS/JSON, {len(bundle.checksums)} files")
+    print(f"Node.js {NODE}, npm {npm}, TypeScript {TYPESCRIPT}, HTML/CSS/JSON, js-debug {debugger.VERSION}, {len(bundle.checksums)} files")
 
 
 def main():
@@ -321,14 +324,14 @@ def main():
         scratch = Path(temporary)
         cache = args.cache.resolve() if args.cache else scratch
         cache.mkdir(exist_ok=True, parents=True)
-        node, ts = downloads(args.target, cache, args.offline)
+        archives = downloads(args.target, cache, args.offline)
         if args.verify:
-            stage(args.target, node, ts, destination, True)
+            stage(args.target, *archives, destination, True)
             print(f"Verified {destination}")
         else:
             staging = scratch / "runtime"
             staging.mkdir()
-            stage(args.target, node, ts, staging, False)
+            stage(args.target, *archives, staging, False)
             staging.rename(destination)
             print(f"Staged {destination}")
 

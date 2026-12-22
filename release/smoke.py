@@ -49,6 +49,39 @@ def extract(archive, target, stage):
     return stage / "Oxide/oxide", stage / "Oxide/runtime"
 
 
+def cli_test(exe, home, env):
+    """Run real CLI commands without touching the invoking user's home."""
+    def run(*options, ok=True):
+        result = subprocess.run(
+            [exe, "--user-data-dir", home / "data", *options],
+            cwd=home, env=env, timeout=30, check=False,
+            text=True, encoding="utf-8", capture_output=True,
+        )
+        if (result.returncode == 0) != ok:
+            raise RuntimeError(f"Unexpected result from {options[0]}: {result.stderr[:250]}")
+        return result.stdout.strip()
+
+    fixture = Path("examples/hello-oxide-1.0.0.vsix").resolve()
+    identifier = "oxide-examples.hello-oxide"
+    if not run("--version").startswith("Oxide ") or "--install-extension" not in run("--help"):
+        raise ValueError("Missing version or help")
+    if run("--list-extensions"):
+        raise ValueError("A new profile must have no personal extensions")
+    run("--install-extension", fixture)
+    if run("--list-extensions", "--show-versions") != identifier + "@1.0.0":
+        raise ValueError("Cannot list the installed fixture")
+    installed = Path(run("--locate-extension", identifier))
+    if installed.resolve() != (home / "data" / "extensions" / identifier).resolve():
+        raise ValueError("Bad extension path")
+    if run("--profile", "Second", "--list-extensions"):
+        raise ValueError("Extensions leaked between profiles")
+    run("--profile", "../escape", "--list-extensions", ok=False)
+    run("--uninstall-extension", identifier)
+    if installed.exists() or run("--list-extensions"):
+        raise ValueError("The test extension was not removed")
+    print("Native CLI, profile isolation, offline VSIX installation and removal passed", flush=True)
+
+
 def smoke(archive, host, graphical):
     target = TARGETS[host]
     with tempfile.TemporaryDirectory(prefix="oxide-smoke-") as directory:
@@ -64,6 +97,7 @@ def smoke(archive, host, graphical):
                 if name in os.environ:
                     env[name] = os.environ[name]
         test_runtime(node, runtime, env, home)
+        cli_test(exe, home, env)
         if not graphical:
             return
 
@@ -77,7 +111,7 @@ def smoke(archive, host, graphical):
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = subprocess.SW_HIDE
-        subprocess.run([exe, "--benchmark", report, project, source],
+        subprocess.run([exe, "--user-data-dir", home / "data", "--benchmark", report, project, source],
                        cwd=home, env=env, timeout=60, check=True, startupinfo=startup)
         if file_hash(source) != before:
             raise RuntimeError("The typing test changed its input file")

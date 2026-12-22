@@ -11,7 +11,7 @@ impl App {
         clear_focus(ctx);
         self.provider.indent_mode=None;
         self.suggest=Default::default();
-        self.palette=Some(PaletteState{mode:action,query:String::new(),index:0,focus:true});
+        self.palette=Some(PaletteState{mode:action,query:String::new(),index:0,focus:true,navigation:Default::default()});
     }
 }
 

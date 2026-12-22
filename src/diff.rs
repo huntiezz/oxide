@@ -120,6 +120,7 @@ pub struct Diff {
     added: usize,
     removed: usize,
     format_change: String,
+    comparison_label:&'static str,
 }
 
 impl Diff {
@@ -181,7 +182,20 @@ impl Diff {
             added,
             removed,
             format_change: format.join("   "),
+            comparison_label:"Disk   →   Editor",
         })
+    }
+
+    pub(crate) fn files(after:&Doc,before:Doc)->Result<Self,String>{
+        let mut diff=Self::compare(after,before)?;
+        diff.comparison_label="Original   \u{2192}   Modified";
+        Ok(diff)
+    }
+
+    pub(crate) fn proposed(after:&Doc,before:Doc)->Result<Self,String>{
+        let mut diff=Self::compare(after,before)?;
+        diff.comparison_label="Current   →   Proposed";
+        Ok(diff)
     }
 
     fn toolbar(&mut self, ui: &mut Ui) -> bool {
@@ -198,7 +212,7 @@ impl Diff {
                 ui.label(RichText::new(message).color(colors().dim));
             } else {
                 if ui.available_width() > 435. {
-                    ui.label(RichText::new("Disk   →   Editor").color(colors().dim));
+                    ui.label(RichText::new(self.comparison_label).color(colors().dim));
                     ui.add_space(8.);
                 }
                 ui.label(RichText::new(format!("+{}", self.added)).color(colors().green));

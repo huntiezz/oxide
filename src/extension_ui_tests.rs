@@ -169,3 +169,89 @@ fn local_filter_menu_keyboard_selection_and_escape_stay_offline() {
     assert!(!view.app.extensions.searching());
     assert!(!view.app.extensions.running());
 }
+
+#[test]
+fn extension_pack_review_needs_selected_items_and_explicit_confirmation() {
+    let mut view = View::new(560.);
+    view.app.extensions.review_related(
+        "sample.pack".into(),
+        [
+            "sample.one",
+            "other.first",
+            "Other.FIRST",
+            "sample.pack",
+            "other.second",
+            "invalid",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    for _ in 0..2 {
+        view.frame(vec![]);
+    }
+    let labels = view.frame(vec![]);
+    locate(&labels, "Install 2");
+    locate(&labels, "other.first");
+    locate(&labels, "other.second");
+    assert!(
+        !labels
+            .iter()
+            .any(|(s, _)| s == "sample.one" || s == "invalid")
+    );
+    view.click("Select All");
+    view.click("Install 0");
+    assert!(view.app.extensions.modal() && !view.app.extensions.busy());
+    view.click("other.second");
+    locate(&view.frame(vec![]), "Install 1");
+    view.hit(Key::Escape);
+    assert!(!view.app.extensions.modal());
+    assert!(!view.app.extensions.searching() && !view.app.extensions.busy());
+    assert!(!view.app.extensions.running());
+}
+#[test]
+fn extension_enable_dependency_review_precedes_any_registry_or_code_activity() {
+    let mut view = View::new(560.);
+    let mut package = view.app.extensions.packages[0].clone();
+    package.main = Some(package.path.join("entry.js"));
+    package.dependencies = vec!["other.extension".into()];
+    view.app.extensions.packages[0] = package.clone();
+    view.app.extensions.decision = Some(Decision::Enable(package));
+    for _ in 0..2 {
+        view.frame(vec![]);
+    }
+    view.click("Review Dependencies");
+    assert_eq!(view.app.extensions.selected.as_deref(), Some("sample.one"));
+    assert_eq!(view.app.extensions.browser.tab, Tab::Dependencies);
+    assert!(!view.app.extensions.searching() && !view.app.extensions.busy());
+    assert!(!view.app.extensions.running());
+    assert!(!view.app.extensions.packages[0].enabled);
+}
+
+#[test]
+fn disabling_a_dependency_lists_affected_packages_and_cancel_preserves_state() {
+    let mut view = View::new(560.);
+    let base = view.app.extensions.packages[1].clone();
+    view.app.extensions.packages[0].enabled = true;
+    view.app.extensions.packages[0].dependencies = vec![base.id.clone()];
+    view.app
+        .extension_action(&view.ctx, Event::Disable(Box::new(base)));
+    assert!(matches!(
+        view.app.extensions.decision,
+        Some(Decision::Disable(_))
+    ));
+    for _ in 0..2 {
+        view.frame(vec![]);
+    }
+    let labels = view.frame(vec![]);
+    locate(&labels, "Disable this extension?");
+    locate(&labels, "sample.one");
+    view.click("Cancel");
+    assert!(view.app.extensions.packages.iter().all(|pkg| pkg.enabled));
+    assert!(!view.app.extensions.busy());
+    view.app.extensions.packages[0].paused = true;
+    view.app.extensions.packages[0].enabled = false;
+    view.click("Review");
+    assert_eq!(view.app.extensions.selected.as_deref(), Some("sample.one"));
+    assert_eq!(view.app.extensions.browser.tab, Tab::Dependencies);
+    assert!(!view.app.extensions.searching() && !view.app.extensions.running());
+}

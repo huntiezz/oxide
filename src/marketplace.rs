@@ -14,6 +14,7 @@ mod query;
 #[path = "market_signature.rs"]
 pub(crate) mod signature;
 pub use metadata::{Details, details};
+pub(crate) use query::valid_id;
 pub use query::{CATEGORIES, Query, Scope, Sort};
 use signature::{SignedVsix, receive};
 

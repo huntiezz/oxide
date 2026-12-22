@@ -85,7 +85,7 @@ pub struct Query {
     pub exact: Option<String>,
     pub error: Option<&'static str>,
 }
-pub(super) fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.split_once('.').is_some_and(|(publisher, slug)| {
         packages::identifier(publisher) && packages::identifier(slug)
     })

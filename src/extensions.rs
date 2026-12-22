@@ -7,10 +7,19 @@ mod browser;
 mod controls;
 #[path = "extension_documents.rs"]
 mod documents;
+#[path = "extension_install.rs"]
+mod install;
+#[path = "extension_messages.rs"]
+mod messages;
+pub(crate) use install::{dependency_notice,missing_ids};
 #[path = "extension_output.rs"]
 mod output;
 #[path = "extension_prompt.rs"]
 mod prompt;
+#[path = "extension_status.rs"]
+mod status;
+#[path = "extension_theme.rs"]
+mod theme_bridge;
 pub use browser::Tab;
 use documents::Payload;
 use packages::Package;
@@ -34,6 +43,7 @@ type SyncKey = (PathBuf, u64, usize, usize, bool);
 
 pub enum Decision {
     Enable(Package),
+    Disable(Package),
     Remove(Package),
     Update(Package, Box<marketplace::Listing>),
 }
@@ -43,6 +53,8 @@ pub struct Manager {
     pub bindings: Vec<extension_keys::Binding>,
     rules: Vec<extension_keys::Manifest>,
     controls: controls::State,
+    installation: install::State,
+    messages: messages::Messages,
     pub query: String,
     pub selected: Option<String>,
     pub browser: browser::Browser,
@@ -50,6 +62,7 @@ pub struct Manager {
     pub decision: Option<Decision>,
     prompt: Option<prompt::Prompt>,
     output: output::State,
+    native_output: output::Native,
     pub icons: HashMap<String, TextureHandle>,
     pub diags: HashMap<PathBuf, Vec<lsp::Diagnostic>>,
     pub results: Vec<marketplace::Listing>,
@@ -58,7 +71,7 @@ pub struct Manager {
     pub total: usize,
     next_page: Option<usize>,
     pub hint: String,
-    pub status: String,
+    status: Vec<status::Item>,
     job: Option<Receiver<Reply>>,
     search: Option<Receiver<SearchResult>>,
     image_jobs: Vec<Receiver<(String, ColorImage)>>,
@@ -68,6 +81,7 @@ pub struct Manager {
     commands: Vec<(String, String)>,
     host: Option<Host>,
     sent: Option<SyncKey>,
+    force_sync: bool,
     tabs: documents::State,
     pub(crate) ready: bool,
 }
@@ -91,6 +105,7 @@ impl Host {
             &project::Workspace::single(root.to_owned(), true),
             storage,
             enabled,
+            Value::Null,
         )
     }
     fn start_workspace(
@@ -98,6 +113,7 @@ impl Host {
         workspace: &project::Workspace,
         storage: &Path,
         enabled: Vec<Value>,
+        theme: Value,
     ) -> Result<Self, String> {
         let root = workspace.primary();
         let descriptor = workspace_actions::descriptor(workspace);
@@ -106,6 +122,10 @@ impl Host {
         let file = dir.path().join("extension-host.cjs");
         fs::write(&file, BRIDGE).map_err(|e| e.to_string())?;
         for (name, source) in [
+            (
+                "extension-links.cjs",
+                include_str!("../assets/extension-links.cjs"),
+            ),
             (
                 "extension-output.cjs",
                 include_str!("../assets/extension-output.cjs"),
@@ -236,10 +256,10 @@ impl Host {
                 .filter(|p| p.is_absolute())
                 .unwrap_or_else(|| PathBuf::from("/bin/sh"))
         };
-        host.send(json!({"op":"start","extensions":enabled,"storage":storage,"root":root,"document":null,"prompts":true,
+        host.send(json!({"op":"start","extensions":enabled,"storage":storage,"root":root,"document":null,"prompts":true,"theme":theme,
             "folders":descriptor["folders"],"workspaceFile":descriptor["workspaceFile"],
             "portable":false,"newInstall":Settings::path().is_some_and(|p|!p.exists()),"language":"en","shell":shell,
-            "features":["tabs","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState"]}));
+            "features":["tabs","tabGroups","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState","statusBar","colorTheme","signatureHelp","semanticTokens","documentHighlights","messageActions"]}));
         Ok(host)
     }
     fn send(&self, event: Value) -> bool {
@@ -305,10 +325,14 @@ impl Manager {
             .map(|p| p.path.clone())
     }
     pub fn modal(&self) -> bool {
-        self.prompt.is_some() || self.decision.is_some() || self.controls.modal()
+        self.prompt.is_some()
+            || self.decision.is_some()
+            || self.controls.modal()
+            || self.installation.modal()
+            || self.messages.modal()
     }
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.installation.preparing()
     }
     pub fn cancel_search(&mut self) {
         self.browser.cancel();
@@ -362,24 +386,28 @@ impl Manager {
         self.search.is_some()
     }
     pub(crate) fn invalidate_document(&mut self) {
+        self.force_sync |= self.sent.is_some();
         self.sent = None;
     }
     pub fn update_roots(&mut self, workspace: &project::Workspace) {
         self.invalidate_controls(workspace);
+        self.invalidate_messages();
         self.tabs = Default::default();
-        self.sent = None;
+        self.invalidate_document();
         self.diags.retain(|p, _| workspace.root_for(p).is_some());
         self.send(workspace_actions::descriptor(workspace));
     }
     pub fn stop(&mut self) {
         self.host = None;
         self.sent = None;
+        self.force_sync = false;
         self.tabs = Default::default();
         self.controls = Default::default();
         self.refresh_bindings();
         self.ready = false;
         self.commands.clear();
         self.prompt = None;
+        self.messages = Default::default();
         self.output = Default::default();
         self.diags.clear();
         self.failed = false;
@@ -390,7 +418,7 @@ impl Manager {
         ctx: &Context,
         task: impl FnOnce() -> Result<String, String> + Send + 'static,
     ) {
-        if self.busy() {
+        if self.busy() || self.installation.modal() {
             return;
         }
         self.started = true;
@@ -406,12 +434,6 @@ impl Manager {
     }
     pub fn refresh(&mut self, ctx: &Context) {
         self.submit(ctx, || Ok(String::new()));
-    }
-    pub fn install_vsix(&mut self, ctx: &Context, path: PathBuf) {
-        self.submit(ctx, move || {
-            packages::install(&path)
-                .map(|p| format!("Installed {}. Select Enable to use it.", p.name))
-        });
     }
     pub fn install_listing(&mut self, ctx: &Context, item: marketplace::Listing) {
         if let Some(old) = self.packages.iter().find(|p| p.id == item.id && p.owned) {
@@ -565,9 +587,11 @@ impl App {
         self.poll_marketplace(ctx);
         self.extension_host_tick(ctx);
         self.host_controls_tick(ctx);
+        self.native_output_tick();
     }
     pub fn poll_marketplace(&mut self, ctx: &Context) {
         let mgr = &mut self.extensions;
+        mgr.poll_install(ctx);
         mgr.automatic_search(
             ctx,
             self.sidebar && self.side == Side::Extensions && !self.zen && !mgr.modal(),
@@ -589,6 +613,11 @@ impl App {
                             .collect::<Vec<_>>();
                         mgr.fetch_icons(ctx, &items);
                         mgr.results.extend(items);
+                        if let Some(id) = mgr.browser.reveal.take()
+                            && mgr.results.iter().any(|entry| entry.id == id)
+                        {
+                            mgr.select_entry(ctx, &id, true);
+                        }
                     }
                     Ok(Err(err)) => mgr.hint = err,
                     _ => mgr.hint = "Search worker stopped".into(),
@@ -644,11 +673,20 @@ impl App {
                 && let Some(base) =
                     Settings::path().and_then(|p| p.parent().map(|p| p.join("extension-storage")))
             {
-                match Host::start_workspace(ctx, &self.project.workspace, &base, wanted) {
-                    Ok(host) => mgr.host = Some(host),
+                match Host::start_workspace(
+                    ctx,
+                    &self.project.workspace,
+                    &base,
+                    wanted,
+                    self.extension_theme(),
+                ) {
+                    Ok(host) => {
+                        self.extensions.host = Some(host);
+                        self.extensions.controls.theme = Some(self.extension_theme_key());
+                    }
                     Err(msg) => {
-                        mgr.failed = true;
-                        mgr.hint = msg.clone();
+                        self.extensions.failed = true;
+                        self.extensions.hint = msg.clone();
                         self.notice(msg);
                     }
                 }
@@ -705,6 +743,16 @@ impl App {
                 .extensions
                 .send(json!({"op":"completionAccepted","key":key}))
     }
+    pub(crate) fn request_extension_tokens(&mut self, request:crate::semantic::Request) -> bool {
+        if !self.extensions.running() || !self.extension_document_visible() {
+            return false;
+        }
+        self.sync_extensions();
+        let d = self.doc();
+        self.extensions.sent.as_ref().is_some_and(|(path,v,_,_,_)| {
+            d.host_path()==Some(path.as_path()) && *v==request.revision
+        }) && self.extensions.send(request.extension_event())
+    }
     pub fn extension_provider(&mut self, op: &str, head: usize) -> bool {
         if !self.extensions.running() || !self.extension_document_visible() {
             return false;
@@ -724,12 +772,22 @@ impl App {
             return false;
         }
         let offset = d.b.rope.char_to_utf16_cu(head.min(d.b.len()));
-        self.extensions.send(json!({"op":op,"offset":offset}))
+        let mut event = json!({"op":op,"offset":offset});
+        if op == "signature" {
+            event["ticket"] = json!(self.language.hints.extension_ticket());
+        } else if op=="documentHighlights" {
+            event["ticket"]=json!(d.view.highlights.request.map(|r|r.ticket));
+        }
+        self.extensions.send(event)
     }
 
     fn extension_event(&mut self, v: &Value) {
         let op = v["op"].as_str().unwrap_or_default();
         if self.host_control_request(op, v) {
+            return;
+        }
+        if op == "select" {
+            self.apply_extension_selection(v);
             return;
         }
         if op == "decorations" {
@@ -780,6 +838,12 @@ impl App {
                     .collect();
                 return;
             }
+            "messageAction" => {
+                if self.trusted && self.extensions.running() {
+                    self.extensions.enqueue_message(v);
+                }
+                return;
+            }
             "message" => {
                 self.notice(string(&v["text"]));
                 return;
@@ -789,7 +853,7 @@ impl App {
                 return;
             }
             "status" => {
-                self.extensions.status = string(&v["text"]).chars().take(60).collect();
+                self.extensions.status = status::parse(v);
                 return;
             }
             "prompt" | "promptUpdate" | "cancelPrompt" => {
@@ -833,15 +897,37 @@ impl App {
                 let items = intelligence::extension_completions(&at, &v["items"]);
                 self.merge_completions(items, true);
             }
-            "select" => {
-                let (Some(a), Some(h)) = (offset(rope, &v["anchor"]), offset(rope, &v["head"]))
-                else {
-                    return;
-                };
-                let d = self.doc_mut();
-                d.b.set_cursor(a, false);
-                d.b.set_cursor(h, true);
-                d.view.reveal = true;
+            "refreshSemanticTokens" => { self.language.semantic=None; }
+            "documentHighlights" if offset(rope, &v["offset"]) == Some(head) => {
+                if let Some(request)=d.view.highlights.request
+                    && v["ticket"].as_u64()==Some(request.ticket)
+                    && v["handled"]!=false
+                {
+                    let marks=crate::document_highlights::extension(rope,&v["items"]);
+                    self.receive_highlights(&path,request,marks,true);
+                }
+            }
+            "semanticTokens" => {
+                if let Some(ticket) = v["ticket"].as_u64()
+                    && let Some(request)=self.language.semantic.as_ref()
+                        .and_then(|flight|flight.extension_request(&path,ticket))
+                {
+                    let data = (v["handled"]!=false).then(||crate::semantic::Data::extension(v)).flatten();
+                    self.receive_tokens(&path,request,data,true);
+                }
+            }
+            "requestSignature" if offset(rope, &v["offset"]) == Some(head) => {
+                self.schedule_hints(0.);
+            }
+            "signature" if offset(rope, &v["offset"]) == Some(head) => {
+                if let Some(ticket) = v["ticket"].as_u64()
+                    && self.language.hints.extension_ticket() == Some(ticket)
+                {
+                    self.resolve_hints(
+                        crate::parameter_hints::Source::Extension(ticket),
+                        lsp::signature_help(v),
+                    );
+                }
             }
             "hover" => {
                 let Some(pos) = offset(rope, &v["offset"]) else {
@@ -850,6 +936,8 @@ impl App {
                 let (row, col) = b.row_col(pos);
                 let text = string(&v["text"]);
                 if !text.is_empty() && !self.mouse_hover(&path, row, col, &text) && pos == head {
+                    self.language.dismiss_hints();
+                    self.language.verbosity = None;
                     self.language.hover = Some((origin.0, origin.1, head, text))
                 }
             }
