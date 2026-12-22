@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libgl1-mesa-dri libegl1 xvfb xauth fonts-dejavu-core
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 libxi6 libxrandr2 libxcursor1 libxinerama1 libwayland-dev libgl1-mesa-dev libx11-dev libgl1-mesa-dri libegl1 xvfb xauth fonts-dejavu-core
 
       - name: Check native Rust targets against Cargo.lock
         run: |
