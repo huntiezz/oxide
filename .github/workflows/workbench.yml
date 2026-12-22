@@ -132,6 +132,10 @@ jobs:
             "$CXX" --version
           fi
           build_home="$(mktemp -d "$RUNNER_TEMP/oxide-home.XXXXXXXX")"
+          # Pin all three temp variables to a private per-job directory.
+          # Some upstream binaries contain generic hosted runner paths.
+          export OXIDE_ISOLATED_TEMP="$(mktemp -d "$RUNNER_TEMP/oxide-temp.XXXXXXXX")"
+          export TMPDIR="$OXIDE_ISOLATED_TEMP" TEMP="$OXIDE_ISOLATED_TEMP" TMP="$OXIDE_ISOLATED_TEMP"
           export HOME="$build_home"
           test "$(node -p 'require("node:os").homedir()')" = "$build_home"
           python -B compatibility/build.py --output workbench-release --build-parent /tmp "${options[@]}"

@@ -24,6 +24,16 @@ def sign(release: Release):
     original = crc_dir / f'crc32.darwin-{arch}.node'
     if hashlib.sha256(original.read_bytes()).hexdigest() != checksums[arch]:
         raise ValueError('Unexpected pre-signing checksum module')
+    # Microsoft's precompiled resolver includes the upstream Azure Cargo root
+    # in the runner scratch folder. Verify the complete npm binary before
+    # codesign rewrites the Mach-O signature and its digest changes.
+    resolver = release.app / 'node_modules.asar.unpacked/@vscode' / f'os-proxy-resolver-darwin-{arch}'
+    resolvers = {
+        'arm64': '6246763c418c25c2d0f99c2416b9f600ae62bc5416adb3a36912952be6047571',
+        'x64': '144b199db0e585ae329103060ab88ad06c5e1eba5f0be3eaf28a9765b553dca6',
+    }
+    if hashlib.sha256((resolver / 'os_proxy_resolver.node').read_bytes()).hexdigest() != resolvers[arch]:
+        raise ValueError('Unexpected pre-signing proxy resolver')
     entries = list(app.rglob('*'))
     for entry in entries:
         if not entry.resolve(strict=True).is_relative_to(app):

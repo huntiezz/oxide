@@ -123,7 +123,12 @@ if(windows) {
 // also occurs in upstream prebuilt modules published by other projects.
 const profiles=[homedir()];
 if(process.env.GITHUB_ACTIONS==='true') {
-    profiles.push(process.env.GITHUB_WORKSPACE, process.env.RUNNER_TEMP);
+    profiles.push(process.env.GITHUB_WORKSPACE, process.env.OXIDE_ISOLATED_TEMP || process.env.RUNNER_TEMP);
+    if(process.env.OXIDE_ISOLATED_TEMP) {
+        assert.equal(process.env.TMPDIR,process.env.OXIDE_ISOLATED_TEMP);
+        assert.equal(dirname(process.env.TMPDIR),process.env.RUNNER_TEMP);
+        assert.match(basename(process.env.TMPDIR),/^oxide-temp\.[a-zA-Z0-9]{8}$/);
+    }
 }
 const variants=new Set();
 for(const home of profiles) {
