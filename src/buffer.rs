@@ -457,6 +457,49 @@ impl Buffer {
             self.batch
         }
     }
+    /// Install a snapshot prepared on a background reader. Preserve row and
+    /// column in both groups, even if a shorter replacement drops whole rows.
+    /// Keep one undo edge so a clean external rewrite can be inspected later.
+    pub(crate) fn reload_saved(&mut self, next: Buffer) {
+        let map=|pos| {
+            let (row,col)=self.row_col(pos);
+            next.pos(row.min(next.lines()-1),col)
+        };
+        let cursors=self.cursors.iter().map(|c|c.mapped(map)).collect();
+        let other=self.companion.as_ref().map(|other|
+            other.parked.iter().map(|c|c.mapped(map)).collect());
+        // External snapshots can share no rope chunks, unlike normal typing.
+        // Bound the old snapshots conservatively while always retaining the
+        // immediate predecessor, including the text of an explicit revert.
+        let mut bytes=self.rope.len_bytes();
+        let retain=self.undo.iter().rev().take_while(|old|{
+            bytes=bytes.saturating_add(old.rope.len_bytes());
+            bytes<=64*1024*1024
+        }).count().min(UNDO_LIMIT-1);
+        self.undo.drain(..self.undo.len()-retain);
+        self.undo.push_back(self.snapshot());
+        self.redo.clear();
+        self.revision+=1;
+        self.version=self.revision;
+        self.batch=None;
+        self.stop_group();
+        self.closers.clear();
+        if let Some(history)=&mut self.line_changes {history.clear();}
+        self.rope=next.rope;
+        self.crlf=next.crlf;
+        self.bom=next.bom;
+        self.cursors=cursors;
+        self.normalize();
+        if let Some(parked)=other && let Some(companion)=&mut self.companion {
+            companion.parked=parked;
+            let right=companion.right;
+            self.show_group(!right);
+            self.normalize();
+            self.show_group(right);
+        }
+        self.mark_saved();
+    }
+
     pub fn undo(&mut self) {
         if !self.read_only
             && let Some(old) = self.undo.pop_back()

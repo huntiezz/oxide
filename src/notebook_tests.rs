@@ -446,3 +446,140 @@ exports.activate = context => {
     w.command(Action::NotebookText);
     w.app.extensions.stop();
 }
+
+#[test]
+fn interactive_code_cell_completions_indent_and_selection_use_no_kernel() {
+    let mut w = Workbench::new(SAMPLE);
+    w.app.prefs.suggest = true;
+    w.command(Action::NotebookCode);
+    w.frame(vec![]);
+    w.frame(vec![Event::Text("pri".into())]);
+    assert!(w.book().completions.is_some());
+    w.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.book().data.cells[1].text, "print");
+    w.frame(vec![Event::Text("(42)\nif True:".into())]);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(
+        w.book().data.cells[1].text.ends_with("True:\n    "),
+        "{:?}",
+        w.book().data.cells[1].text
+    );
+    w.key(Key::Tab, Modifiers::SHIFT);
+    assert!(w.book().data.cells[1].text.ends_with("True:\n"));
+    w.key(Key::Space, Modifiers::CTRL);
+    assert!(w.book().completions.is_some());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.book().completions.is_none());
+    assert!(
+        w.book().flight.is_none() && w.book().session.is_none() && w.app.notebooks.dialog.is_none()
+    );
+}
+
+#[test]
+fn source_patches_survive_unicode_output_rewrites_and_later_edits() {
+    let mut doc = source(&SAMPLE.replace(
+        r#""source":["a = 40\n","a + 2"]"#,
+        r#""custom":"β","source":["a = 40\n","a + 2"]"#,
+    ));
+    let mut model = Document::parse(&doc).unwrap();
+    let output = "☀".repeat(145000);
+    model.cells[1].output(
+        vec![json!({"output_type":"stream","name":"stdout","text":output})],
+        Some(13),
+    );
+    model.commit(&mut doc).unwrap();
+    for i in 1..16 {
+        let s = format!("値 = {i}\nprint('☀', 値)\n");
+        model.cells[1].text = s.clone();
+        model.cells[1].edited();
+        model.cells[2].text = format!("raw {i}");
+        model.cells[2].edited();
+        model.commit(&mut doc).unwrap();
+        assert_eq!(model.cells[1].text, s);
+    }
+    let final_book = Document::parse(&doc).unwrap();
+    assert_eq!(final_book.cells[1].data["outputs"][0]["text"], output);
+    assert_eq!(final_book.cells[1].data["custom"], "β");
+    assert_eq!(final_book.cells[2].text, "raw 15");
+    doc.b.undo();
+    assert_eq!(Document::parse(&doc).unwrap().cells[2].text, "raw 14");
+}
+
+#[test]
+fn command_mode_drag_reorders_cells_and_find_reveals_source() {
+    let mut w = Workbench::new(SAMPLE);
+    let frame = w.frame(vec![]);
+    let at = |prefix: &str| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().starts_with(prefix) => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing cell text {prefix}"))
+    };
+    let from = pos2(361., at("Notes").y);
+    let to = pos2(361., at("appendix").y);
+    w.frame(vec![Event::PointerMoved(from)]);
+    w.frame(vec![Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    }]);
+    w.frame(vec![Event::PointerMoved(from + vec2(0., 15.))]);
+    w.frame(vec![Event::PointerMoved(to)]);
+    w.frame(vec![Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    w.frame(vec![]);
+    assert_eq!(w.book().data.cells[2].id, "intro");
+    assert_eq!(w.book().selected, 2);
+    w.command(Action::Undo);
+    assert_eq!(w.book().data.cells[0].id, "intro");
+    w.command(Action::Find);
+    w.frame(vec![Event::Text("a = 40".into())]);
+    assert_eq!(w.book().selected, 1);
+    assert_eq!(w.book().search.current, Some(1));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.book().search.open);
+    assert!(!w.app.doc().dirty());
+}
+
+#[test]
+fn stale_requests_and_external_reload_clear_approval() {
+    let mut w = Workbench::new(SAMPLE);
+    let ix = w.app.current();
+    let version = w.app.doc().b.revision;
+    let request = Request {
+        path: w.path.clone(),
+        version,
+        indices: vec![1],
+        after: After::Stay,
+    };
+    w.command(Action::NotebookCode);
+    w.app.notebook_confirm(
+        &w.ctx,
+        request,
+        Target::Python(w.temp.path().join("unavailable")),
+        true,
+    );
+    assert!(w.book().flight.is_none() && !w.book().approved);
+    assert!(
+        w.app
+            .status
+            .as_ref()
+            .is_some_and(|(s, _)| s.contains("changed"))
+    );
+    w.app.notebooks.books.get_mut(&w.path).unwrap().approved = true;
+    w.app.notebook_will_reload(ix);
+    assert!(w.app.notebooks.books.is_empty());
+    w.frame(vec![]);
+    assert!(!w.book().approved);
+}

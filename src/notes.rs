@@ -104,7 +104,11 @@ impl Page<'_> {
         self.width -= inset * 2.;
         self.y += 16.;
         self.heading("Release highlights");
-        self.line(&[Plain("This release adds an extension marketplace, support for Luau projects and smoother cursor movement.")]);
+        let intro = include_str!("../docs/changelog.mdx").lines()
+            .skip_while(|line|!line.trim().starts_with("<Update "))
+            .skip(1).map(str::trim).find(|line|!line.is_empty() && !line.starts_with(['#','<','-']))
+            .unwrap_or("Read the release notes for this version of Oxide.");
+        self.line(&[Plain(intro)]);
         let indent = if width > 460. { 40. } else { 18. };
         self.x += indent;
         self.width -= indent;
@@ -233,7 +237,7 @@ impl Page<'_> {
             Plain("  |  "),
             Link("Open Folder", Action::Folder),
         ]);
-        self.line(&[Italic("Release date: December 21, 2026")]);
+        self.line(&[Italic("Release date: December 22, 2026")]);
         self.line(&[
             Strong("Update 0.4.0"),
             Plain(" adds local extension controls. You can "),

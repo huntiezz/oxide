@@ -5,15 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const {
-    Uri,
-    Position,
-    Location,
-    CommentThreadCollapsibleState,
-    CommentThreadState,
-    CommentMode,
-    MarkdownString
-} = require('./extension-types.cjs');
+const { Uri, Position, Location } = require('./extension-types.cjs');
 
 class Breakpoint {
     constructor(enabled = true, condition, hitCondition, logMessage) {
@@ -773,223 +765,10 @@ function createDebug(host, window, workspace, builtins, parseSettings) {
     return { debug, commands, enable, dispose };
 }
 
-// Preserve the controller's original comment and thread objects when dispatching
-// menu actions. Only labels, descriptions and plain text cross the picker pipe.
-function createComments(host, window, workspace, builtins) {
-    const controllers = new Set();
-    const body = c => String(c?.body?.value ?? c?.body ?? '');
-    function createCommentController(id, label) {
-        const owner = host.owner(),
-            threads = new Set();
-        if ([...controllers].some(c => c.owner === owner && c.controller.id === id))
-            throw new Error('Duplicate comment controller: ' + id);
-        const controller = {
-            id,
-            label,
-            createCommentThread(uri, range, comments) {
-                if (!controllers.has(entry)) throw new Error('Comment controller disposed');
-                if (!uri?.scheme || !Array.isArray(comments))
-                    throw new TypeError('Expected URI and comment array');
-                const thread = {
-                    uri,
-                    range,
-                    comments,
-                    canReply: true,
-                    collapsibleState: CommentThreadCollapsibleState.Collapsed,
-                    dispose() {
-                        threads.delete(thread);
-                    }
-                };
-                threads.add(thread);
-                return thread;
-            },
-            dispose() {
-                threads.clear();
-                controllers.delete(entry);
-                host.changed();
-            }
-        };
-        const entry = { controller, threads, owner };
-        controllers.add(entry);
-        host.changed();
-        return controller;
-    }
-    function actions(entry, locations, thread, comment, text) {
-        const manifest = host.registry.get(entry.owner)?.packageJSON.contributes;
-        const commands = [].concat(manifest?.commands || []);
-        const local = {
-            commentController: entry.controller.id,
-            commentThread: thread.contextValue,
-            comment: comment?.contextValue,
-            commentThreadIsEmpty: thread.comments.length === 0,
-            commentIsEmpty: !text,
-            commentFocused: true,
-            commentWidgetVisible: true,
-            commentingEnabled: true,
-            resourceScheme: thread.uri.scheme,
-            resource: thread.uri.toString()
-        };
-        const rows = [];
-        for (const location of locations) {
-            for (const menu of manifest?.menus?.[location] || []) {
-                const command = commands.find(c => c.command === menu.command);
-                if (
-                    !command ||
-                    rows.some(r => r.id === menu.command) ||
-                    !host.visibleClause(menu.when, local) ||
-                    !host.visibleClause(command.enablement, local)
-                )
-                    continue;
-                rows.push({ label: command.title?.value || command.title || command.command, id: menu.command });
-            }
-        }
-        return rows;
-    }
-    const submitMenus = ['comments/commentThread/context', 'comments/commentThread/additionalActions'];
-    async function reply(entry, thread) {
-        const { controller, threads } = entry;
-        if (!thread.canReply || !threads.has(thread)) return;
-        const text = await host.input({
-            title: controller.options?.prompt || 'Add Comment',
-            placeHolder: controller.options?.placeHolder || 'Write a reply'
-        });
-        if (!text?.trim() || !threads.has(thread)) return;
-        const rows = actions(entry, submitMenus, thread, undefined, text);
-        if (!rows.length) return host.message('warn', 'No comment submission command is available.');
-        const chosen = await host.pick(rows, { title: 'Submit Comment' });
-        if (chosen && threads.has(thread) && thread.canReply) return host.invoke(chosen.id, { thread, text });
-    }
-    async function add() {
-        const editor = window.activeTextEditor;
-        if (!editor) return;
-        const { document, selection } = editor;
-        const token = new host.CancellationTokenSource();
-        const rows = [];
-        try {
-            for (const entry of controllers) {
-                const provider = entry.controller.commentingRangeProvider;
-                if (!provider) continue;
-                const result = await host.runAs(entry.owner, () =>
-                    provider.provideCommentingRanges(document, token.token)
-                );
-                const ranges = Array.isArray(result) ? result : result?.ranges;
-                if (ranges?.some(r => r.start.line <= selection.start.line && r.end.line >= selection.end.line))
-                    rows.push({
-                        label: entry.controller.label,
-                        description: 'Selection',
-                        entry,
-                        range: selection
-                    });
-                if (result?.enableFileComments)
-                    rows.push({ label: entry.controller.label, description: 'File', entry });
-            }
-        } finally {
-            token.dispose();
-        }
-        if (!rows.length) return host.message('info', 'No comments are available at this selection.');
-        const row = rows.length === 1 ? rows[0] : await host.pick(rows, { title: 'Add Comment' });
-        if (!row || !controllers.has(row.entry) || window.activeTextEditor !== editor) return;
-        const thread = row.entry.controller.createCommentThread(document.uri, row.range, []);
-        thread.collapsibleState = CommentThreadCollapsibleState.Expanded;
-        try {
-            return await reply(row.entry, thread);
-        } finally {
-            if (!thread.comments.length) thread.dispose();
-        }
-    }
-    async function openThread(entry, thread) {
-        const { controller, threads, owner } = entry;
-        const rows = [{ label: 'Go to Source', go: true }];
-        if (thread.canReply && actions(entry, submitMenus, thread, undefined, 'reply').length)
-            rows.push({ label: 'Reply', reply: true });
-        rows.push(
-            ...actions(
-                entry,
-                [
-                    'comments/commentThread/title',
-                    'comments/commentThread/title/context',
-                    'commentsView/commentThread/context'
-                ],
-                thread
-            )
-        );
-        for (const comment of thread.comments)
-            rows.push({
-                label: comment.author?.name || 'Comment',
-                description: comment.label,
-                detail: body(comment),
-                comment
-            });
-        const chosen = await host.pick(rows, { title: thread.label || controller.label });
-        if (!chosen || !threads.has(thread)) return;
-        if (chosen.go) return window.showTextDocument(thread.uri, { selection: thread.range });
-        if (chosen.reply) return reply(entry, thread);
-        if (chosen.id) return host.invoke(chosen.id, thread);
-        const { comment } = chosen;
-        if (!thread.comments.includes(comment)) return;
-        const editing = comment.mode === CommentMode.Editing;
-        const text = editing ? await host.input({ title: 'Edit Comment', value: body(comment) }) : body(comment);
-        if (text === undefined) return;
-        const menus = editing
-            ? ['comments/comment/context']
-            : ['comments/comment/title', 'comments/commentThread/comment/context'];
-        const options = actions(entry, menus, thread, comment, text);
-        if (controller.reactionHandler) {
-            for (const reaction of comment.reactions || [])
-                options.push({
-                    label: reaction.label,
-                    description:
-                        (reaction.authorHasReacted ? 'Remove reaction' : 'React') + ' · ' + reaction.count,
-                    reaction
-                });
-        }
-        if (!options.length) return host.message('info', body(comment));
-        const action = await host.pick(options, { title: comment.author?.name, placeHolder: text });
-        if (!action || !threads.has(thread) || !thread.comments.includes(comment)) return;
-        if (action.reaction)
-            return host.runAs(owner, () => controller.reactionHandler?.(comment, action.reaction));
-        if (editing) {
-            if (typeof comment.body === 'string') comment.body = text;
-            else comment.body = new MarkdownString(text);
-        }
-        return host.invoke(action.id, comment, thread);
-    }
-    async function show() {
-        const rows = [];
-        for (const entry of controllers)
-            for (const thread of entry.threads) {
-                const line = thread.range ? ':' + (thread.range.start.line + 1) : '';
-                const status = thread.state === CommentThreadState.Resolved ? 'Resolved · ' : '';
-                rows.push({
-                    label: thread.label || entry.controller.label,
-                    description: status + workspace.asRelativePath(thread.uri) + line,
-                    detail: body(thread.comments[0]),
-                    thread,
-                    entry
-                });
-            }
-        if (!rows.length) return host.message('info', 'There are no comment threads.');
-        const chosen = await host.pick(rows, { title: 'Comments' });
-        if (chosen?.entry.threads.has(chosen.thread)) return openThread(chosen.entry, chosen.thread);
-    }
-    builtins.set('workbench.action.addComment', add);
-    builtins.set('workbench.panel.comments.focus', show);
-    return {
-        comments: { createCommentController },
-        commands: () =>
-            controllers.size
-                ? [
-                      ['workbench.panel.comments.focus', 'Comments: Show Threads'],
-                      ['workbench.action.addComment', 'Comments: Add Comment']
-                  ]
-                : []
-    };
-}
-
 module.exports = function createDebugService(host, window, workspace, builtins, parseSettings) {
     const debug = createDebug(host, window, workspace, builtins, parseSettings);
     const scm = require('./extension-scm.cjs')(host, window, workspace, builtins);
-    const review = createComments(host, window, workspace, builtins);
+    const review = require('./extension-comments.cjs')(host, window, workspace, builtins);
     return {
         debug: debug.debug,
         scm: scm.scm,
@@ -997,9 +776,12 @@ module.exports = function createDebugService(host, window, workspace, builtins, 
         types,
         enable: debug.enable,
         scmControl: scm.receive,
+        commentControl: review.receive,
+        refreshComments: review.changed,
         refreshScm: scm.changed,
         dispose() {
             scm.dispose();
+            review.dispose();
             debug.dispose();
         },
         commands: () => [...debug.commands(), ...scm.commands(), ...review.commands()]

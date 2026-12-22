@@ -121,7 +121,7 @@ pub(super) fn markdown(ui: &mut Ui, source: &Markdown, font: f32) {
             Block::Heading(level, title) => {
                 let scale = match level {
                     1 => 2.30,
-                    2 => 1.96,
+                    2 => 2.0,
                     3 => 1.55,
                     4 => 1.32,
                     _ => 1.12,
@@ -130,6 +130,9 @@ pub(super) fn markdown(ui: &mut Ui, source: &Markdown, font: f32) {
                 let title_height = (title_size * if *level == 2 { 1.38 } else { 1.50 }).round();
                 if *level == 1 {
                     ui.add_space(2.);
+                }
+                if *level == 2 {
+                    ui.add_space(-3.);
                 }
                 ui.add(
                     Label::new(inline(title, title_size, title_height, text))
@@ -141,7 +144,7 @@ pub(super) fn markdown(ui: &mut Ui, source: &Markdown, font: f32) {
                     ui.add_space(-2.);
                 }
                 if *level == 2 {
-                    ui.add_space(3.);
+                    ui.add_space(5.);
                 }
             }
             Block::Break => {
@@ -156,6 +159,7 @@ pub(super) fn markdown(ui: &mut Ui, source: &Markdown, font: f32) {
                 ui.separator();
             }
             Block::Paragraph(s) | Block::Quote(s) | Block::Bullet(s) => {
+                ui.add_space(1.);
                 let mut value = s.clone();
                 if matches!(block, Block::Bullet(_)) {
                     value.insert_str(0, "•   ");
@@ -169,6 +173,7 @@ pub(super) fn markdown(ui: &mut Ui, source: &Markdown, font: f32) {
                         .selectable(true),
                 );
                 after_heading = false;
+                ui.add_space(-1.);
             }
             Block::Code(s) => {
                 Frame::NONE

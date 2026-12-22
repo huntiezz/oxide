@@ -194,6 +194,9 @@ pub(crate) fn point(rope: &Rope, v: &Value, ts: bool) -> Option<usize> {
     } else {
         index(&v["character"])?
     };
+    at_utf16(rope, row, col)
+}
+pub(crate) fn at_utf16(rope: &Rope, row: usize, col: usize) -> Option<usize> {
     let line = rope.get_line(row)?;
     let len = line
         .len_chars()

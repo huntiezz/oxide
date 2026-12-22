@@ -5,6 +5,8 @@ use super::*;
 use crate::icons as i;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+#[path = "extension_comments.rs"]
+pub(super) mod comments;
 #[path = "extension_view_keys.rs"]
 mod keys;
 #[path = "extension_view_ui.rs"]
@@ -56,6 +58,7 @@ struct Command {
     icon: Icon,
     inline: bool,
     enabled: bool,
+    empty: bool,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -196,6 +199,7 @@ impl Worker {
 #[derive(Default)]
 pub(super) struct State {
     scm: scm::State,
+    comments: comments::State,
     groups: Vec<Container>,
     active: String,
     panes: HashMap<String, Pane>,

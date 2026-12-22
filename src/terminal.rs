@@ -592,6 +592,7 @@ impl TerminalPanel {
         label: String,
         cwd: PathBuf,
         command: Option<(PathBuf, Vec<String>)>,
+        configure_environment: impl FnOnce(&mut CommandBuilder),
     ) -> bool {
         if self.sessions.len() >= 64 || self.extension_tab(&id).is_some() {
             return false;
@@ -605,13 +606,14 @@ impl TerminalPanel {
             },
             |t| t.size,
         );
-        let cmd = if let Some((exe, args)) = command {
+        let mut cmd = if let Some((exe, args)) = command {
             let mut cmd = CommandBuilder::new(exe);
             cmd.args(args);
             cmd
         } else {
             shell(None)
         };
+        configure_environment(&mut cmd);
         let mut session = Session::launch(ctx.clone(), size, cwd, label, cmd);
         session.extension_id = Some(id);
         self.sessions.push(session);

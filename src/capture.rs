@@ -19,6 +19,8 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Find", "Dark 2026"),
     ("Aurora-Search", "Dark 2026"),
     ("Aurora-Changes", "Dark 2026"),
+    ("Aurora-Git", "Dark 2026"),
+    ("Aurora-Git-Diff", "Dark 2026"),
     ("Aurora-IntelliSense", "Dark 2026"),
     ("Aurora-Terminal", "Dark 2026"),
     ("Aurora-Testing", "Dark 2026"),
@@ -40,8 +42,16 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Problems","Dark 2026"),
     ("Aurora-Ports","Dark 2026"),
     ("Aurora-Output","Dark 2026"),
+    ("Aurora-Comments","Dark 2026"),
+    ("Aurora-CommentThread","Dark 2026"),
     ("Aurora-Notes", "Dark 2026"),
     ("Aurora-Notebook", "Dark 2026"),
+    ("Aurora-Hex", "Dark 2026"),
+    ("Aurora-Binary", "Dark 2026"),
+    ("Aurora-ZIP", "Dark 2026"),
+    ("Aurora-Image", "Dark 2026"),
+    ("Aurora-Markdown", "Dark 2026"),
+    ("Aurora-Markdown-Side", "Dark 2026"),
 ];
 
 struct Suite {
@@ -107,8 +117,14 @@ impl Suite {
                 b.replace_range(a,z,"    const progress = 1 - (1 - tClamped) ** 3;\n");
                 app.action(ctx, Action::Review);
             }
+            "Aurora-Git" | "Aurora-Git-Diff" => {
+                app.project.allow_git=true;
+                app.side(Side::Git);
+            }
             "Aurora-Testing" => app.prepare_testing_capture(ctx),
             "Aurora-Notebook" => app.prepare_notebook_capture(ctx),
+            "Aurora-Hex" | "Aurora-Binary" | "Aurora-ZIP" => app.prepare_binary_capture(ctx,name),
+            "Aurora-Image" | "Aurora-Markdown" | "Aurora-Markdown-Side" =>app.prepare_media_capture(ctx,name),
             "Aurora-Terminal" => {
                 app.terminal.prepare_capture(ctx,&app.project.root);
                 app.action(ctx,Action::Terminal);
@@ -150,6 +166,7 @@ impl Suite {
             "Aurora-Problems"=>app.action(ctx,Action::Problems),
             "Aurora-Ports"=>app.action(ctx,Action::Ports),
             "Aurora-Output"=>app.action(ctx,Action::OutputPanel),
+            "Aurora-Comments" | "Aurora-CommentThread"=>app.prepare_comments_capture(name=="Aurora-CommentThread"),
             "Aurora-Notes" => {
                 app.themes = Default::default();
                 app.action(ctx, Action::Notes);
@@ -185,7 +202,12 @@ impl eframe::App for Suite {
             let names=std::env::var("OXIDE_VISUAL_SCENES").ok();
             let live=std::env::var_os("OXIDE_VISUAL_LIVE").is_some();
             while SCENES.get(self.index).is_some_and(|s|{
+                if matches!(s.0,"Aurora-Git" | "Aurora-Git-Diff") && (!live || std::env::var_os("OXIDE_GIT_CAPTURE").is_none()){return true;}
+                if matches!(s.0,"Aurora-Comments" | "Aurora-CommentThread")
+                    && (!live || std::env::var_os("OXIDE_COMMENT_CAPTURE").is_none()){return true;}
                 let needs_live=matches!(s.0,"Aurora-InlayHints" | "Aurora-Testing" | "Aurora-Notebook" | "Aurora-Terminal" | "Aurora-IntelliSense" |
+                    "Aurora-Hex" | "Aurora-Binary" | "Aurora-ZIP" |
+                    "Aurora-Image" | "Aurora-Markdown" | "Aurora-Markdown-Side" |
                     "Aurora-Signature" | "Aurora-Hover" | "Aurora-Rename" | "Aurora-References" |
                     "Aurora-QuickFix" | "Aurora-Symbols" | "Aurora-Marketplace" | "Aurora-ExtensionDetails" |
                     "Aurora-ExtensionFeatures" | "Aurora-Agents" | "Aurora-MCP" | "Aurora-Skills");
@@ -214,6 +236,7 @@ impl eframe::App for Suite {
                 self.app.action(ctx,action);
             }
             let ready=match scene.0{
+                "Aurora-Comments" | "Aurora-CommentThread"=>self.app.comments_capture_ready(ctx),
                 "Aurora-Signature" | "Aurora-Hover"=>self.app.language.hover.is_some() && self.frames>20,
                 "Aurora-References"=>self.frames>20 && self.app.provider.peek_ready(),
                 "Aurora-Rename" | "Aurora-QuickFix" => self.frames>20 && self.app.provider.modal(),
@@ -221,11 +244,20 @@ impl eframe::App for Suite {
 
                 "Aurora-Testing"=>self.app.testing_capture_ready() && self.frames>20,
                 "Aurora-Notebook"=>self.app.notebook_capture_ready() && self.frames>20,
+                "Aurora-Hex" | "Aurora-Binary" | "Aurora-ZIP" =>self.app.binary_capture_ready(scene.0) && self.frames>20,
+                "Aurora-Image" | "Aurora-Markdown" | "Aurora-Markdown-Side" => self.app.media_capture_ready(scene.0) && self.frames>20,
                 "Aurora-Terminal"=>self.app.terminal.capture_ready() && self.frames>20,
                 "Aurora-InlayHints"=>{
                     let doc=self.app.doc();
                     let layers=doc.view.annotations.layers(doc.b.revision,false);
                     layers.hints.is_some() && layers.lenses().iter().any(|l|l.title=="1 reference")
+                }
+                "Aurora-Git" | "Aurora-Git-Diff"=>{
+                    let loaded=!self.app.project.git_busy&&!self.app.project.git.graph.commits.is_empty();
+                    if scene.0=="Aurora-Git" {loaded} else if loaded && self.app.review.is_none() {
+                        if !self.app.scm.preview_loading(){self.app.action(ctx,Action::GitOpenChanges);}
+                        false
+                    } else {self.app.review.is_some()}
                 }
                 "Aurora-IntelliSense"=>self.app.suggest.items.iter().any(|c|c.label=="push")
                     && self.app.suggest.items.first().is_some_and(|c|c.detail.len()>10),
@@ -271,10 +303,15 @@ impl eframe::App for Suite {
 }
 pub(super) fn run(output: PathBuf) -> eframe::Result {
     std::fs::create_dir_all(&output).expect("create output directory");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/aurora");
+    let root = std::env::var_os("OXIDE_GIT_CAPTURE").filter(|_|std::env::var_os("OXIDE_VISUAL_LIVE").is_some())
+        .map(PathBuf::from).unwrap_or_else(||Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/aurora"));
     let files = vec![root.join("src/geometry.ts"),root.join("src/animation.ts")];
+    // Optional high-DPI visual tests render at the requested scale directly
+    // into the native framebuffer. No image resampling is involved.
+    let scale=std::env::var("OXIDE_VISUAL_SCALE").ok()
+        .and_then(|v|v.parse::<f32>().ok()).filter(|s| (1.0..=2.0).contains(s)).unwrap_or(1.);
     let native=eframe::NativeOptions{
-        viewport:ViewportBuilder::default().with_inner_size([1440.,900.])
+        viewport:ViewportBuilder::default().with_inner_size([1440.*scale,900.*scale])
             .with_decorations(false).with_active(false),
         dithering:false,
         renderer:eframe::Renderer::Glow,
@@ -282,6 +319,7 @@ pub(super) fn run(output: PathBuf) -> eframe::Result {
     };
     eframe::run_native("Oxide · Visual tests",native,Box::new(move|cc|{
         let ctx=&cc.egui_ctx;
+        if scale!=1. {ctx.set_zoom_factor(scale);}
         let prefs=Settings{auto_tools:false,sticky_scroll:false,..Default::default()};
         let mut app=App::configured(ctx, root, files, None, true, prefs);
         app.visual_test=true;

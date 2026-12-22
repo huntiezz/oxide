@@ -171,6 +171,8 @@ def check(host, cache, offline):
         node = root / ("node.exe" if os.name == "nt" else "bin/node")
         env = test_environment(home, node)
         test_runtime(node, root, env, home)
+        import sys
+        subprocess.run([sys.executable, "-B", "release/installer/test_installer.py"], env=env, check=True)
         subprocess.run([node, "--test", "tests/extension-host.cjs"], env=env, check=True)
         subprocess.run(["cargo", "test", "--frozen", "--release", "--target", host], env=env, check=True)
         check_packaged_services(host, root, env)

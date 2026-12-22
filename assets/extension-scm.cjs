@@ -131,7 +131,7 @@ module.exports = function createScm(host, window, workspace, builtins) {
             fromUI &&
             (revision !== entry.revision ||
                 !Number.isSafeInteger(serial) ||
-                serial < entry.ack ||
+                serial <= entry.ack ||
                 !entry.box.visible ||
                 !entry.box.enabled)
         ) {
@@ -140,7 +140,10 @@ module.exports = function createScm(host, window, workspace, builtins) {
         }
         if (fromUI) entry.ack = serial;
         const next = inputText(value);
-        if (next === entry.text) return true;
+        if (next === entry.text) {
+            if (fromUI) pushInput(entry);
+            return true;
+        }
         entry.validation = undefined;
         entry.validationKey++;
         clearTimeout(entry.validationTimer);
@@ -157,11 +160,13 @@ module.exports = function createScm(host, window, workspace, builtins) {
         }
         return true;
     }
-    function createSourceControl(id, label, rootUri, iconPath) {
+    function createSourceControl(id, label, rootUri, iconPath, parent) {
         if (typeof id !== 'string' || !id || id.length > 512 || typeof label !== 'string')
             throw new Error('Invalid source control identifier or label');
         const owner = host.owner(),
             groups = new Map();
+        const parentEntry = parent && [...sources].find(e => e.source === parent && e.owner === owner);
+        if (parent && !parentEntry) throw new TypeError('Expected an active parent source control');
         const entry = {
             key: next++,
             owner,
@@ -171,6 +176,8 @@ module.exports = function createScm(host, window, workspace, builtins) {
             text: '',
             validationKey: 0,
             status: [],
+            disposeParent: new host.EventEmitter(),
+            parent: parentEntry,
             selection: new host.EventEmitter(),
             change: new host.EventEmitter(),
             pending: false
@@ -205,6 +212,7 @@ module.exports = function createScm(host, window, workspace, builtins) {
                 return selected === entry;
             },
             onDidChangeSelection: entry.selection.event,
+            onDidDisposeParent: entry.disposeParent.event,
             createResourceGroup(id, label, options = {}) {
                 if (!sources.has(entry)) throw new Error('Source control has been disposed');
                 if (groups.has(id)) throw new Error('Duplicate resource group: ' + id);
@@ -233,11 +241,17 @@ module.exports = function createScm(host, window, workspace, builtins) {
             },
             dispose() {
                 if (!sources.delete(entry)) return;
+                for (const child of [...sources]) {
+                    if (child.parent !== entry) continue;
+                    child.parent = undefined;
+                    child.disposeParent.fire();
+                }
                 if (selected === entry) select([...sources][0]);
                 groups.clear();
                 clearTimeout(entry.validationTimer);
                 entry.document?.dispose();
                 entry.selection.dispose();
+                entry.disposeParent.dispose();
                 entry.change.dispose();
                 disposeStatus(entry);
                 changed();
@@ -253,6 +267,7 @@ module.exports = function createScm(host, window, workspace, builtins) {
                 statusBarCommands: undefined,
                 actionButton: undefined,
                 contextValue: undefined,
+                activeRepositoryName: undefined,
                 iconPath
             },
             key => {
@@ -395,8 +410,10 @@ module.exports = function createScm(host, window, workspace, builtins) {
     function snapshot(entry, budget) {
         const { source } = entry;
         const action = source.actionButton;
-        const cmd = action?.command || source.acceptInputCommand;
-        const active = () => cmd === (source.actionButton?.command || source.acceptInputCommand);
+        const acceptCommand = () =>
+            source.actionButton?.command || (entry.box.visible ? source.acceptInputCommand : undefined);
+        const cmd = acceptCommand();
+        const active = () => cmd === acceptCommand();
         const accept = direct(entry, cmd, action?.enabled !== false, true, active);
         const extra = [];
         for (const candidate of (action?.secondaryCommands || []).flat().slice(0, 16)) {
@@ -409,7 +426,7 @@ module.exports = function createScm(host, window, workspace, builtins) {
             );
             if (button) extra.push(button);
         }
-        const actions = offered(entry, ['scm/title', 'scm/sourceControl']);
+        const actions = offered(entry, ['scm/title', 'scm/sourceControl', 'scm/sourceControl/context']);
         for (const command of (source.statusBarCommands || []).slice(0, 8)) {
             const button = direct(entry, command, true, false, () => source.statusBarCommands?.includes(command));
             if (button) actions.push(button);
@@ -520,7 +537,13 @@ module.exports = function createScm(host, window, workspace, builtins) {
             return;
         }
         if (req.action === 'input') {
-            if (typeof req.value !== 'string' || req.value.length > 65536) return;
+            if (
+                typeof req.value !== 'string' ||
+                req.value.length > 65536 ||
+                !Number.isSafeInteger(req.serial) ||
+                req.serial < 1
+            )
+                return;
             input(entry, req.value, req.revision, req.serial, req.cursor);
             return;
         }

@@ -1170,3 +1170,14 @@ footer { position:relative; overflow:clip; background:#0b0b0d; border-top:1px so
 
 .word-cut img+img { position:absolute; inset:0; filter:brightness(.5) sepia(1) saturate(4) hue-rotate(326deg); mask-image:radial-gradient(ellipse 32% 75% at var(--shine) 5%,#000,transparent); opacity:0; transition:opacity .55s }
 .word-cut:hover img+img { opacity:.26 }
+
+/* Keep the installer, archive and compatibility choices in one keyboard rail. */
+#platforms { max-height: min(475px, 72dvh); overflow: auto; overscroll-behavior: contain }
+#download-tabs [role="tab"] { font-weight: 485; min-height: 40px }
+#download-tabs [role="tab"][aria-selected="true"] { font-weight: 535 }
+#native .os-title small, #portable .os-title small { font-variant-numeric: tabular-nums }
+@media (max-width: 500px) {
+  #download-tabs button .icon { display:none }
+  #download-tabs [role="tab"] { padding-inline: 5px; font-size:clamp(12px,3.3vw,14px); letter-spacing:-.02em }
+  #download-tabs [role="tab"]:last-of-type { flex:1.15 }
+}

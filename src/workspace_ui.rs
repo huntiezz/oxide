@@ -1025,30 +1025,20 @@ impl App {
                 } else {
                     paint_file(&p, pos2(x + 20., y), path, 16.);
                 }
-                let status = self
-                    .project
-                    .git
-                    .changes
-                    .iter()
-                    .find(|c| &c.path == path)
-                    .map(|c| c.status);
+                let status=self.project.git_decoration(path);
                 let extra = self.extensions.file_badge(path);
                 let color = match status {
-                    Some('A' | '?') => colors().green,
-                    Some('M') => colors().orange,
-                    Some('D') => colors().red,
+                    Some(c)=>crate::scm::decoration(c).1,
                     _ if active=>colors().inactive_selection_fg.unwrap_or(colors().text),
                     _ => extra.and_then(|b| b.tint).unwrap_or(colors().text),
                 };
                 let mut end = r.right() - 12.;
                 if let Some(status) = status {
-                    p.text(
-                        pos2(end, y),
-                        Align2::RIGHT_CENTER,
-                        status.to_string(),
-                        FontId::proportional(12.),
-                        color,
-                    );
+                    if row.directory{
+                        p.circle_filled(pos2(end-5.,y),3.7,color.gamma_multiply(0.65));
+                    }else{
+                        p.text(pos2(end-4.,y),Align2::CENTER_CENTER,crate::scm::decoration(status).0,semibold(11.),color.gamma_multiply(0.85));
+                    }
                     end -= 22.;
                 }
                 if let Some(b) = extra {

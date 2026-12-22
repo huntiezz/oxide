@@ -23,6 +23,7 @@ mod diagnostic_nav;
 mod diff;
 mod document;
 mod document_highlights;
+mod file_watch;
 mod editor;
 mod extension_keys;
 mod extension_ui;
@@ -58,6 +59,7 @@ mod registry_ui;
 mod mcp_ui;
 mod search;
 mod semantic;
+mod scm;
 mod shell;
 mod snippet;
 mod status_menu;
@@ -69,6 +71,8 @@ mod terminal;
 mod testing;
 mod notebook;
 mod child_tree;
+mod binary;
+mod preview;
 mod theme;
 mod typescript;
 #[cfg(test)]
@@ -331,6 +335,7 @@ struct App {
     keystrokes: keystrokes::State,
     prefs: Settings,
     project: Project,
+    files:file_watch::Watch,
     docs: Vec<Doc>,
     active: usize,
     second: Option<usize>,
@@ -375,6 +380,7 @@ struct App {
     notifications: bool,
     help: bool,
     history: Vec<(PathBuf, usize, usize)>,
+    scm: scm::State,
     git_view: Option<(PathBuf, Option<usize>)>,
     forward: Vec<(PathBuf, usize, usize)>,
 }
@@ -429,6 +435,7 @@ impl App {
         let welcome = notes || (files.is_empty() && bench.is_none() && prefs.show_welcome);
         let mut app = Self {
             visual_test: false,
+            files: Default::default(),
             themes: Default::default(),
             provider: Default::default(),
             agents: Default::default(),
@@ -495,6 +502,7 @@ impl App {
             notifications: false,
             help: false,
             history: vec![],
+            scm: scm::State::default(),
             git_view: None,
             forward: vec![],
         };
@@ -769,7 +777,7 @@ impl App {
                     self.project.refresh_git()
                 }
                 self.sync_extensions();
-                if !self.notebook_enabled(ix) { self.extensions.saved(&p); }
+                if self.notebook_enabled(ix) { self.notebook_saved(ix); } else { self.extensions.saved(&p); }
                 self.testing.saved(&p);
                 self.notice(format!("Saved {}", name(&p)));
                 true
@@ -919,7 +927,9 @@ impl App {
             return;
         }
         self.project.poll();
+        self.scm_tick(ctx);
         if !self.visual_test && self.bench.is_none() && ctx.current_pass_index() == 0 {
+            self.poll_external_files(ctx);
             self.extension_tick(ctx);
             self.poll_stylua();
         }
@@ -960,7 +970,7 @@ impl App {
             self.keyboard(ctx);
         }
         self.sync_extensions();
-        if !self.active_notebook() {
+        if !self.active_notebook() && !self.active_binary() && !self.active_preview() {
             self.autocomplete(ctx);
             self.update_inline(ctx);
             self.sync_language(ctx, false);
@@ -1024,7 +1034,11 @@ impl App {
                     return;
                 }
                 if let Some(view) = &mut self.review {
-                    if view.show(ui) {
+                    let close=view.show_sized(ui,self.prefs.size,self.docs[self.active].b.tab_size);
+                    if let Some(path)=view.take_file(){
+                        self.review=None;
+                        self.open(path);
+                    } else if close {
                         self.review = None
                     }
                 } else if let Some(multi) = &mut self.multiple {
@@ -1048,7 +1062,7 @@ impl App {
                     self.editor_view(ui, self.active,true)
                 }
             });
-        if !self.active_notebook() {
+        if !self.active_notebook() && !self.active_binary() && !self.active_preview() {
             self.mouse_tools(ctx);
             self.language_popup(ctx);
         }
@@ -1059,6 +1073,7 @@ impl App {
         self.agent_dialogs(ctx);
         self.workbench_menu(ctx);
         self.trust_window(ctx);
+        self.scm_picker(ctx);
         if self.git_view.is_some() {
             self.git_details(ctx);
         }
@@ -1124,6 +1139,8 @@ fn main() -> eframe::Result {
     }else{title};
     let native = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            // Match the desktop entry so Wayland can identify every window.
+            .with_app_id("oxide")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/oxide.png"))
                     .expect("embedded Oxide application icon"),

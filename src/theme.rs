@@ -115,10 +115,21 @@ pub(crate) struct Compiled {
     pub language: LanguageColors,
     pub semantic: Option<crate::semantic::Rules>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct CommentColors {
+    pub range: Color32,
+    pub glyph: Color32,
+    pub unresolved: Color32,
+    pub draft: Color32,
+    pub overview: Color32,
+    pub overview_unresolved: Color32,
+    pub overview_draft: Color32,
+}
 /// These surfaces have independent color tokens in VS Code themes.
 /// Keep them in the compiled theme to avoid lookups while drawing rows.
 #[derive(Clone, Copy)]
 pub(crate) struct LanguageColors {
+    pub comments: CommentColors,
     pub bg: Color32,
     pub fg: Color32,
     pub border: Color32,
@@ -511,6 +522,11 @@ impl Data {
             activity_bg,
             status_bg,
             input_bg,
+            git_added:readable(panel,get("gitDecoration.addedResourceForeground",pair(0x81b88b,0x587c0c))),
+            git_untracked:readable(panel,get("gitDecoration.untrackedResourceForeground",pair(0x73c991,0x007100))),
+            git_modified:readable(panel,get("gitDecoration.modifiedResourceForeground",pair(0xe2c08d,0x895503))),
+            git_deleted:readable(panel,get("gitDecoration.deletedResourceForeground",pair(0xc74e39,0xad0707))),
+            git_conflict:readable(panel,get("gitDecoration.conflictingResourceForeground",pair(0xe4676b,0xad0707))),
             diff_added,
             diff_removed,
             terminal_bg,
@@ -633,7 +649,7 @@ impl Data {
         }
     }
 
-    fn language_colors(&self, p: Palette) -> LanguageColors {
+    fn language_colors(&self, p: Palette, kind: Kind) -> LanguageColors {
         let get = |key: &str, fallback| self.get(&[key], fallback);
         let bg = p.bg.blend(get("editorWidget.background", p.menu));
         let fg = readable(bg, get("editorWidget.foreground", p.menu_fg));
@@ -648,7 +664,27 @@ impl Data {
         let peek_bg = p.panel.blend(get("peekViewEditor.background", p.panel));
         let inlay_fg=get("editorInlayHint.foreground",Color32::from_gray(150));
         let inlay_bg=get("editorInlayHint.background", get("badge.background",Color32::from_gray(120)).gamma_multiply(0.1));
+        let fallback = if kind.contrast() {
+            if kind.dark() { Color32::WHITE } else { Color32::BLACK }
+        } else if kind.dark() {
+            p.list_selected
+        } else {
+            p.list_selected.linear_multiply(0.95)
+        };
+        let range = p.bg.blend(get("editorGutter.commentRangeForeground", fallback));
+        let glyph = readable(range, get("editorGutter.commentGlyphForeground", p.editor_fg));
+        let overview = get("editorOverviewRuler.commentForeground", range);
+        let overview_unresolved = get("editorOverviewRuler.commentUnresolvedForeground", overview);
         LanguageColors {
+            comments: CommentColors {
+                range,
+                glyph,
+                unresolved: readable(range, get("editorGutter.commentUnresolvedGlyphForeground", glyph)),
+                draft: readable(range, get("editorGutter.commentDraftGlyphForeground", glyph)),
+                overview,
+                overview_unresolved,
+                overview_draft: get("editorOverviewRuler.commentDraftForeground", overview_unresolved),
+            },
             bg,
             fg,
             border,
@@ -662,11 +698,12 @@ impl Data {
             selected,
             selected_fg: readable(
                 selected,
-                get("editorSuggestWidget.selectedForeground", p.strong),
+                get("editorSuggestWidget.selectedForeground", get("quickInputList.focusForeground",p.strong)),
             ),
             selected_icon: self
                 .colors
                 .get("editorSuggestWidget.selectedIconForeground")
+                .or_else(||self.colors.get("quickInputList.focusIconForeground"))
                 .copied(),
             outline: selected.blend(self.get(
                 &[
@@ -741,7 +778,7 @@ impl Data {
             return None;
         }
         let colors = self.palette(kind);
-        let language = self.language_colors(colors);
+        let language = self.language_colors(colors, kind);
         let fg = colors.editor_fg;
         let mut syntax = Theme::default();
         syntax.settings.foreground = Some(token(fg));

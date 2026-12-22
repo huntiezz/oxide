@@ -72,7 +72,7 @@ fn local_to(root: &Project, file: &Path) -> bool {
     file.is_absolute() && file.is_file() && root.contains(file)
 }
 fn eligible(root: &Project, d: &Doc) -> bool {
-    d.b.rope.len_bytes() <= LIMIT
+    d.binary.is_none() && d.b.rope.len_bytes() <= LIMIT
         && (d.listed || d.dirty())
         && d.path
             .as_deref()
@@ -87,6 +87,7 @@ impl App {
     pub(super) fn extension_document_visible(&self) -> bool {
         let d = self.doc();
         self.trusted
+            && d.binary.is_none()
             && !self.notebook_enabled(self.current())
             && !self.welcome
             && self.extensions.selected.is_none()

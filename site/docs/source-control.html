@@ -66,6 +66,9 @@
       <article><p>Install Git and make sure <code>git --version</code> works in a new terminal. Open a local repository folder and grant trust after reviewing it.</p>
 <h2 id="stage-a-file"><a href="#stage-a-file">Stage a file</a></h2><p>Open Source Control with <strong>Ctrl+Shift+G</strong>. Select a changed file to inspect the difference. Use the plus action to stage that file, then review it under <strong>Staged Changes</strong>.</p>
 <p>If you edit a staged file again, Git can list it twice. The staged entry is what is ready to commit. The entry under <strong>Changes</strong> is the remaining difference between the index and your working copy. Unstaging a file leaves your working copy intact.</p>
+<h2 id="review-changes-and-commit"><a href="#review-changes-and-commit">Review changes and commit</a></h2><p>The two panes scroll together. Use F7 and Shift+F7 to move between changes. Use the diff toolbar to switch to an inline comparison or open the file for editing.</p>
+<p>Open the repository root, stage your changes, then write a message and click <strong>Commit</strong>. Oxide checks that the index and branch still match the reviewed snapshot. If another tool has changed either, refresh and check the new diff. Commits use your local Git identity and hooks.</p>
+<p>Use <strong>Graph</strong> to inspect commit history and filter by branch, author, message or commit ID. Select a commit to open its patch. To change branches, save your editors and finish or set aside any pending changes first.</p>
 <h2 id="see-who-changed-a-line"><a href="#see-who-changed-a-line">See who changed a line</a></h2><p>Put the caret on a tracked line and run <strong>Git: Show Line Blame</strong>. To inspect earlier changes to the whole file, choose <strong>Git: Show File History</strong> and select a revision. Unsaved lines can differ from the content in Git.</p>
 <h2 id="confirm-the-exact-staged-set"><a href="#confirm-the-exact-staged-set">Confirm the exact staged set</a></h2><p>Before committing, you can review it in the <a href="/docs/terminal">integrated terminal</a>.</p>
 <div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>git status --short
@@ -79,7 +82,7 @@ git diff --cached</code></pre></div><p>Use <code>git commit</code> after reviewi
       <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/source-control.mdx">Edit this page on GitHub ↗</a></div>
       <nav class="pager" aria-label="Other pages"><a href="/docs/binary"><small>← Previous</small>Inspect EXEs and ZIPs</a><a href="/docs/appearance"><small>Next →</small>Themes and motion</a></nav>
     </main>
-    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#stage-a-file">Stage a file</a><a href="#see-who-changed-a-line">See who changed a line</a><a href="#confirm-the-exact-staged-set">Confirm the exact staged set</a></nav>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#stage-a-file">Stage a file</a><a href="#review-changes-and-commit">Review changes and commit</a><a href="#see-who-changed-a-line">See who changed a line</a><a href="#confirm-the-exact-staged-set">Confirm the exact staged set</a></nav>
       <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
     </aside>
   </div>

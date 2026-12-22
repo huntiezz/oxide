@@ -716,6 +716,7 @@ fn references(
                         matches: &[],
                         diagnostics: &[],
                         debug: Default::default(),
+                        comments: None,
                     },
                 );
                 if response.double_clicked() {

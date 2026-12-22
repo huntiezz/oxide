@@ -73,7 +73,7 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
     match id {
         0 => (
             &[
-                New, NewWindow, Open, Folder, OpenWorkspace, Recent, AddFolder, SaveWorkspace, Save, SaveAs, SaveAll, Review, Settings, Shortcuts, ColorTheme,
+                New, NewWindow, Open, Folder, OpenWorkspace, Recent, AddFolder, SaveWorkspace, Save, SaveAs, SaveAll, RevertFile, Review, Settings, Shortcuts, ColorTheme,
                 Trust, Close, Quit,
             ],
             &[2, 6, 8, 12, 14],
@@ -709,13 +709,13 @@ impl App {
                         FontId::proportional(24.),
                         palette.activity_dim.lerp_to_gamma(palette.activity_fg,focus.max(hover)),
                     );
-                    if side == Side::Git && self.trusted && !self.project.git.changes.is_empty() {
+                    if side == Side::Git && self.trusted && self.project.git_count() > 0 {
                         let at = r.center() + vec2(9., 9.);
                         p.circle_filled(at, 8., colors().blue);
                         p.text(
                             at,
                             Align2::CENTER_CENTER,
-                            self.project.git.changes.len().min(99).to_string(),
+                            self.project.git_count().min(99).to_string(),
                             FontId::proportional(11.),
                             Color32::WHITE,
                         );
@@ -791,11 +791,14 @@ impl App {
                         action = Some(a);
                     }
                 };
-                if self.trusted && self.project.git.available {
+                if self.trusted && let Some(repo) = self.doc().path.as_deref()
+                    .and_then(|path|self.project.repository_for(path)).or_else(||self.project.repositories().next()) {
+                    let unstaged=if repo.changes.last().is_some_and(|c|!c.staged) {"*"}else{""};
+                    let staged=if repo.changes.first().is_some_and(|c|c.staged) {"+"}else{""};
                     left(
-                        &format!("{}  {}", i::GIT_BRANCH, self.project.git.branch),
-                        "Source Control",
-                        Git,
+                        &format!("{}  {}{unstaged}{staged}", i::GIT_BRANCH,repo.branch),
+                        "Git: Checkout to…",
+                        GitCheckout,
                     );
                 }
                 let mut counts = [0usize; 2];
@@ -854,7 +857,17 @@ impl App {
                         FrameMeter,
                     );
                 }
-                if let Some((cell,total,editing))=self.notebook_status() {
+                if self.active_preview() {
+                    if let Some((zoom,dimensions,size))=self.preview_status(){
+                        add(&size,"Open Hex Editor",BinaryHex);
+                        add(&dimensions,"Actual Size",ImageActual);
+                        add(&zoom,"Toggle Whole Image and Actual Size",if zoom=="Whole Image"{ImageActual}else{ImageFit});
+                    }
+                } else if let Some((offset,selection,mode))=self.binary_status(){
+                    add(mode,"Switch byte format",if mode=="Hex"{BinaryBits}else{BinaryHex});
+                    add(&selection,"Save Selection As…",BinarySave);
+                    add(&offset,"Go to Offset  Ctrl+G",BinaryGoto);
+                } else if let Some((cell,total,editing))=self.notebook_status() {
                     add(&format!("Cell {cell} of {total}"),"Focus Notebook Cell",if total>0 { NotebookEdit } else { NotebookCode });
                     if editing {
                         add(&format!("Spaces: {}",self.doc().b.tab_size),"Select Indentation",ChangeIndent);

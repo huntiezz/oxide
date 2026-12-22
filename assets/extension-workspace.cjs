@@ -329,6 +329,8 @@ function createWorkspace(host) {
         'SaveNotebookDocument',
         'CloseNotebookDocument',
         'ChangeWorkspaceFolders',
+        'ChangeWorkspaceFolderLocations',
+        'ChangeWorkspaceTrustedFolders',
         'ChangeActiveNotebookEditor',
         'ChangeVisibleNotebookEditors',
         'ChangeNotebookEditorSelection',
@@ -2230,6 +2232,49 @@ function createWorkspace(host) {
         for (const doc of pending) if (!(await doc.save())) return false;
         return true;
     }
+    // This host exists only while the native workspace is trusted. A resource
+    // request cannot expand that trust to a repository outside those roots.
+    async function isResourceTrusted(resource) {
+        if (resource?.scheme !== 'file' || !path.isAbsolute(resource.fsPath)) return false;
+        const file = path.resolve(resource.fsPath);
+        const folder = host.folderFor(file);
+        if (!folder) return false;
+        try {
+            const canonical = await fs.promises.realpath(folder.uri.fsPath);
+            let ancestor = file;
+            for (;;) {
+                try {
+                    await fs.promises.lstat(ancestor);
+                    break;
+                } catch (error) {
+                    if (error.code !== 'ENOENT' || path.dirname(ancestor) === ancestor) return false;
+                    ancestor = path.dirname(ancestor);
+                }
+            }
+            const resolved = path.resolve(await fs.promises.realpath(ancestor), path.relative(ancestor, file));
+            return host.folders.includes(folder) && within(canonical, resolved);
+        } catch {
+            return false;
+        }
+    }
+    let resolvingLocations = false;
+    function resolveLocations() {
+        const event = events.ChangeWorkspaceFolderLocations;
+        if (resolvingLocations || !event.listeners.size) return;
+        resolvingLocations = true;
+        queueMicrotask(() => {
+            resolvingLocations = false;
+            const changed = host.folders.filter(folder => !folder.locations);
+            for (const folder of changed) {
+                Object.defineProperty(folder, 'locations', {
+                    value: Object.freeze([Object.freeze({ uri: folder.uri, name: folder.name })]),
+                    enumerable: true
+                });
+            }
+            if (changed.length) event.fire({ workspaceFolders: changed });
+        });
+    }
+    events.ChangeWorkspaceFolders.event(resolveLocations);
     const workspace = {
         isTrusted: true,
         isAgentManaged: false,
@@ -2264,6 +2309,15 @@ function createWorkspace(host) {
             return includeWorkspaceFolder ? folder.name + '/' + result : result;
         },
         onDidGrantWorkspaceTrust: host.never,
+        isResourceTrusted,
+        requestResourceTrust: ({ uri }) => isResourceTrusted(uri),
+        requestWorkspaceTrust: async () => true,
+        onDidChangeWorkspaceTrustedFolders: events.ChangeWorkspaceTrustedFolders.event,
+        onDidChangeWorkspaceFolderLocations(...args) {
+            const listener = events.ChangeWorkspaceFolderLocations.event(...args);
+            resolveLocations();
+            return listener;
+        },
         onDidChangeWorkspaceFolders: events.ChangeWorkspaceFolders.event,
         ...expose(
             'OpenTextDocument',
@@ -2387,6 +2441,7 @@ function createWorkspace(host) {
         setTextDocumentLanguage,
         identity,
         applyEdits,
+        applyTextBatch,
         docFor,
         serializerCall,
         reloadSettings,

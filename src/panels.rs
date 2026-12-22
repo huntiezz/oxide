@@ -146,11 +146,7 @@ impl App {
                                 self.extensions.refresh(ctx);
                             }
                         }
-                        Side::Git => {
-                            if btn(ui, i::REFRESH, "Refresh Git") {
-                                self.project.refresh_git();
-                            }
-                        }
+                        Side::Git => self.scm_actions(ui),
                         _ => {
                             if btn(ui, i::CLOSE, "Close Side Bar") {
                                 self.sidebar = false;
@@ -225,8 +221,17 @@ impl App {
                     }
                     Side::Git => {
                         if self.has_scm_sections() {
+                            if self.project.repositories().next().is_some() {
+                                let rect=ui.available_rect_before_wrap();
+                                let height=(rect.height()*0.55).round();
+                                let built_in=Rect::from_min_size(rect.min,vec2(rect.width(),height));
+                                ui.scope_builder(UiBuilder::new().max_rect(built_in), |ui| {
+                                    ui.shrink_clip_rect(built_in);
+                                    self.git_panel(ui);
+                                });
+                                ui.painter().hline(rect.x_range(),built_in.bottom(),Stroke::new(1.0_f32,colors().line));
+                            }
                             ScrollArea::vertical().id_salt("source-control").show(ui, |ui| {
-                                if self.project.git.available { self.git_panel(ui); }
                                 self.scm_sections(ui);
                             });
                         } else {
@@ -307,106 +312,6 @@ impl App {
         if !open {
             self.git_view = None;
         }
-    }
-    fn git_panel(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(10.);
-            if ui.button(format!("{}  File History", i::HISTORY)).clicked() {
-                self.action(ui.ctx(), FileHistory)
-            }
-            if ui.button("Line Blame").clicked() {
-                self.action(ui.ctx(), Blame)
-            }
-        });
-        ui.add_space(10.);
-        let git = &self.project.git;
-        if !git.available {
-            ui.add_space(8.);
-            ui.indent("none", |ui| {
-                ui.label(if self.project.git_busy {
-                    "Reading Git status…"
-                } else {
-                    "No Git repository detected."
-                });
-            });
-            return;
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(12.);
-            ui.label(format!("{}  {}", i::GIT_BRANCH, git.branch));
-        });
-        ui.add_space(12.);
-        if git.changes.is_empty() {
-            ui.indent("clean", |ui| {
-                ui.label("No pending changes");
-            });
-            return;
-        }
-        let changes = git.changes.clone();
-        ScrollArea::vertical().id_salt("scm").show(ui, |ui| {
-            for staged in [true, false] {
-                let count = changes.iter().filter(|c| c.staged == staged).count();
-                if count == 0 {
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(10.);
-                    section(
-                        ui,
-                        &format!(
-                            "{}  {}    {count}",
-                            i::CHEVRON_DOWN,
-                            if staged { "STAGED CHANGES" } else { "CHANGES" }
-                        ),
-                    );
-                });
-                for change in changes.iter().filter(|c| c.staged == staged) {
-                    let path = &change.path;
-                    ui.horizontal(|ui| {
-                        ui.add_space(14.);
-                        ui.colored_label(
-                            if staged { colors().green } else { colors().orange },
-                            change.status.to_string(),
-                        );
-                        let (icon, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
-                        paint_file(ui.painter(), icon.center(), path, 16.);
-                        let label = RichText::new(name(path)).size(13.);
-                        if ui
-                            .add_sized(
-                                [ui.available_width() - 62., 24.],
-                                Button::new(label).frame(false).truncate(),
-                            )
-                            .on_hover_text(format!("Open Diff\n{}", path.display()))
-                            .clicked()
-                        {
-                            match self.project.diff(path, staged) {
-                                Ok(s) => {
-                                    let d = Doc::new(format!("{}.diff", name(path)), &s, None);
-                                    let n = self.add(d);
-                                    self.activate(n);
-                                }
-                                Err(e) => self.notice(e),
-                            }
-                        }
-                        if btn(ui, i::GO_TO_FILE, "Open File") {
-                            self.open(path.clone())
-                        }
-                        if btn(
-                            ui,
-                            if staged { i::REMOVE } else { i::ADD },
-                            if staged {
-                                "Unstage Changes"
-                            } else {
-                                "Stage Changes"
-                            },
-                        ) {
-                            self.project.stage(path, !staged)
-                        }
-                    });
-                }
-                ui.add_space(10.);
-            }
-        });
     }
     fn settings_panel(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().id_salt("settings").show(ui, |ui| {

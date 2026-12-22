@@ -1282,3 +1282,69 @@ exports.activate = context => {
     editor.frame(vec![]);
     assert!(!editor.app.extensions.running());
 }
+
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn external_changes_resync_the_inactive_type_script_file_and_active_member_list() {
+    let mut editor = typescript_fixture();
+    editor.app.duplicate_group(false);
+    let sibling = editor._project.path().join("geometry.ts");
+    let primary = editor._project.path().join("animation.ts");
+    editor.app.open(sibling.clone());
+    editor.frame(vec![]);
+    let right = editor.app.second.unwrap();
+    editor.until("sync sibling", |app| {
+        app.language.synced.get(&sibling) == Some(&app.docs[right].b.revision)
+    });
+    editor.app.focus_group(false);
+    let before = editor.app.docs[right].b.revision;
+    fs::write(
+        &sibling,
+        "export const user = { displayName: 'Ada', count: 1 };\n",
+    )
+    .unwrap();
+    let src = "import { user } from './geometry';\nuser.";
+    fs::write(&primary, src).unwrap();
+    editor.until("external changes synchronized", |app| {
+        let inactive = app.docs[right].b.revision;
+        app.doc().b.text() == src
+            && inactive > before
+            && app.language.synced.get(&sibling) == Some(&inactive)
+            && app.language.synced.get(&primary) == Some(&app.doc().b.revision)
+    });
+    let head = editor.app.doc().b.len();
+    editor.app.doc_mut().b.set_cursor(head, false);
+    editor.press(Key::Space, Modifiers::COMMAND);
+    editor.until("reloaded TypeScript members", |app| {
+        app.suggest.items.iter().any(|i| i.label == "displayName")
+    });
+    assert!(editor.app.suggest.items.iter().any(|i| i.label == "count"));
+    assert!(!editor.app.doc().dirty() && !editor.app.docs[right].dirty());
+    assert_eq!(fs::read_to_string(primary).unwrap(), src);
+}
+
+#[test]
+fn keyword_lists_are_shared_with_notebooks_and_sql_matches_casing() {
+    for (ext, word) in [
+        ("go", "func"),
+        ("python", "def"),
+        ("jl", "function"),
+        ("r", "TRUE"),
+        ("cpp", "namespace"),
+        ("luau", "type"),
+    ] {
+        assert!(
+            intelligence::keywords(ext)
+                .split_whitespace()
+                .any(|s| s == word)
+        );
+    }
+    for (prefix, expected) in [("SE", "SELECT"), ("se", "select")] {
+        let d = Doc::new("demo.sql".into(), prefix, None);
+        assert!(
+            intelligence::local_items(&d, 2, prefix)
+                .iter()
+                .any(|item| item.label == expected)
+        );
+    }
+}

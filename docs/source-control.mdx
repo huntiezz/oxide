@@ -12,6 +12,14 @@ Open Source Control with **Ctrl+Shift+G**. Select a changed file to inspect the 
 
 If you edit a staged file again, Git can list it twice. The staged entry is what is ready to commit. The entry under **Changes** is the remaining difference between the index and your working copy. Unstaging a file leaves your working copy intact.
 
+## Review changes and commit
+
+The two panes scroll together. Use F7 and Shift+F7 to move between changes. Use the diff toolbar to switch to an inline comparison or open the file for editing.
+
+Open the repository root, stage your changes, then write a message and click **Commit**. Oxide checks that the index and branch still match the reviewed snapshot. If another tool has changed either, refresh and check the new diff. Commits use your local Git identity and hooks.
+
+Use **Graph** to inspect commit history and filter by branch, author, message or commit ID. Select a commit to open its patch. To change branches, save your editors and finish or set aside any pending changes first.
+
 ## See who changed a line
 
 Put the caret on a tracked line and run **Git: Show Line Blame**. To inspect earlier changes to the whole file, choose **Git: Show File History** and select a revision. Unsaved lines can differ from the content in Git.

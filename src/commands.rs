@@ -25,6 +25,7 @@ actions! {
     Save,"File: Save","Ctrl+S";
     SaveAs,"File: Save As…","Ctrl+Shift+S";
     SaveAll,"File: Save All","Ctrl+Alt+S";
+    RevertFile,"File: Revert File","";
     Close,"File: Close Editor","Ctrl+W";
     Quit,"File: Exit","Alt+F4";
     Undo,"Edit: Undo","Ctrl+Z";
@@ -57,6 +58,12 @@ actions! {
     ImportSettings,"Preferences: Import VS Code Settings…","";
     ImportSnippets,"Preferences: Import Snippets for Current Language…","";
     Git,"View: Source Control","Ctrl+Shift+G";
+    GitRefresh,"Git: Refresh","";
+    GitStageAll,"Git: Stage All Changes","";
+    GitUnstageAll,"Git: Unstage All Changes","";
+    GitCommit,"Git: Commit Staged…","";
+    GitCheckout,"Git: Checkout to…","";
+    GitOpenChanges,"Git: Open Changes","";
     Problems,"View: Problems","Ctrl+Shift+M";
     Outline,"View: Outline","";
     Sidebar,"View: Toggle Primary Side Bar","Ctrl+B";
@@ -84,6 +91,14 @@ actions! {
     ToggleTypeHints,"JavaScript and TypeScript: Toggle Inferred Types and Parameter Names","";
     ToggleReferenceLenses,"JavaScript and TypeScript: Toggle References CodeLens","";
     ToggleImplementationLenses,"JavaScript and TypeScript: Toggle Implementations CodeLens","";
+    ReviewAdd,"Comments: Add Comment on Current Selection","Ctrl+K Ctrl+Alt+C";
+    ReviewFocus,"Comments: Focus Comment on Current Line","";
+    ReviewNextThread,"Comments: Go to Next Comment Thread","Alt+F9";
+    ReviewPreviousThread,"Comments: Go to Previous Comment Thread","Shift+Alt+F9";
+    ReviewNextCommented,"Comments: Go to Next Commented Range","Alt+F10";
+    ReviewPreviousCommented,"Comments: Go to Previous Commented Range","Shift+Alt+F10";
+    ReviewNextRange,"Comments: Go to Next Commenting Range","Ctrl+K Ctrl+Alt+Down";
+    ReviewPreviousRange,"Comments: Go to Previous Commenting Range","Ctrl+K Ctrl+Alt+Up";
     TriggerHighlight,"Trigger Symbol Highlight","";
     NextHighlight,"Go to Next Symbol Highlight","F7";
     PreviousHighlight,"Go to Previous Symbol Highlight","Shift+F7";
@@ -212,6 +227,28 @@ actions! {
     NotebookQuitEdit,"Notebook: Stop Editing Cell","";
     NotebookDelete,"Notebook: Delete Cell","";
     NotebookSplit,"Notebook: Split Cell","";
+    MarkdownPreview,"Markdown: Open Preview","";
+    MarkdownToggle,"Markdown: Toggle Preview","Ctrl+Shift+V";
+    MarkdownBeside,"Markdown: Open Preview to the Side","Ctrl+K V";
+    MarkdownSource,"Markdown: Show Source","";
+    ImageOpen,"Image Preview: Open Image","";
+    ImageFit,"Image Preview: Fit Whole Image","";
+    ImageActual,"Image Preview: Actual Size","";
+    ImageZoomIn,"Image Preview: Zoom In","";
+    ImageZoomOut,"Image Preview: Zoom Out","";
+    BinaryHex,"Hex Editor: View Hexadecimal Bytes","";
+    BinaryBits,"Hex Editor: View Binary Digits","";
+    BinaryArchive,"Hex Editor: Toggle ZIP Explorer","";
+    BinaryGoto,"Hex Editor: Go to Offset","Ctrl+G";
+    BinaryFind,"Hex Editor: Find Bytes","Ctrl+F";
+    BinaryCopy,"Hex Editor: Copy Selection as Hex","";
+    BinaryCopyBits,"Hex Editor: Copy Selection as Binary","";
+    BinaryCopyText,"Hex Editor: Copy Selection as Text","";
+    BinaryCopyOffset,"Hex Editor: Copy Offset","";
+    BinarySave,"Hex Editor: Save Selection As…","";
+    BinaryReload,"Hex Editor: Reload File","";
+    BinaryInspector,"Hex Editor: Toggle Data Inspector","";
+    BinaryText,"Hex Editor: Reopen With Text Editor","";
     Chat,"Chat: Open Chat","Ctrl+Alt+I";
     Ask,"Chat: Ask About Selection","Ctrl+I";
     AgentRegistry,"Chat: Browse Agent Registry","";
@@ -321,6 +358,10 @@ fn editing(k: K, m: Modifiers) -> Option<Action> {
         (true, true, false, K::Z) | (true, false, false, K::Y) => Redo,
         (true, false, false, K::A) => SelectAll,
         (true, false, false, K::D) => NextMatch,
+        (false,false,true,K::F9)=>ReviewNextThread,
+        (false,true,true,K::F9)=>ReviewPreviousThread,
+        (false,false,true,K::F10)=>ReviewNextCommented,
+        (false,true,true,K::F10)=>ReviewPreviousCommented,
         (false,false,false,K::F7)=>NextHighlight,
         (false,true,false,K::F7)=>PreviousHighlight,
         (true, true, false, K::L) => AllMatches,
@@ -344,13 +385,15 @@ impl App {
             self.search.focus = true
         }
         if side == Side::Git {
-            self.project.refresh_git()
+            self.scm.open(&mut self.project)
         }
     }
     pub fn action(&mut self, ctx: &Context, action: Action) {
         self.menu = None;
         self.palette = None;
         if self.notebook_intercept(ctx,action){return;}
+        if self.preview_intercept(ctx,action){return;}
+        if self.binary_intercept(ctx,action){return;}
         if !self.trusted && matches!(action, Task | Repeat | Terminal | NewTerminal | Blame | FileHistory) {
             self.trust_dialog = true;
             return;
@@ -396,6 +439,7 @@ impl App {
                     | Suggest
                     | Definition
                     | NextHighlight | PreviousHighlight | TriggerHighlight
+                    | ReviewAdd|ReviewFocus|ReviewNextThread|ReviewPreviousThread|ReviewNextCommented|ReviewPreviousCommented|ReviewNextRange|ReviewPreviousRange
                     | Declaration | TypeDefinition | Implementations | References
                     | ProviderSymbols | Rename | QuickFix | FormatSelection
                     | Hover
@@ -411,8 +455,9 @@ impl App {
                     self.welcome = false;
                     return;
                 }
-                Save | SaveAs | Undo | Redo | Copy | Cut | Paste | SelectAll | NextMatch
+                Save | SaveAs | RevertFile | Undo | Redo | Copy | Cut | Paste | SelectAll | NextMatch
                 | NextHighlight | PreviousHighlight | TriggerHighlight
+                | ReviewAdd|ReviewFocus|ReviewNextThread|ReviewPreviousThread|ReviewNextCommented|ReviewPreviousCommented|ReviewNextRange|ReviewPreviousRange
                 | PreviousMatch | MoveNextMatch | MovePreviousMatch | CursorsLineEnds | CursorsTop | CursorsBottom
                 | AllMatches | Above | Below | Comment | Duplicate | DeleteLine => return,
                 Split | Zen | Review | Multi | Suggest | Snippets | Hover | Definition | Format
@@ -452,6 +497,11 @@ impl App {
         match action {
             ProfileView => self.side(Side::Profile),
             NotebookText | NotebookOpen => self.notebook_mode(self.current(),action==NotebookOpen),
+            MarkdownPreview | MarkdownToggle | MarkdownBeside | MarkdownSource | ImageOpen
+                | ImageFit | ImageActual | ImageZoomIn | ImageZoomOut => self.preview_command(action),
+            BinaryHex | BinaryBits | BinaryArchive | BinaryGoto | BinaryFind | BinaryCopy
+                | BinaryCopyBits | BinaryCopyText | BinaryCopyOffset | BinarySave | BinaryReload
+                | BinaryInspector | BinaryText => self.binary_command(ctx,action),
             NotebookNew | NotebookSelect | NotebookRun | NotebookRunAdvance | NotebookRunInsert
                 | NotebookRunAbove | NotebookRunBelow | NotebookRunAll | NotebookStop | NotebookCode
                 | NotebookAbove | NotebookMarkdown | NotebookMoveUp | NotebookMoveDown | NotebookToCode
@@ -565,6 +615,7 @@ impl App {
             SaveAs => {
                 self.save_doc(self.current(), true);
             }
+            RevertFile => self.revert_file(ctx),
             Save | SaveAll => {
                 for i in 0..self.docs.len() {
                     if action == Save
@@ -585,6 +636,7 @@ impl App {
             }
             Explorer => self.side(Side::Explorer),
             Git => self.side(Side::Git),
+            GitRefresh | GitStageAll | GitUnstageAll | GitCommit | GitCheckout | GitOpenChanges => self.scm_command(ctx,action),
             Problems | TogglePanel | PanelSize | OutputPanel | DebugConsole | Ports | NewTerminal=>self.panel_action(ctx,action),
             Outline => self.side(Side::Outline),
             ColorTheme => self.open_theme_picker(ctx),
@@ -603,6 +655,7 @@ impl App {
             ChangeLanguage => self.pick_language(ctx),
             ChangeIndent | ChangeEol | ChangeEncoding => self.pick_status(ctx, action),
             StickyScroll=>self.prefs.sticky_scroll = !self.prefs.sticky_scroll,
+            ReviewAdd|ReviewFocus|ReviewNextThread|ReviewPreviousThread|ReviewNextCommented|ReviewPreviousCommented|ReviewNextRange|ReviewPreviousRange=>self.editor_comment_action(ctx,action),
             ToggleHighlights | NextHighlight | PreviousHighlight | TriggerHighlight=>self.symbol_highlight(ctx,action),
             ToggleHints | ToggleLenses | ToggleTypeHints | ToggleReferenceLenses | ToggleImplementationLenses=>self.annotation_command(ctx,action),
             InlineTrigger | InlineAccept | InlineWord | InlineLine | InlinePrevious | InlineNext | InlineHide | InlineToggle=>self.inline_command(ctx,action),
@@ -1013,9 +1066,15 @@ impl App {
             if !term && let Some((key,m))=press && self.testing_shortcut(ctx,now,key,m) {
                 return;
             }
+            if !term && !focused && let Some((Key::F7,m))=press && let Some(review)=&mut self.review {
+                review.jump(if m.shift{-1}else{1});
+                return;
+            }
             if !term && let Some((key,m))=press && self.notebook_keyboard(ctx,key,m,focused){
                 return;
             }
+            if !term && let Some((key,m))=press && self.preview_key(ctx,key,m,focused){return;}
+            if !term && let Some((key,m))=press && self.binary_keyboard(ctx,key,m,focused){return;}
             if let Event::Key {
                 key,
                 modifiers: m,
@@ -1027,10 +1086,19 @@ impl App {
                     && now <= deadline
                 {
                     self.status = None;
-                    if !m.command && !m.ctrl && !m.alt && !m.shift && key == K::Z {
+                    if !m.command && !m.ctrl && !m.alt && !m.shift && key == K::V && self.markdown_available(self.current()) {
+                        self.action(ctx,MarkdownBeside);
+                    } else if !m.command && !m.ctrl && !m.alt && !m.shift && key == K::Z {
                         self.action(ctx,Zen);
                     }else if !m.command && !m.ctrl && !m.alt && !m.shift && key == K::M {
                         self.action(ctx, ChangeLanguage);
+                    } else if m.command && !m.shift && m.alt && !term && !focused {
+                        match key {
+                            K::C=>self.action(ctx,ReviewAdd),
+                            K::ArrowDown=>self.action(ctx,ReviewNextRange),
+                            K::ArrowUp=>self.action(ctx,ReviewPreviousRange),
+                            _=>self.notice("No matching review command for this key chord."),
+                        }
                     } else if m.command && m.shift && !m.alt && key==K::L {
                         self.action(ctx,ToggleRecursive);
                     } else if m.command && !m.alt && !m.shift {
@@ -1205,6 +1273,7 @@ impl App {
                     || self.welcome
                     || focused
                     || self.active_notebook()
+                    || self.active_binary() || self.active_preview()
                     || self.multiple.is_some()
                     || self.review.is_some()
                 {
@@ -1263,6 +1332,7 @@ impl App {
                 || self.welcome
                 || focused
                 || self.active_notebook()
+                || self.active_binary() || self.active_preview()
                 || term
                 || self.multiple.is_some()
                 || self.review.is_some()
@@ -1486,15 +1556,7 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(190));
                 return;
             }
-            let lang = match d.ext.as_str() {
-                "jsonc" | "less" | "scss" => d.ext.clone(),
-                "htm" => "html".into(),
-                "tsx" => "typescriptreact".into(),
-                "jsx" => "javascriptreact".into(),
-                "cs" => "csharp".into(),
-                "cpp" | "h" => "cpp".into(),
-                _ => d.language().to_ascii_lowercase(),
-            };
+            let lang = d.service_language();
             client.sync(p, &lang, &d.b.text());
             self.language.synced.insert(p.clone(), d.b.revision);
         }

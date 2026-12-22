@@ -43,6 +43,13 @@ impl Manager {
         for (_, request) in std::mem::take(&mut self.controls.approvals) {
             self.reply_to(&request, false);
         }
+        let (granted, keys) = self.secrets.revoke();
+        if granted {
+            self.send(json!({"op":"secretStorage","action":"revoke"}));
+        }
+        for key in keys {
+            self.send(json!({"op":"reply","key":key,"value":false}));
+        }
         self.controls.visible.clear();
         self.controls.badges.clear();
         self.controls.reveal = None;
@@ -140,11 +147,144 @@ fn terminal_id(v: &Value) -> Option<&str> {
         !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
     })
 }
+const PRIVATE_DEFAULTS: &[(&str, &str)] = &[
+    ("DO_NOT_TRACK", "1"),
+    ("VSCODE_TELEMETRY_LEVEL", "off"),
+    ("OTEL_SDK_DISABLED", "true"),
+    ("NO_TELEMETRY", "1"),
+    ("DISABLE_TELEMETRY", "1"),
+    ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
+    ("NPM_CONFIG_FUND", "false"),
+    ("NPM_CONFIG_AUDIT", "false"),
+];
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum EnvironmentChange {
+    Replace { name: String, value: String },
+    Append { name: String, value: String },
+    Prepend { name: String, value: String },
+    Remove { name: String },
+}
+impl EnvironmentChange {
+    fn fields(&self) -> (&str, &str, Option<&str>) {
+        match self {
+            Self::Replace { name, value } => ("Replace", name, Some(value)),
+            Self::Append { name, value } => ("Append", name, Some(value)),
+            Self::Prepend { name, value } => ("Prepend", name, Some(value)),
+            Self::Remove { name } => ("Remove", name, None),
+        }
+    }
+    fn valid(&self) -> bool {
+        let (_, name, value) = self.fields();
+        (1..=256).contains(&name.len())
+            && name
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
+            && !PRIVATE_DEFAULTS
+                .iter()
+                .any(|(reserved, _)| name.eq_ignore_ascii_case(reserved))
+            && value.is_none_or(|s| s.len() <= 32768 && !s.contains('\0'))
+    }
+}
+#[derive(Default)]
+struct ApprovedEnvironment {
+    strict: bool,
+    entries: Vec<EnvironmentChange>,
+}
+impl ApprovedEnvironment {
+    fn parse(v: &Value) -> Option<Self> {
+        if !v["env"].is_null() {
+            return None;
+        }
+        if v.get("environment").is_none() && v.get("strictEnv").is_none() {
+            return Some(Self::default());
+        }
+        if !(v["op"] == "terminal" && v["action"] == "create"
+            || v["op"] == "taskApproval" && matches!(v["mode"].as_str(), Some("process" | "shell")))
+        {
+            return None;
+        }
+        let strict = v["strictEnv"].as_bool()?;
+        if v["environment"].as_array()?.len() > 128 {
+            return None;
+        }
+        let entries: Vec<EnvironmentChange> =
+            serde_json::from_value(v["environment"].clone()).ok()?;
+        entries
+            .iter()
+            .all(EnvironmentChange::valid)
+            .then_some(Self { strict, entries })
+    }
+    /// Validate before queueing and again after consent. Never expand an
+    /// inherited value for display or send it to the extension host.
+    fn apply(self, cmd: &mut portable_pty::CommandBuilder) {
+        if self.strict {
+            cmd.env_clear();
+        }
+        for change in self.entries {
+            match change {
+                EnvironmentChange::Replace { name, value } => cmd.env(name, value),
+                EnvironmentChange::Remove { name } => cmd.env_remove(name),
+                EnvironmentChange::Append { name, value } => {
+                    let mut joined = cmd.get_env(&name).unwrap_or_default().to_owned();
+                    joined.push(value);
+                    cmd.env(name, joined);
+                }
+                EnvironmentChange::Prepend { name, value } => {
+                    let mut joined = std::ffi::OsString::from(value);
+                    joined.push(cmd.get_env(&name).unwrap_or_default());
+                    cmd.env(name, joined);
+                }
+            }
+        }
+        for (name, value) in PRIVATE_DEFAULTS {
+            cmd.env(name, value);
+        }
+    }
+    fn describe(&self, ui: &mut Ui) {
+        if !self.strict && self.entries.is_empty() {
+            return;
+        }
+        ui.label(
+            RichText::new("Environment")
+                .font(semibold(12.))
+                .color(colors().dim),
+        );
+        if self.strict {
+            ui.label(
+                "Start without inherited variables. Privacy and terminal defaults still apply.",
+            );
+        }
+        for (i, entry) in self.entries.iter().enumerate() {
+            let (action, name, value) = entry.fields();
+            let title = format!("{action}   {name}");
+            match value {
+                None => {
+                    ui.label(title);
+                }
+                Some(value) => {
+                    egui::CollapsingHeader::new(title)
+                        .id_salt(("environment", i))
+                        .show(ui, |ui| {
+                            let text = serde_json::to_string(value).unwrap_or_default();
+                            ui.add(
+                                Label::new(RichText::new(escape_bidi(&text)).monospace().size(13.))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                }
+            }
+        }
+    }
+}
 fn approval_valid(v: &Value, root: &project::Workspace) -> bool {
     if v["key"].as_u64().is_none() || v.to_string().len() > 65_536 {
         return false;
     }
-    if !v["env"].is_null() || v["strictEnv"].as_bool() == Some(true) {
+    if ApprovedEnvironment::parse(v).is_none() {
         return false;
     }
     let cwd = || {
@@ -155,6 +295,12 @@ fn approval_valid(v: &Value, root: &project::Workspace) -> bool {
         })
     };
     match v["op"].as_str() {
+        Some("secretApproval") => {
+            v.as_object().is_some_and(|fields| fields.len() == 3)
+                && v["extension"]
+                    .as_str()
+                    .is_some_and(crate::marketplace::valid_id)
+        }
         Some("preview") => preview_url(v).is_some(),
         Some("external") => external_url(v).is_some(),
         Some("workspaceFolders") => workspace_actions::proposed(root, v).is_ok(),
@@ -199,6 +345,9 @@ impl App {
             return;
         }
         self.release_output();
+        if let Some(reply) = self.extensions.secrets.poll(ctx) {
+            self.extensions.send(reply);
+        }
         let theme = self.extension_theme_key();
         if self.extensions.controls.theme != Some(theme)
             && self
@@ -277,6 +426,15 @@ impl App {
     }
     pub(super) fn host_control_request(&mut self, op: &str, v: &Value) -> bool {
         match op {
+            "secretStorage" => {
+                if !(self.trusted
+                    && self.has_folder
+                    && self.extensions.running()
+                    && self.extensions.secrets.request(v).is_some())
+                {
+                    self.extensions.reply_to(v, false);
+                }
+            }
             "chatResult" => self.extension_chat(v),
             "context" if self.trusted => {
                 let Some(key) = v["key"]
@@ -359,9 +517,12 @@ impl App {
                 }
                 self.extensions.reply_to(v, ok);
             }
-            "external" | "workspaceFolders" | "preview" | "taskApproval" | "terminal" => {
+            "external" | "workspaceFolders" | "preview" | "taskApproval" | "terminal"
+            | "secretApproval" => {
                 if self.trusted
                     && self.extensions.running()
+                    && (op != "secretApproval"
+                        || self.has_folder && self.extensions.secrets.eligible(v))
                     && (op != "terminal"
                         || v["action"] != "send"
                         || self.extensions.terminal_owned(v))
@@ -396,7 +557,7 @@ impl App {
                 true
             }
             Some("range") => {
-                let Some((ix,right)) = self.extension_editor_target(v) else {
+                let Some((ix, right)) = self.extension_editor_target(v) else {
                     return false;
                 };
                 let d = &mut self.docs[ix];
@@ -412,11 +573,14 @@ impl App {
                 if end < start {
                     return false;
                 }
-                d.in_group(right,|d|d.view.reveal_range(
-                    d.b.rope.char_to_line(start),
-                    d.b.rope.char_to_line(end),
-                    v["mode"].as_u64().unwrap_or(0).min(3) as u8,
-                )).is_some()
+                d.in_group(right, |d| {
+                    d.view.reveal_range(
+                        d.b.rope.char_to_line(start),
+                        d.b.rope.char_to_line(end),
+                        v["mode"].as_u64().unwrap_or(0).min(3) as u8,
+                    )
+                })
+                .is_some()
             }
             _ => false,
         }
@@ -431,7 +595,10 @@ impl App {
         let preview = v["op"] == "preview";
         let external = v["op"] == "external";
         let folders = v["op"] == "workspaceFolders";
-        let title = if external {
+        let secret = v["op"] == "secretApproval";
+        let title = if secret {
+            "Allow encrypted storage?"
+        } else if external {
             "Open a link in your browser?"
         } else if folders {
             "Change workspace folders?"
@@ -463,7 +630,9 @@ impl App {
                 });
                 let owner=v["extension"].as_str().filter(|s|!s.trim().is_empty()).unwrap_or("Unknown extension");
                 ui.add(Label::new(RichText::new(escape_bidi(owner)).font(semibold(13.))).wrap().selectable(true));
-                ui.label(if external{"This extension wants to open the following HTTPS address."}else if folders{
+                ui.label(if secret{
+                    "This extension wants to read, save and remove its own secrets in this profile. Access lasts until the extension host stops or workspace folders change."
+                }else if external{"This extension wants to open the following HTTPS address."}else if folders{
                     if self.project.workspace.file.is_some(){
                         "This updates your workspace file. Adding an untrusted folder switches this window to Restricted Mode."
                     }else{
@@ -473,6 +642,12 @@ impl App {
                     else{"Extensions have your local permissions. Only approve commands you recognize and trust."});
                 ui.separator();
                 ScrollArea::vertical().max_height((ctx.content_rect().height()-262.).clamp(84.,390.)).show(ui,|ui|{
+                    if secret{
+                        let profile=crate::cli::profile().name().unwrap_or("Default");
+                        ui.label(RichText::new(format!("Profile   {}",escape_bidi(profile))).font(semibold(13.)));
+                        ui.label("The system keychain protects the encryption key. Only allow extensions you trust. They run with your local permissions.");
+                        return;
+                    }
                     if let Some(url)=external_url(v).filter(|_|external){
                         ui.add(Label::new(RichText::new(url).monospace().size(13.5)).wrap().selectable(true));
                     }
@@ -503,11 +678,12 @@ impl App {
                             ui.add(Label::new(RichText::new(escape_bidi(&value)).monospace().size(13.)).wrap().selectable(true));
                         }else if launch && key=="shellPath"{ui.label("Default system shell");}
                     }
+                    if let Some(env)=ApprovedEnvironment::parse(v){env.describe(ui);}
                 });
                 ui.separator();
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                     deny|=action_button(ui,"Cancel",false).clicked();
-                    accept=action_button(ui,"Allow Once",true).clicked();
+                    accept=action_button(ui,if secret{"Allow for Session"}else{"Allow Once"},true).clicked();
                 });
             });
             deny |= response.should_close();
@@ -554,6 +730,9 @@ impl App {
         clear_focus(ctx);
     }
     fn approved_extension_action(&mut self, v: &Value, ctx: &Context) -> bool {
+        if v["op"] == "secretApproval" {
+            return self.has_folder && self.extensions.secrets.allow(v);
+        }
         if v["op"] == "taskApproval" {
             return true;
         }
@@ -581,6 +760,9 @@ impl App {
         };
         match v["action"].as_str() {
             Some("create") => {
+                let Some(environment) = ApprovedEnvironment::parse(v) else {
+                    return false;
+                };
                 let command = v["shellPath"].as_str().map(|exe| {
                     let args = v["shellArgs"]
                         .as_array()
@@ -603,6 +785,7 @@ impl App {
                     name,
                     PathBuf::from(string(&v["cwd"])),
                     command,
+                    |cmd| environment.apply(cmd),
                 )
             }
             Some("send") => {
@@ -655,6 +838,90 @@ mod tests {
         (dir, ctx, app, recv)
     }
     #[test]
+    #[ignore = "Uses a disposable Node extension and the test-only in-memory key store"]
+    fn secret_storage_approval_and_native_round_trip_require_user_consent() {
+        let ctx = Context::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("test.js");
+        fs::write(&file, "let a = 1;").unwrap();
+        let mut app = App::new(&ctx, root.to_path_buf(), vec![file], None);
+        app.trusted = true;
+        app.has_folder = true;
+        app.prefs.auto_tools = false;
+        app.prefs.motion = false;
+        app.visual_test = true;
+        app.extensions = Manager::default();
+        let dir = root.join("provider");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("package.json"),json!({"name":"secrets","publisher":"fixture","version":"1.0.0","activationEvents":["*"],"main":"./index.cjs"}).to_string()).unwrap();
+        fs::write(
+            dir.join("index.cjs"),
+            r#"
+const vscode = require('vscode');
+const assert = require('node:assert/strict');
+exports.activate=async ctx=>{
+    const events=[];
+    ctx.secrets.onDidChange(e=>events.push(e.key));
+    await ctx.secrets.store('fixture-secret-key','fixture-secret-value');
+    assert.equal(await ctx.secrets.get('fixture-secret-key'),'fixture-secret-value');
+    assert.deepEqual(await ctx.secrets.keys(),['fixture-secret-key']);
+    await ctx.secrets.delete('fixture-secret-key');
+    assert.equal(await ctx.secrets.get('fixture-secret-key'),undefined);
+    assert.deepEqual(events,['fixture-secret-key','fixture-secret-key']);
+    vscode.commands.registerCommand('fixture.checked',()=>{});
+};"#,
+        )
+        .unwrap();
+        let base = root.join("storage");
+        app.extensions.start_test_host(
+            &ctx,
+            root,
+            &base,
+            vec![json!({"id":"fixture.secrets","dir":dir})],
+        );
+        let start = Instant::now();
+        while !app.extensions.controls.modal() {
+            app.extension_tick(&ctx);
+            assert!(start.elapsed() < Duration::from_secs(8), "No approval");
+            thread::sleep(Duration::from_millis(12));
+        }
+        let grant = &app.extensions.controls.approvals[0].1;
+        assert_eq!(grant["op"], "secretApproval");
+        assert_eq!(grant["extension"], "fixture.secrets");
+        assert_eq!(grant.as_object().unwrap().len(), 3);
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 620.))),
+            ..Default::default()
+        };
+        let output = ctx.run(raw, |ctx| {
+            app.extension_approval(ctx);
+        });
+        for shape in output.shapes {
+            if let Shape::Text(text) = shape.shape {
+                assert!(!text.galley.text().contains("fixture-secret"));
+            }
+        }
+        assert!(!base.join("vault-v1").exists());
+        app.decide_extension_action(&ctx, true);
+        while !app.extensions.ready {
+            app.extension_tick(&ctx);
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "Activation timeout"
+            );
+            thread::sleep(Duration::from_millis(12));
+        }
+        assert!(
+            app.extensions
+                .commands
+                .iter()
+                .any(|(id, _)| id == "fixture.checked")
+        );
+        assert!(base.join("vault-v1").exists());
+        app.extensions.stop();
+    }
+    #[test]
     fn changed_workspace_denies_stale_decisions_and_forgets_removed_terminal_access() {
         let (dir, ctx, mut app, recv) = fixture();
         let other = tempfile::tempdir().unwrap();
@@ -693,6 +960,7 @@ mod tests {
     fn consent_modal_displays_request_and_rejects_escape() {
         let (dir, ctx, mut app, recv) = fixture();
         let action = json!({"op":"taskApproval","key":10,"extension":"demo.ext","cwd":dir.path(),
+            "strictEnv":false,"environment":[{"action":"append","name":"SAMPLE_PATH","value":"sample-private"}],
             "mode":"process","program":"fixture-tool","args":["one","two"]});
         app.host_control_request("taskApproval", &action);
         let mut frame = |events| {
@@ -721,7 +989,14 @@ mod tests {
                 }
             })
             .collect();
-        for expected in ["demo.ext", "Allow Once", "Cancel", "fixture-tool"] {
+        assert!(!labels.iter().any(|label| label.contains("sample-private")));
+        for expected in [
+            "demo.ext",
+            "Allow Once",
+            "Cancel",
+            "fixture-tool",
+            "SAMPLE_PATH",
+        ] {
             assert!(
                 labels.iter().any(|label| label.contains(expected)),
                 "{labels:?}"
@@ -742,12 +1017,57 @@ mod tests {
         assert!(!app.extensions.modal());
     }
     #[test]
+    fn invalid_changes_never_reach_consent_or_mutate_a_process() {
+        let (dir, _ctx, app, _recv) = fixture();
+        let mut action = json!({"op":"taskApproval","key":2,"extension":"fixture.env","mode":"process",
+        "cwd":dir.path(),"program":"fixture","args":[],"strictEnv":true,"environment":[
+            {"name":"SAMPLE","action":"replace","value":"core"},
+            {"name":"SAMPLE","action":"prepend","value":"pre:"},
+            {"name":"SAMPLE","action":"append","value":":post"},
+            {"name":"MUTABLE","action":"replace","value":"removed"},
+            {"name":"MUTABLE","action":"remove"}
+        ]});
+        assert!(approval_valid(&action, &app.project.workspace));
+        let mut cmd = portable_pty::CommandBuilder::new("fixture");
+        cmd.env("PREVIOUS", "value");
+        ApprovedEnvironment::parse(&action).unwrap().apply(&mut cmd);
+        assert_eq!(
+            cmd.get_env("SAMPLE"),
+            Some(std::ffi::OsStr::new("pre:core:post"))
+        );
+        assert!(cmd.get_env("PREVIOUS").is_none());
+        assert!(cmd.get_env("MUTABLE").is_none());
+        for (name, value) in PRIVATE_DEFAULTS {
+            assert_eq!(cmd.get_env(name), Some(std::ffi::OsStr::new(value)));
+        }
+        for invalid in [
+            json!({"name":"DISABLE_TELEMETRY","action":"remove"}),
+            json!({"name":"do_not_track","action":"replace","value":"0"}),
+            json!({"name":"OK","action":"replace","value":"x\0"}),
+            json!({"name":"OK","action":"remove","value":"ignored"}),
+            json!({"name":"OK","action":"prepend","value":42}),
+            json!({"name":"OK","action":"append","value":"x".repeat(32769)}),
+            json!({"name":"9OK","action":"remove"}),
+            json!({"name":"x=y","action":"remove"}),
+            json!({"name":"BAD","action":"discard"}),
+        ] {
+            action["environment"] = json!([invalid]);
+            assert!(!approval_valid(&action, &app.project.workspace));
+        }
+        action["environment"] = json!([]);
+        action["mode"] = json!("custom");
+        assert!(!approval_valid(&action, &app.project.workspace));
+    }
+    #[test]
     #[ignore = "requires Node.js and PTY support"]
     fn approved_terminal_process_reports_pid_and_exit_without_reading_output() {
         let (dir, ctx, mut app, recv) = fixture();
         let node = lsp::node().expect("Node.js");
         let action = json!({"op":"terminal","key":42,"extension":"fixture.terminal","cwd":dir.path(),
-            "id":"probe","name":"Fixture","action":"create","shellPath":node,"shellArgs":["--version"]});
+            "id":"probe","name":"Fixture","action":"create","shellPath":node,"strictEnv":false,
+            "environment":[{"name":"OXIDE_FIXTURE_ENV","action":"replace","value":"a"},
+                {"name":"OXIDE_FIXTURE_ENV","action":"append","value":"b"}],
+            "shellArgs":["-e","process.exit(process.env.OXIDE_FIXTURE_ENV==='ab' && process.env.DO_NOT_TRACK==='1' ? 0 : 7)"]});
         app.host_control_request("terminal", &action);
         assert!(app.terminal.extension_tab("probe").is_none());
         app.decide_extension_action(&ctx, false);

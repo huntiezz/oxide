@@ -7,6 +7,8 @@
 #[path = "workspace.rs"]
 mod workspace;
 pub use workspace::{Folder, Workspace};
+#[path = "project_git.rs"]
+pub(crate) mod git_service;
 
 use ignore::{
     WalkBuilder,
@@ -74,9 +76,16 @@ pub struct Change {
 
 #[derive(Clone, Debug, Default)]
 pub struct GitStatus {
+    pub root: PathBuf,
+    pub top_level: bool,
+    pub graph: git_service::Graph,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
     pub available: bool,
     pub branch: String,
     pub changes: Vec<Change>,
+    decorations: HashMap<PathBuf,char>,
 }
 
 struct Job<T> {
@@ -128,7 +137,7 @@ enum HistoryResult {
 
 pub struct Project {
     pub workspace: Workspace,
-    /// Primary root for single-folder services such as Git.
+    /// First workspace root for services which need a default directory.
     pub root: PathBuf,
     pub allow_git: bool,
     pub has_folder: bool,
@@ -139,6 +148,9 @@ pub struct Project {
     pub truncated: bool,
     pub error: Option<String>,
     pub git: GitStatus,
+    more_git: Vec<GitStatus>,
+    graph_filter: Option<bool>,
+    pub(crate) git_receipt: Option<git_service::Receipt>,
     pub git_busy: bool,
     pub blame: Option<String>,
     pub history: Vec<(String, String)>,
@@ -147,7 +159,7 @@ pub struct Project {
     relative: Vec<String>,
     index_job: Option<Job<Index>>,
     search_job: Option<Job<SearchUpdate>>,
-    git_job: Option<Job<Result<GitStatus, String>>>,
+    git_job: Option<Job<git_service::Update>>,
     pending_search: Option<Regex>,
     pending_git: bool,
     pub tree_generation: usize,
@@ -275,6 +287,9 @@ impl Project {
             truncated: false,
             error: None,
             git: GitStatus::default(),
+            more_git: Vec::new(),
+            graph_filter: None,
+            git_receipt: None,
             git_busy: false,
             blame: None,
             history: vec![],
@@ -428,8 +443,16 @@ impl Project {
             let result = job.receiver.try_recv();
             if !matches!(result, Err(TryRecvError::Empty)) {
                 match result {
-                    Ok(Ok(status)) => self.git = status,
-                    Ok(Err(err)) => self.error = Some(err),
+                    Ok(update) => {
+                        self.git = update.primary;
+                        self.more_git = update.others;
+                        if let Some(receipt) = update.receipt {
+                            self.git_receipt = Some(receipt);
+                        }
+                        if let Some(err) = update.error {
+                            self.error = Some(err)
+                        }
+                    }
                     Err(_) => self.error = Some("Git worker exited unexpectedly".into()),
                 }
                 self.git_job = None;
@@ -819,7 +842,7 @@ impl<'a> Query<'a> {
 
 // Use argv and literal pathspecs throughout. A filename such as [ab].txt
 // must never select a.txt or b.txt when the user stages one file.
-fn git(root: &Path) -> Command {
+fn git_base(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     #[cfg(windows)]
     {
@@ -827,20 +850,29 @@ fn git(root: &Path) -> Command {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     cmd.current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_EXTERNAL_DIFF")
         .env_remove("GIT_DIFF_OPTS")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "--no-pager",
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "submodule.recurse=false",
-        ]);
+        .args(["--no-pager", "--no-optional-locks", "--literal-pathspecs"]);
+    cmd
+}
+
+fn git(root: &Path) -> Command {
+    let mut cmd = git_base(root);
+    cmd.args([
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "submodule.recurse=false",
+    ]);
     cmd
 }
 
@@ -883,12 +915,26 @@ fn checked(output: std::io::Result<Output>) -> Result<Vec<u8>, String> {
 
 fn parse_git_status(root: &Path, prefix: &str, bytes: &[u8]) -> GitStatus {
     let mut status = GitStatus {
+        root: root.to_owned(),
+        top_level: prefix.is_empty(),
         available: true,
         ..Default::default()
     };
     let mut records = bytes.split(|&b| b == 0);
     if let Some(header) = records.next() {
         let branch = String::from_utf8_lossy(header);
+        if let Some((_, tail)) = branch.split_once("...") {
+            let (upstream, counts) = tail.split_once(" [").unwrap_or((tail, ""));
+            status.upstream = Some(upstream.to_owned());
+            for v in counts.trim_end_matches(']').split(", ") {
+                if let Some(n) = v.strip_prefix("ahead ") {
+                    status.ahead = n.parse().unwrap_or_default()
+                }
+                if let Some(n) = v.strip_prefix("behind ") {
+                    status.behind = n.parse().unwrap_or_default()
+                }
+            }
+        }
         status.branch = branch
             .trim_start_matches("## ")
             .trim_start_matches("No commits yet on ")
@@ -945,6 +991,20 @@ fn parse_git_status(root: &Path, prefix: &str, bytes: &[u8]) -> GitStatus {
         }
     }
     status.changes.sort_by_key(|e| !e.staged);
+    // Lookups run for every visible file and editor tab. Build this once
+    // on the Git worker, preferring the working tree over the index.
+    for c in &status.changes {
+        status.decorations.insert(c.path.clone(),c.status);
+        if let Some(parent)=c.path.parent(){
+            for folder in parent.ancestors().take_while(|d|*d!=root && d.starts_with(root)){
+                if let Some(old)=status.decorations.get(folder)
+                    && *old==c.status { break }
+                status.decorations.entry(folder.to_owned()).and_modify(|old|{
+                    if *old!='U' { *old=if c.status=='U' {'U'}else{'M'}; }
+                }).or_insert(c.status);
+            }
+        }
+    }
     status
 }
 
@@ -979,42 +1039,18 @@ fn git_status(root: &Path) -> Result<GitStatus, String> {
 
 impl Project {
     fn validate_git_path(&self, path: &Path) -> Result<(), String> {
-        if self
-            .folders()
-            .first()
-            .is_some_and(|f| f.available() && f.contains(path))
-        {
+        if self.allow_git && self.has_folder && self.root_for(path).is_some() {
             Ok(())
         } else {
-            Err("Source control currently uses the primary workspace folder.".into())
+            Err("Select a file within a trusted workspace folder.".into())
         }
-    }
-
-    pub fn refresh_git(&mut self) {
-        if !self.allow_git
-            || !self.has_folder
-            || !self.folders().first().is_some_and(Folder::available)
-        {
-            return;
-        }
-        if self.git_busy {
-            self.pending_git = true;
-            return;
-        }
-        self.git_busy = true;
-        let root = self.root.clone();
-        self.git_job = Some(Job::run(move |sender, stop| {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            let _ = sender.send(git_status(&root));
-        }));
     }
 
     fn change(&self, path: &Path, staged: bool) -> Result<&Change, String> {
         self.validate_git_path(path)?;
         let change = self
-            .git
+            .repository_for(path)
+            .ok_or("Select a file in a Git repository.")?
             .changes
             .iter()
             .find(|c| c.path == path && c.staged == staged)
@@ -1023,44 +1059,6 @@ impl Project {
             self.validate_git_path(old)?;
         }
         Ok(change)
-    }
-
-    pub fn stage(&mut self, path: &Path, staged: bool) {
-        if !self.allow_git || !self.has_folder {
-            return;
-        }
-
-        if self.git_busy {
-            self.error = Some("Wait for Git to finish before staging another change".into());
-            return;
-        }
-        let change = match self.change(path, !staged) {
-            Ok(change) => change.clone(),
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        let root = self.root.clone();
-        self.git_busy = true;
-        self.git_job = Some(Job::run(move |sender, stop| {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            let mut cmd = git(&root);
-            if staged {
-                cmd.args(["add", "--"]);
-            } else {
-                // Path-limited reset leaves the working tree untouched,
-                // including on branches that do not yet have a first commit.
-                cmd.args(["reset", "-q", "--"]);
-            }
-            cmd.arg(change.path);
-            if let Some(old) = change.renamed_from {
-                cmd.arg(old);
-            }
-            let _ = sender.send(checked(cmd.output()).and_then(|_| git_status(&root)));
-        }));
     }
 
     pub fn blame_line(&mut self, path: &Path, line: usize) {
@@ -1086,7 +1084,10 @@ impl Project {
         }
         self.error = None;
         self.history_busy = true;
-        let root = self.root.clone();
+        let Some(root) = self.root_for(path).map(Path::to_owned) else {
+            self.history_busy = false;
+            return;
+        };
         let path = path.to_owned();
         self.history_job = Some(Job::run(move |sender, stop| {
             if stop.load(Ordering::Relaxed) {
@@ -1107,43 +1108,23 @@ impl Project {
         {
             return Err("Invalid commit identifier".into());
         }
-        let name = relative_file(&self.root, path)?;
+        let root = self
+            .root_for(path)
+            .ok_or("Select a file in this workspace.")?;
+        let name = relative_file(root, path)?;
         let spec = format!("{short_hash}:./{name}");
-        let data = git_read(git(&self.root).args(["cat-file", "blob", &spec]), false)?;
+        let data = git_read(git(root).args(["cat-file", "blob", &spec]), false)?;
         if data.contains(&0) {
             return Err("Cannot display a binary revision".into());
         }
         String::from_utf8(data).map_err(|_| "Revision is not UTF-8".to_owned())
     }
 
+    #[cfg(test)]
     pub fn diff(&self, path: &Path, staged: bool) -> Result<String, String> {
-        if !self.allow_git || !self.has_folder {
-            return Err("Trust a project folder to use Git".into());
-        }
-
         let change = self.change(path, staged)?;
-        let mut cmd = git(&self.root);
-        cmd.args([
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--ignore-submodules=all",
-        ]);
-        if change.status == '?' {
-            // --no-index returns 1 for a successful diff with changes.
-            cmd.args(["--no-index", "--", "/dev/null"])
-                .arg(path.strip_prefix(&self.root).unwrap_or(path));
-            return git_read(&mut cmd, true).map(|d| String::from_utf8_lossy(&d).into_owned());
-        }
-        if staged {
-            cmd.arg("--cached");
-        }
-        cmd.arg("--").arg(path);
-        if let Some(old) = &change.renamed_from {
-            cmd.arg(old);
-        }
-        git_read(&mut cmd, false).map(|d| String::from_utf8_lossy(&d).into_owned())
+        let root = self.repository_for(path).ok_or("Select a repository.")?;
+        git_service::change_patch(&root.root, change)
     }
 }
 

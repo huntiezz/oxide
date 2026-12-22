@@ -136,6 +136,25 @@ pub(super) struct Cell {
     pub hide_output: bool,
     original: String,
     dirty: bool,
+    source_span: Option<SourceSpan>,
+    source_patch: Option<Range<usize>>,
+}
+// A cell may contain multi-megabyte embedded images. Editing its source must
+// not parse the output bundle or send those bytes back through the undo stack.
+struct SourceSpan {
+    bytes: Range<usize>,
+    chars: Range<usize>,
+}
+impl SourceSpan {
+    fn locate(raw: &str) -> Option<Self> {
+        let bytes = field(raw, "source")?;
+        let start = raw[..bytes.start].chars().count();
+        let end = start + raw[bytes.clone()].chars().count();
+        Some(Self {
+            bytes,
+            chars: start..end,
+        })
+    }
 }
 impl Cell {
     fn parse(raw: &str, id: String) -> Result<Self, &'static str> {
@@ -151,9 +170,7 @@ impl Cell {
         if text.len() > MAX_SOURCE {
             return Err("This notebook contains a cell larger than 1 MiB.");
         }
-        if field(raw, "source").is_none() {
-            return Err("Ambiguous cell source.");
-        }
+        let source_span = SourceSpan::locate(raw).ok_or("Ambiguous cell source.")?;
         let collapsed = data.pointer("/metadata/jupyter/source_hidden") == Some(&Value::Bool(true));
         let hide_output =
             data.pointer("/metadata/jupyter/outputs_hidden") == Some(&Value::Bool(true));
@@ -163,6 +180,8 @@ impl Cell {
             data,
             text,
             original: raw.to_owned(),
+            source_span: Some(source_span),
+            source_patch: None,
             revision: 0,
             dirty: false,
             elapsed: None,
@@ -186,6 +205,26 @@ impl Cell {
         if self.data.get(field_name) == Some(&value) {
             return;
         }
+        if field_name == "source" {
+            if self.source_span.is_none() {
+                self.source_span = SourceSpan::locate(&self.original);
+            }
+            if let Some(span) = self.source_span.as_mut() {
+                if !self.dirty {
+                    self.source_patch = Some(span.chars.clone());
+                }
+                let encoded = value.to_string();
+                self.original.replace_range(span.bytes.clone(), &encoded);
+                span.bytes.end = span.bytes.start + encoded.len();
+                span.chars.end = span.chars.start + encoded.chars().count();
+                self.data[field_name] = value;
+                self.revision = self.revision.wrapping_add(1);
+                self.dirty = true;
+                return;
+            }
+        }
+        self.source_span = None;
+        self.source_patch = None;
         if let Some(span) = field(&self.original, field_name) {
             self.original.replace_range(span, &value.to_string());
             self.data[field_name] = value;
@@ -248,6 +287,8 @@ impl Cell {
         obj.insert("cell_type".into(), json!(kind.label()));
         self.kind = kind;
         self.original = self.data.to_string();
+        self.source_span = None;
+        self.source_patch = None;
         self.revision = self.revision.wrapping_add(1);
         self.dirty = true;
         self.elapsed = None;
@@ -442,7 +483,13 @@ impl Document {
             let mut offset = self.start;
             for (cell, chars) in self.cells.iter().zip(&mut self.lengths) {
                 let end = offset + *chars;
-                if cell.dirty {
+                if let (Some(old), Some(current)) = (&cell.source_patch, &cell.source_span) {
+                    edits.push((
+                        offset + old.start..offset + old.end,
+                        cell.original[current.bytes.clone()].to_owned(),
+                    ));
+                    *chars = *chars - old.len() + current.chars.len();
+                } else if cell.dirty {
                     edits.push((offset..end, cell.original.clone()));
                     *chars = cell.original.chars().count();
                 }
@@ -465,6 +512,7 @@ impl Document {
         self.end = self.start + length;
         for cell in &mut self.cells {
             cell.dirty = false;
+            cell.source_patch = None;
         }
         self.structural = false;
         self.reflow = false;

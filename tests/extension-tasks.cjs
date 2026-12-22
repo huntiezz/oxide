@@ -6,6 +6,107 @@ const { test } = require('node:test');
 const features = ['tabs', 'document', 'workspaceEdits', 'editAck', 'terminals', 'taskApproval'];
 
 module.exports = createFixture => {
+    test('terminal environment collections apply immutable scoped plans only after consent', async t => {
+        const f = createFixture(t, false, { offline: true });
+        const second = path.join(f.root, 'second');
+        fs.mkdirSync(second);
+        const marker = path.join(second, 'approved.txt');
+        f.extension(async (v, assert, ctx) => {
+            const global = ctx.environmentVariableCollection;
+            const workspaceFolder = v.workspace.workspaceFolders[1];
+            const scoped = global.getScoped({ workspaceFolder });
+            assert.equal(global.getScoped({}), global);
+            assert.equal(global.getScoped({ workspaceFolder }), scoped);
+            assert.equal(global.persistent, true);
+            global.persistent = false;
+            assert.equal(scoped.persistent, false);
+            global.description = 'For fixture commands';
+            global.replace('OXIDE_EXAMPLE', 'old');
+            global.prepend('OXIDE_EXAMPLE', 'before-');
+            global.replace('AT_SHELL_ONLY', 'skip', { applyAtShellIntegration: true });
+            scoped.append('OXIDE_EXAMPLE', '-after');
+            const values = [];
+            global.forEach(function (name, mutator, collection) {
+                assert.equal(collection, global);
+                this.push([name, mutator]);
+            }, values);
+            assert.deepEqual(values, [...global]);
+            assert.equal(values[0][1].type, v.EnvironmentVariableMutatorType.Prepend);
+            assert.equal(values[0][1].options.applyAtProcessCreation, true);
+            assert.equal(scoped.get('OXIDE_EXAMPLE').type, v.EnvironmentVariableMutatorType.Append);
+            assert.throws(() => global.replace('NO_TELEMETRY', '0'), /opt-out/);
+            assert.throws(() => global.replace('no=key', 'x'), /variable/);
+            assert.throws(() => v.window.createTerminal({ env: { SAMPLE: 'bad\0' } }), /variable/);
+            const first = v.window.createTerminal({ name: 'one', env: { OXIDE_EXAMPLE: 'mine' } });
+            assert.equal(await first.processId, undefined);
+            const terminal = v.window.createTerminal({
+                cwd: workspaceFolder.uri,
+                name: 'two',
+                strictEnv: true,
+                env: { TERM_MODE: 'example' }
+            });
+            assert.equal(await terminal.processId, undefined);
+            const options = { env: { OXIDE_EXAMPLE: 'core', REMOVE_ME: null } };
+            const code =
+                "require('node:fs').writeFileSync('approved.txt',[process.env.OXIDE_EXAMPLE,process.env.DO_NOT_TRACK,process.env.REMOVE_ME??'-'].join('|'))";
+            const task = new v.Task(
+                { type: 'fixture' },
+                workspaceFolder,
+                'fixture',
+                'demo',
+                new v.ProcessExecution(process.execPath, ['-e', code], options)
+            );
+            task.presentationOptions.reveal = v.TaskRevealKind.Never;
+            await assert.rejects(v.tasks.executeTask(task), v.CancellationError);
+            function mutate() {
+                scoped.clear();
+                global.delete('OXIDE_EXAMPLE');
+                options.env.OXIDE_EXAMPLE = 'changed-after-prompt';
+                v.window.showInformationMessage('changed');
+            }
+            v.commands.registerCommand('fixture.run', async () => {
+                const done = new Promise(resolve => v.tasks.onDidEndTask(resolve));
+                const pending = v.tasks.executeTask(task);
+                setImmediate(mutate);
+                const run = await pending;
+                assert.equal((await done).execution, run);
+                assert.equal(process.env.OXIDE_EXAMPLE, undefined);
+                v.window.showInformationMessage('finished');
+            });
+        });
+        f.start(f.doc, [...features, 'terminalEnv', 'workspaceFolders'], {
+            folders: [{ path: f.root }, { path: second }]
+        });
+        const first = await f.take('terminal');
+        assert.deepEqual(first.environment, [
+            { name: 'OXIDE_EXAMPLE', action: 'replace', value: 'mine' },
+            { name: 'OXIDE_EXAMPLE', action: 'prepend', value: 'before-' }
+        ]);
+        assert.equal(first.strictEnv, false);
+        f.reply(first, false);
+        const secondTerm = await f.take('terminal');
+        assert.equal(secondTerm.strictEnv, true);
+        assert.deepEqual(secondTerm.environment, [{ name: 'TERM_MODE', action: 'replace', value: 'example' }]);
+        f.reply(secondTerm, false);
+        const deny = await f.take('taskApproval');
+        assert.equal(deny.cwd, second);
+        assert.deepEqual(deny.environment, [
+            { name: 'OXIDE_EXAMPLE', action: 'replace', value: 'core' },
+            { name: 'REMOVE_ME', action: 'remove' },
+            { name: 'OXIDE_EXAMPLE', action: 'prepend', value: 'before-' },
+            { name: 'OXIDE_EXAMPLE', action: 'append', value: '-after' }
+        ]);
+        f.reply(deny, false);
+        await f.take('ready');
+        f.send({ op: 'command', id: 'fixture.run' });
+        const approval = await f.take('taskApproval');
+        assert.equal(fs.existsSync(marker), false);
+        assert.deepEqual(approval.environment, deny.environment);
+        await f.take('message', m => m.text === 'changed');
+        f.reply(approval, true);
+        await f.take('message', m => m.text === 'finished');
+        assert.equal(fs.readFileSync(marker, 'utf8'), 'before-core-after|1|-');
+    });
     test('task provider activation, rejection, resolution and approved isolated process lifecycle', async t => {
         const f = createFixture(t);
         const marker = path.join(f.root, 'task-out.txt');

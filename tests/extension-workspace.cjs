@@ -5,6 +5,91 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const features = ['tabs', 'document', 'workspaceEdits', 'editAck', 'dialogs'];
 module.exports = createFixture => {
+    test('trusted folder locations and canonical URIs stay scoped through identity-provider changes', async t => {
+        const f = createFixture(t);
+        const project = path.join(f.root, 'repo'),
+            outside = path.join(f.root, 'outside');
+        fs.mkdirSync(project);
+        fs.mkdirSync(outside);
+        fs.symlinkSync(outside, path.join(project, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+        f.extension(async (v, assert) => {
+            const w = v.workspace,
+                folder = w.workspaceFolders[0],
+                local = folder.uri,
+                inside = v.Uri.joinPath(local, 'dir', 'new.txt');
+            assert.equal(folder.locations, undefined);
+            const event = await new Promise(r => w.onDidChangeWorkspaceFolderLocations(r));
+            assert.equal(event.workspaceFolders[0], folder);
+            assert.deepEqual(folder.locations, [{ name: folder.name, uri: folder.uri }]);
+            assert.equal(await w.isResourceTrusted(local), true);
+            assert.equal(await w.requestResourceTrust({ uri: inside }), true);
+            assert.equal(await w.isResourceTrusted(v.Uri.joinPath(local, 'linked', 'new.txt')), false);
+            assert.equal(await w.requestResourceTrust({ uri: v.Uri.joinPath(local, '..', 'outside') }), false);
+            assert.equal(await w.isResourceTrusted(v.Uri.parse('https://example.invalid')), false);
+            assert.equal(v.env.isMeteredConnection, true);
+            const changed = new Promise(r => v.env.onDidChangeMeteredConnection(r));
+            await w
+                .getConfiguration('network')
+                .update('meteredConnection', 'off', v.ConfigurationTarget.Workspace);
+            assert.equal(await changed, false);
+            const token = new v.CancellationTokenSource();
+            const canonical = w.registerCanonicalUriProvider('local', {
+                provideCanonicalUri(uri, options, t) {
+                    assert.equal(t, token.token);
+                    return uri.with({ scheme: options.targetScheme });
+                }
+            });
+            const options = { targetScheme: 'canonical' },
+                alias = v.Uri.parse('local:/src');
+            assert.equal((await w.getCanonicalUri(alias, options, token.token)).scheme, options.targetScheme);
+            token.cancel();
+            assert.equal(await w.getCanonicalUri(alias, options, token.token), undefined);
+            canonical.dispose();
+            assert.equal(await w.getCanonicalUri(alias, options), undefined);
+            let created = false;
+            const listener = w.onWillCreateEditSessionIdentity(e => {
+                assert.equal(e.workspaceFolder, folder);
+                e.waitUntil(
+                    new Promise(r =>
+                        setImmediate(() => {
+                            created = true;
+                            r();
+                        })
+                    )
+                );
+            });
+            const provider = w.registerEditSessionIdentityProvider('file', {
+                provideEditSessionIdentity(workspaceFolder, t) {
+                    assert.equal(t.isCancellationRequested, false);
+                    assert.equal(created, true);
+                    assert.equal(workspaceFolder, folder);
+                    return 'private sample id';
+                },
+                provideEditSessionIdentityMatch(a, b) {
+                    return a === b ? v.EditSessionIdentityMatch.Complete : v.EditSessionIdentityMatch.Partial;
+                }
+            });
+            const run = v.commands.executeCommand;
+            assert.equal(await run('oxide.executeEditSessionIdentityProvider', inside), undefined);
+            assert.equal(created, false);
+            assert.equal(await run('oxide.executeEditSessionIdentityProvider', inside), 'private sample id');
+            assert.equal(await run('oxide.executeEditSessionIdentityMatchProvider', 'file', 'a', 'b'), 50);
+            provider.dispose();
+            listener.dispose();
+            assert.equal(await run('oxide.executeEditSessionIdentityProvider', inside), undefined);
+        });
+        const file = path.join(project, 'example.txt');
+        fs.writeFileSync(file, 'example');
+        f.start({ ...f.doc, path: file, text: 'example' }, [...features, 'workspaceFolders'], {
+            root: project,
+            folders: [{ path: project }],
+            metered: true
+        });
+        f.reply(await f.take('prompt'), 1);
+        f.reply(await f.take('prompt'), 0);
+        await f.take('ready');
+        assert.ok(!JSON.stringify(f.output).includes('private sample id'));
+    });
     test('native file watches share a trusted root and include missing RelativePattern leaves', async t => {
         const f = createFixture(t);
         f.extension(async (v, assert, ctx, path) => {
@@ -1100,6 +1185,8 @@ module.exports = createFixture => {
         f.extension(async (v, assert) => {
             const w = v.workspace,
                 [main, library] = w.workspaceFolders;
+            let trustUpdates = 0;
+            w.onDidChangeWorkspaceTrustedFolders(() => trustUpdates++);
             assert.equal(main.index, 0);
             assert.equal(library.name, 'Library');
             assert.equal(w.name, 'demo');
@@ -1124,6 +1211,7 @@ module.exports = createFixture => {
                 assert.equal(w.updateWorkspaceFolders(2, 0, next), true);
                 assert.equal(w.updateWorkspaceFolders(1, 1), false);
                 const change = await event;
+                assert.equal(trustUpdates, 1);
                 assert.equal(change.added[0].name, 'More');
                 assert.equal(w.workspaceFolders.length, 3);
                 assert.equal((await w.findFiles('**/*.abc')).length, 3);

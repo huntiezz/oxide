@@ -20,8 +20,11 @@ module.exports = function (createFixture) {
                 assert.equal(source.selected, true);
                 assert.equal(source.inputBox.document.languageId, 'scminput');
                 assert.equal(source.inputBox.document.uri.scheme, 'vscode-scm');
-                const other = v.scm.createSourceControl('second', 'Second', root);
+                const other = v.scm.createSourceControl('second', 'Second', root, undefined, source);
+                let disposedParents = 0;
+                other.onDidDisposeParent(() => disposedParents++);
                 other.inputBox.visible = false;
+                other.acceptInputCommand = { title: 'Hidden commit', command: 'test.apply' };
                 other.onDidChangeSelection(value => report('second ' + value));
                 const input = source.inputBox;
                 input.placeholder = 'Describe';
@@ -92,6 +95,8 @@ module.exports = function (createFixture) {
                 v.commands.registerCommand('test.finish', () => {
                     assert.equal(submitted, 1);
                     source.dispose();
+                    source.dispose();
+                    assert.equal(disposedParents, 1);
                     other.dispose();
                     report('finished');
                 });
@@ -135,6 +140,7 @@ module.exports = function (createFixture) {
         send('watch', { visible: true });
         let data = await take('snapshot');
         assert.equal(data.providers.length, 2);
+        assert.equal(data.providers[1].accept, undefined);
         const source = data.providers[0],
             provider = source.key,
             second = data.providers[1].key;
@@ -154,9 +160,13 @@ module.exports = function (createFixture) {
         const revision = source.input.revision;
         const input = (value, serial) =>
             send('input', { provider, serial, revision, value, cursor: value.length });
+        input('missing serial', undefined);
+        input('zero serial', 0);
         input('short', 1);
+        input('stale duplicate', 1);
         const invalid = await take('input', m => !!m.input.validation);
         assert.equal(invalid.input.validation.message, 'Too short');
+        assert.equal(invalid.input.value, 'short');
         send('command', { provider, key: source.accept.key, seq: data.seq, revision, serial: 1, value: 'short' });
         await take('input', m => !!m.input.validation);
         input('slow', 2);

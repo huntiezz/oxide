@@ -265,25 +265,80 @@ fn rust_functions(d: &Doc, head: usize, prefix: &str, list: &mut Vec<Completion>
         }
     }
 }
-pub fn local_items(d: &Doc, head: usize, prefix: &str) -> Vec<Completion> {
-    let keywords = match d.ext.as_str() {
-        "rs" => {
-            "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while"
+pub(crate) fn keywords(ext: &str) -> &'static str {
+    match ext {
+        "rs" | "rust" => {
+            "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while"
         }
-        "py" => {
-            "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield"
+        "py" | "pyi" | "python" => {
+            "and as assert async await break case class continue def del elif else except False finally for from global if import in is lambda match None nonlocal not or pass raise return True try while with yield"
         }
-        e if js(e) => {
+        "go" => {
+            "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"
+        }
+        "r" | "R" => "break else FALSE for function if in Inf NA NaN next NULL repeat TRUE while",
+        "jl" | "julia" => {
+            "abstract baremodule begin break catch const continue do else elseif end export false finally for function global if import let local macro module mutable primitive quote return struct true try type using where while"
+        }
+        "sql" => {
+            "add all alter and as asc avg begin between by case cast check column commit constraint count create cross database default delete desc distinct drop else end except exists false fetch foreign from full grant group having in index inner insert intersect into is join key left like limit max min not null offset on or order outer over partition primary recursive references returning right rollback row rows select set sum table then transaction true union unique update values view when where window with"
+        }
+        "lua" => {
+            "and break do else elseif end false for function goto if in local nil not or repeat return then true until while"
+        }
+        "luau" => {
+            "and break continue do else elseif end export false for function if in local nil not or repeat return then true type until while"
+        }
+        "c" | "h" => {
+            "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while"
+        }
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" => {
+            "alignas alignof auto bool break case catch char class concept const constexpr consteval constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile while"
+        }
+        "java" => {
+            "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package private protected public record return short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield"
+        }
+        "cs" | "csharp" => {
+            "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly record ref return sealed set short static string struct switch this throw true try typeof uint ulong unchecked unsafe using var virtual void while yield"
+        }
+        "rb" | "ruby" => {
+            "alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield"
+        }
+        "sh" | "bash" | "zsh" => {
+            "case do done elif else esac fi for function if in select then time until while"
+        }
+        "ps1" | "powershell" => {
+            "begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach function if in param process return switch throw trap try until while"
+        }
+        "json" | "jsonc" | "yaml" | "yml" => "false null true",
+        e if js(e) || matches!(e, "javascript" | "typescript") => {
             "abstract as async await break case catch class const continue debugger declare default delete do else enum export extends false finally for from function if implements import in instanceof interface let new null of private protected public readonly return static super switch this throw true try type typeof undefined var void while yield"
         }
         _ => "",
-    };
+    }
+}
+
+pub fn local_items(d: &Doc, head: usize, prefix: &str) -> Vec<Completion> {
     let mut list = Vec::new();
     if !prefix.is_empty() {
-        for label in keywords
-            .split_whitespace()
-            .filter(|s| s.starts_with(prefix) && *s != prefix)
-        {
+        let sql = d.ext == "sql";
+        let uppercase = sql && prefix.as_bytes()[0].is_ascii_uppercase();
+        for word in keywords(&d.ext).split_whitespace().filter(|s| {
+            s.len() > prefix.len()
+                && if sql {
+                    s.get(..prefix.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+                } else {
+                    s.starts_with(prefix)
+                }
+        }) {
+            let upper;
+            let label = if uppercase {
+                upper = word.to_ascii_uppercase();
+                upper.as_str()
+            } else {
+                word
+            };
             list.push(Completion {
                 label: label.into(),
                 detail: "keyword".into(),
@@ -321,7 +376,7 @@ pub fn local_items(d: &Doc, head: usize, prefix: &str) -> Vec<Completion> {
 }
 impl App {
     pub(crate) fn trusted_file(&self) -> bool {
-        if !self.trusted {
+        if !self.trusted || self.doc().binary.is_some() {
             return false;
         }
         let Some(path) = self.doc().path.as_ref() else {
@@ -442,6 +497,11 @@ impl App {
     }
 
     fn active_service(&self) -> Service {
+        // A byte viewer may be showing any extension, including .ts or .rs.
+        // Never start language tools on its empty backing buffer.
+        if self.doc().binary.is_some() {
+            return Service::None;
+        }
         let ext = &self.doc().ext;
         if luau::supports(ext) {
             return if self.has_folder && self.trusted_file() {

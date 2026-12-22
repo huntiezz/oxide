@@ -186,6 +186,7 @@ impl App {
         self.task.clear();
         self.task_root = None;
         self.tasks.clear();
+        self.scm = scm::State::default();
         self.git_view = None;
         self.review = None;
         self.multiple = None;

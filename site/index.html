@@ -100,16 +100,17 @@
           <p>Bring your VS Code shortcuts to a native editor with automatic completions, multi-file editing and no built-in telemetry.</p>
           <div class="hero-actions">
             <div class="split-download">
-              <a class="button primary" href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" id="primary-download">
+              <a class="button primary" href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64-Setup.exe" id="primary-download">
                 <span class="os-slot" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span><span class="download-label">Download for Windows</span>
               </a>
               <button type="button" class="button primary js" id="toggle-platforms" aria-expanded="false" aria-controls="platforms" aria-label="Other platforms" title="Other platforms"><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
               <div id="platforms" class="floating" role="group" aria-label="Download options" hidden>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" data-platform="Windows" data-arch="x64"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg>Windows<span>x64 · ZIP</span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" data-platform="Linux" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>x64 · TAR.GZ</span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.tar.gz" data-platform="Linux" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>ARM64 · TAR.GZ</span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.zip" data-platform="macOS" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Apple silicon · ZIP</span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.zip" data-platform="macOS" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Intel · ZIP</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64-Setup.exe" data-platform="Windows" data-arch="x64"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg>Windows<span>x64 · EXE</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.deb" data-platform="Linux" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>x64 · DEB</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.deb" data-platform="Linux" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>ARM64 · DEB</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.pkg" data-platform="macOS" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Apple silicon · PKG</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.pkg" data-platform="macOS" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Intel · PKG</span></a>
+                <a href="#portable"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Portable<span>ZIP or TAR.GZ <svg class="icon" aria-hidden="true"><use href="#i-right"></use></svg></span></a>
                 <a href="#workbench"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Oxide Workbench<span>All builds <svg class="icon" aria-hidden="true"><use href="#i-right"></use></svg></span></a>
                 <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Source.zip"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Source code<span>ZIP</span></a>
               </div>
@@ -388,7 +389,7 @@
         </details>
         <details id="mac">
           <summary>Can I run Oxide on a Mac? <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></summary>
-          <p>Choose the <a href="#native">Apple silicon or Intel download</a> for your Mac. Extract the ZIP and move Oxide.app into Applications. These builds are signed locally and haven’t been notarized by Apple. You can also build from source. <a href="docs/building.html">Open the build guide</a>.</p>
+          <p>Choose the <a href="#native">Apple silicon or Intel download</a> for your Mac. Open the PKG installer, or extract the <a href="#portable">portable ZIP</a> and move Oxide.app to Applications. The app has an ad hoc signature and no Apple notarization. You can also build from source. <a href="docs/building.html">Open the build guide</a>.</p>
         </details>
       </div>
     </section>
@@ -400,32 +401,60 @@
           <h2 id="download-title">Get <em>Oxide.</em></h2>
         </div>
         <div class="tabs js" id="download-tabs" role="tablist" aria-label="Choose a download">
-        <button id="native-tab" type="button" role="tab" aria-selected="true" aria-controls="native"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Editor</button>
+        <button id="native-tab" type="button" role="tab" aria-selected="true" aria-controls="native"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Installer</button>
+        <button id="portable-tab" type="button" role="tab" aria-selected="false" aria-controls="portable" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Portable</button>
         <button id="workbench-tab" type="button" role="tab" aria-selected="false" aria-controls="workbench" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Workbench</button>
       </div>
       <div class="distribution" id="native" role="tabpanel" aria-labelledby="native-tab">
-        <h3>Oxide Editor</h3>
-        <p>The native Rust editor with a built-in JavaScript debugger and automatic code completion.</p>
+        <h3>Oxide installers</h3>
+        <p>Install the native editor with automatic completions and a JavaScript debugger.</p>
+        <div class="platform-list" data-archives>
+          <div class="platform-card">
+            <div class="os-title"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg><h4>Windows</h4><small>EXE</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64-Setup.exe" aria-label="Download Oxide for Windows x64"><span>Windows x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a class="install" href="docs/install.html" aria-label="How to install Oxide on Windows">Install guide<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg"><h4>Linux</h4><small>DEB</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.deb" aria-label="Download Oxide for Linux x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.deb" aria-label="Download Oxide for Linux ARM64"><span>ARM64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg"><h4>macOS</h4><small>PKG</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.pkg" aria-label="Download Oxide for macOS Apple silicon"><span>Apple silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.pkg" aria-label="Download Oxide for macOS Intel"><span>Intel</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="distribution" id="portable" role="tabpanel" aria-labelledby="portable-tab">
+        <h3>Oxide archives</h3>
+        <p>Extract the archive and keep the runtime next to the editor.</p>
         <div class="platform-list" data-archives>
           <div class="platform-card">
             <div class="os-title"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg><h4>Windows</h4><small>ZIP</small></div>
             <div class="arch-links">
-              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" aria-label="Download Oxide for Windows x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" aria-label="Download portable Oxide for Windows x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
               <a class="install" href="docs/install.html" aria-label="How to install Oxide on Windows">Install guide<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
             </div>
           </div>
           <div class="platform-card">
             <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg"><h4>Linux</h4><small>TAR.GZ</small></div>
             <div class="arch-links">
-              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" aria-label="Download Oxide for Linux x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
-              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.tar.gz" aria-label="Download Oxide for Linux ARM64"><span>ARM64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" aria-label="Download portable Oxide for Linux x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.tar.gz" aria-label="Download portable Oxide for Linux ARM64"><span>ARM64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
             </div>
           </div>
           <div class="platform-card">
             <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg"><h4>macOS</h4><small>ZIP</small></div>
             <div class="arch-links">
-              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.zip" aria-label="Download Oxide for macOS Apple silicon"><span>Apple silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
-              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.zip" aria-label="Download Oxide for macOS Intel"><span>Intel</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.zip" aria-label="Download portable Oxide for macOS Apple silicon"><span>Apple silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.zip" aria-label="Download portable Oxide for macOS Intel"><span>Intel</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
             </div>
           </div>
         </div>

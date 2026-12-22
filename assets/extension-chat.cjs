@@ -205,7 +205,10 @@ function streamingResponse(produce, token, cleanup) {
         }
     };
 }
-module.exports = function createChat(host, window, builtins) {
+module.exports = function createChat(host, window, builtins, documents) {
+    const edits = require('./extension-chat-edits.cjs')(host, window, documents, builtins);
+    const { ChatResponseTextEditPart } = edits;
+    types.ChatResponseTextEditPart = ChatResponseTextEditPart;
     const { EventEmitter, CancellationTokenSource, Disposable } = host;
     const providers = new Map(),
         servers = new Map(),
@@ -433,6 +436,7 @@ module.exports = function createChat(host, window, builtins) {
         return participant;
     }
     function streamFor(turn, owner) {
+        const proposals = edits.collect(owner);
         const parts = [],
             buttons = [];
         let text = '',
@@ -451,6 +455,7 @@ module.exports = function createChat(host, window, builtins) {
                 window.setStatusBarMessage(part.value, 1500);
                 return;
             }
+            if (part instanceof ChatResponseTextEditPart) proposals.add(part);
             parts.push(part);
             if (part instanceof ChatResponseCommandButtonPart) buttons.push(part.value);
             if (part instanceof ChatResponseMarkdownPart) text += part.value.value;
@@ -474,12 +479,17 @@ module.exports = function createChat(host, window, builtins) {
         return {
             parts,
             buttons,
+            finishEdits() {
+                const summary = proposals.finish();
+                if (summary) text = text.slice(0, 125 * 1024) + (text ? '\n\n' : '') + summary;
+            },
             finish() {
                 done = true;
                 send(true);
             },
             stream: {
                 push,
+                textEdit: (uri, changes) => push(new ChatResponseTextEditPart(uri, changes)),
                 markdown: value => push(new ChatResponseMarkdownPart(value)),
                 filetree: (value, base) => push(new ChatResponseFileTreePart(value, base)),
                 progress: value => push(new ChatResponseProgressPart(value)),
@@ -570,6 +580,7 @@ module.exports = function createChat(host, window, builtins) {
                     for await (const chunk of reply.text) response.stream.markdown(chunk);
                 }
                 if (!source.token.isCancellationRequested) {
+                    response.finishEdits();
                     const turnResult = new ChatResponseTurn(response.parts, result, id, command);
                     history.set(key, [...context, outgoing, turnResult].slice(-20));
                     last = { entry, result, buttons: response.buttons, context: history.get(key) };
@@ -592,6 +603,7 @@ module.exports = function createChat(host, window, builtins) {
         if (!last) return;
         const item = last,
             rows = item.buttons.map(command => ({ label: command.title, command }));
+        for (const [command, label] of edits.commands()) rows.push({ label, command: { command } });
         const source = new CancellationTokenSource();
         try {
             const followups = item.entry?.participant.followupProvider;
@@ -638,17 +650,22 @@ module.exports = function createChat(host, window, builtins) {
             source.dispose();
         }
     }
+    // Match the disabled edit-telemetry service. No authorship metrics exist.
+    builtins.set('_aiEdits.hasAiContributions', () => false);
+    builtins.set('_aiEdits.clearAiContributions', () => {});
+    builtins.set('_aiEdits.clearAllAiContributions', () => {});
     builtins.set('oxide.chat.ask', ask);
     builtins.set('oxide.chat.cancel', () => current?.cancel());
     builtins.set('oxide.chat.actions', chatActions);
     builtins.set('oxide.chat.clear', () => {
+        edits.clear();
         history.clear();
         last = undefined;
         host.changed();
     });
     builtins.set('oxide.mcp.catalog', listServers);
     function commands() {
-        const rows = [];
+        const rows = edits.commands();
         if (participants.size || participantSpecs.size || providers.size || vendors.size)
             rows.push(['oxide.chat.ask', 'Chat: Ask an Enabled Extension']);
         if (current) rows.push(['oxide.chat.cancel', 'Chat: Cancel Extension Response']);
@@ -662,6 +679,7 @@ module.exports = function createChat(host, window, builtins) {
         return rows;
     }
     function dispose() {
+        edits.dispose();
         current?.cancel();
         for (const source of pending) source.cancel();
         modelEvents.dispose();

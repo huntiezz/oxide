@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomInt,randomUUID } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 const {
     Uri,
     Range,
@@ -354,21 +354,26 @@ function createProviders(host, documents) {
         createDiagnosticCollection: name => new Diagnostics(name),
         registerWorkspaceSymbolProvider: provider => register('provideWorkspaceSymbols')('*', provider),
         registerCompletionItemProvider: register('provideCompletionItems'),
-        registerInlineCompletionItemProvider(selector,provider,metadata){
-            const registration=register('provideInlineCompletionItems')(selector,provider,metadata);
-            if(!inlineProposal(host.owner()))return registration;
+        registerInlineCompletionItemProvider(selector, provider, metadata) {
+            const registration = register('provideInlineCompletionItems')(selector, provider, metadata);
+            if (!inlineProposal(host.owner())) return registration;
             let timer;
-            const event=provider.onDidChange?.(()=>{
-                const editor=documents.editor;
-                if(!editor || !match(selector,editor.document))return;
+            const event = provider.onDidChange?.(() => {
+                const editor = documents.editor;
+                if (!editor || !match(selector, editor.document)) return;
                 clearTimeout(timer);
-                timer=setTimeout(()=>{
-                    if(editor!==documents.editor)return;
-                    const doc=editor.document;
-                    send('requestInlineCompletions',{...identity(doc),language:doc.languageId,offset:doc.offsetAt(editor.selection.active),automatic:true});
-                },60).unref();
+                timer = setTimeout(() => {
+                    if (editor !== documents.editor) return;
+                    const doc = editor.document;
+                    send('requestInlineCompletions', {
+                        ...identity(doc),
+                        language: doc.languageId,
+                        offset: doc.offsetAt(editor.selection.active),
+                        automatic: true
+                    });
+                }, 60).unref();
             });
-            return new Disposable(()=>{
+            return new Disposable(() => {
                 clearTimeout(timer);
                 event?.dispose();
                 registration.dispose();
@@ -744,55 +749,70 @@ function createProviders(host, documents) {
         }
         return item;
     }
-    function inlineProposal(owner){
-        const flags=host.registry.get(owner)?.packageJSON.enabledApiProposals;
-        return host.supports('inlineFeedback') && Array.isArray(flags) && flags.includes('inlineCompletionsAdditions');
+    function inlineProposal(owner) {
+        const flags = host.registry.get(owner)?.packageJSON.enabledApiProposals;
+        return (
+            host.supports('inlineFeedback') && Array.isArray(flags) && flags.includes('inlineCompletionsAdditions')
+        );
     }
-    function callback(record,method,...args){
-        if(!record?.notify)return;
+    function callback(record, method, ...args) {
+        if (!record?.notify) return;
         try {
-            const result=record.provider[method]?.(...args);
-            if(result?.then)Promise.resolve(result).catch(error=>failure(error,method));
-        }catch(error){failure(error,method);}
+            const result = record.provider[method]?.(...args);
+            if (result?.then) Promise.resolve(result).catch(error => failure(error, method));
+        } catch (error) {
+            failure(error, method);
+        }
     }
-    function retireInline(batch,primary,kind=2){
-        const lists=new Map();
-        for(const [key,r] of acceptances){
-            if(!r.inline || (batch && r.batch!==batch))continue;
+    function retireInline(batch, primary, kind = 2) {
+        const lists = new Map();
+        for (const [key, r] of acceptances) {
+            if (!r.inline || (batch && r.batch !== batch)) continue;
             acceptances.delete(key);
-            if(!r.notify)continue;
-            const reason=primary===r?kind:2;
-            if(reason===1)callback(r,'handleDidRejectCompletionItem',r.item);
-            callback(r,'handleEndOfLifetime',r.item,reason===2?{kind:2,userTypingDisagreed:false}:{kind:reason});
-            if(r.list)lists.set(r.list,r);
+            if (!r.notify) continue;
+            const reason = primary === r ? kind : 2;
+            if (reason === 1) callback(r, 'handleDidRejectCompletionItem', r.item);
+            callback(
+                r,
+                'handleEndOfLifetime',
+                r.item,
+                reason === 2 ? { kind: 2, userTypingDisagreed: false } : { kind: reason }
+            );
+            if (r.list) lists.set(r.list, r);
         }
-        for(const [list,r] of lists) callback(r,'handleListEndOfLifetime',list,{kind:0});
+        for (const [list, r] of lists) callback(r, 'handleListEndOfLifetime', list, { kind: 0 });
     }
-    function inlineFeedback(req){
-        const r=acceptances.get(req.key);
-        if(!r?.inline || r.doc!==documents.editor?.document || r.expires<Date.now())return;
-        if(req.op==='inlineRejected'){
-            retireInline(r.batch,r,1);return;
+    function inlineFeedback(req) {
+        const r = acceptances.get(req.key);
+        if (!r?.inline || r.doc !== documents.editor?.document || r.expires < Date.now()) return;
+        if (req.op === 'inlineRejected') {
+            retireInline(r.batch, r, 1);
+            return;
         }
-        if(!r.notify)return;
-        if(req.op==='inlineShown' && !r.shown){
-            r.shown=true;
-            callback(r,'handleDidShowCompletionItem',r.item,r.text);
+        if (!r.notify) return;
+        if (req.op === 'inlineShown' && !r.shown) {
+            r.shown = true;
+            callback(r, 'handleDidShowCompletionItem', r.item, r.text);
         }
-        if(req.op==='inlinePartial' && Number.isSafeInteger(req.acceptedLength) && req.acceptedLength>(r.accepted || 0) && req.acceptedLength<=r.text.length) {
-            const acceptedLength=r.accepted=req.acceptedLength;
-            const kind=[1,2,3].includes(req.kind)?req.kind:0;
+        if (
+            req.op === 'inlinePartial' &&
+            Number.isSafeInteger(req.acceptedLength) &&
+            req.acceptedLength > (r.accepted || 0) &&
+            req.acceptedLength <= r.text.length
+        ) {
+            const acceptedLength = (r.accepted = req.acceptedLength);
+            const kind = [1, 2, 3].includes(req.kind) ? req.kind : 0;
             // Code OSS delivers the deprecated numeric overload first, then
             // the current structured event, to the same registered handler.
-            callback(r,'handleDidPartiallyAcceptCompletionItem',r.item,acceptedLength);
-            callback(r,'handleDidPartiallyAcceptCompletionItem',r.item,{acceptedLength,kind});
+            callback(r, 'handleDidPartiallyAcceptCompletionItem', r.item, acceptedLength);
+            callback(r, 'handleDidPartiallyAcceptCompletionItem', r.item, { acceptedLength, kind });
         }
     }
     async function completionAccepted(key) {
         const record = acceptances.get(key);
         if (!record) return;
-        const valid = record.expires>=Date.now() && record.doc === documents.editor?.document;
-        if(record.inline)retireInline(record.batch,record,valid?0:2);
+        const valid = record.expires >= Date.now() && record.doc === documents.editor?.document;
+        if (record.inline) retireInline(record.batch, record, valid ? 0 : 2);
         else for (const [k, v] of acceptances) if (v.batch === record.batch) acceptances.delete(k);
         const { command, owner } = record;
         if (!valid || !command?.command) return;
@@ -892,73 +912,96 @@ function createProviders(host, documents) {
             return false;
         }
     }
-    function localReferences(targets,info,mode){
-        let size=0;
-        const items=[];
-        for(const target of targets){
-            if(target.uri.scheme!=='file')return false;
-            const {start,end}=target.range;
-            if(![start?.line,start?.character,end?.line,end?.character].every(v=>Number.isSafeInteger(v)&&v>=0))continue;
-            if(end.line<start.line || (end.line===start.line && end.character<start.character))continue;
-            const item={path:target.uri.fsPath,line:start.line,column:start.character,endLine:end.line,endColumn:end.character};
-            size+=Buffer.byteLength(JSON.stringify(item))+1;
-            if(size>2*1024*1024-8192)break;
+    function localReferences(targets, info, mode) {
+        let size = 0;
+        const items = [];
+        for (const target of targets) {
+            if (target.uri.scheme !== 'file') return false;
+            const { start, end } = target.range;
+            if (
+                ![start?.line, start?.character, end?.line, end?.character].every(
+                    v => Number.isSafeInteger(v) && v >= 0
+                )
+            )
+                continue;
+            if (end.line < start.line || (end.line === start.line && end.character < start.character)) continue;
+            const item = {
+                path: target.uri.fsPath,
+                line: start.line,
+                column: start.character,
+                endLine: end.line,
+                endColumn: end.character
+            };
+            size += Buffer.byteLength(JSON.stringify(item)) + 1;
+            if (size > 2 * 1024 * 1024 - 8192) break;
             items.push(item);
-            if(items.length>=2048)break;
+            if (items.length >= 2048) break;
         }
-        if(!items.length)return false;
-        send('showReferences',{...info,items,mode});
+        if (!items.length) return false;
+        send('showReferences', { ...info, items, mode });
         return true;
     }
-    function targetsFor(results){
-        const valid=new Map(),targets=[];
-        for(const value of results) {
-            if(!value)continue;
-            const target=navigationTarget(value);
-            if(!target)continue;
-            const {uri}=target;
-            if(uri.scheme!=='file'){
-                if(host.supports('document'))targets.push(target);
-            }else{
-                if(!valid.has(uri.fsPath))valid.set(uri.fsPath,trustedTarget(uri));
-                if(valid.get(uri.fsPath))targets.push(target);
+    function targetsFor(results) {
+        const valid = new Map(),
+            targets = [];
+        for (const value of results) {
+            if (!value) continue;
+            const target = navigationTarget(value);
+            if (!target) continue;
+            const { uri } = target;
+            if (uri.scheme !== 'file') {
+                if (host.supports('document')) targets.push(target);
+            } else {
+                if (!valid.has(uri.fsPath)) valid.set(uri.fsPath, trustedTarget(uri));
+                if (valid.get(uri.fsPath)) targets.push(target);
             }
-            if(targets.length>=2048 || valid.size>=4096)break;
+            if (targets.length >= 2048 || valid.size >= 4096) break;
         }
         return targets;
     }
-    async function locations(uri,position,references,multiple,noResults,peek=false){
-        if(!uri?.scheme || !position)throw new TypeError('Expected a URI and position');
-        if(uri.scheme==='file' && !trustedTarget(uri))return;
-        if(!documents.editor || idOf(documents.editor.document.uri)!==idOf(uri)){
-            await documents.window.showTextDocument(uri,{selection:new Selection(position,position)});
+    async function locations(uri, position, references, multiple, noResults, peek = false) {
+        if (!uri?.scheme || !position) throw new TypeError('Expected a URI and position');
+        if (uri.scheme === 'file' && !trustedTarget(uri)) return;
+        if (!documents.editor || idOf(documents.editor.document.uri) !== idOf(uri)) {
+            await documents.window.showTextDocument(uri, { selection: new Selection(position, position) });
         }
-        const doc=documents.editor?.document;
-        if(!doc || idOf(doc.uri)!==idOf(uri))return;
-        const offset=exactOffset(doc,position);
-        if(offset===undefined)return;
-        const info={...identity(doc),offset,language:doc.languageId};
-        const source=new CancellationTokenSource();
+        const doc = documents.editor?.document;
+        if (!doc || idOf(doc.uri) !== idOf(uri)) return;
+        const offset = exactOffset(doc, position);
+        if (offset === undefined) return;
+        const info = { ...identity(doc), offset, language: doc.languageId };
+        const source = new CancellationTokenSource();
         try {
-            const values=references ?? await commands.executeReferenceProvider(doc,source.token,position);
-            if(!Array.isArray(values))throw new TypeError('Expected a list of locations');
-            if(doc!==documents.editor?.document || doc.version!==info.version)return;
-            if(!values.length){
-                if(noResults)message('info',smallLabel(noResults));
+            const values = references ?? (await commands.executeReferenceProvider(doc, source.token, position));
+            if (!Array.isArray(values)) throw new TypeError('Expected a list of locations');
+            if (doc !== documents.editor?.document || doc.version !== info.version) return;
+            if (!values.length) {
+                if (noResults) message('info', smallLabel(noResults));
                 return;
             }
-            const mode=!peek && (values.length===1 || multiple==='goto') ? 'goto':'peek';
-            await jump(mode==='goto'?values.slice(0,1):values,info,source.token,'references',mode);
-        }finally{source.dispose();}
+            const mode = !peek && (values.length === 1 || multiple === 'goto') ? 'goto' : 'peek';
+            await jump(mode === 'goto' ? values.slice(0, 1) : values, info, source.token, 'references', mode);
+        } finally {
+            source.dispose();
+        }
     }
-    builtins.set('editor.action.goToLocations',locations);
-    builtins.set('editor.action.peekLocations',(uri,p,refs,multiple)=>locations(uri,p,refs,multiple,undefined,true));
-    builtins.set('editor.action.showReferences',builtins.get('editor.action.peekLocations'));
-    builtins.set('editor.action.findReferences',(uri,p)=>locations(uri,p,undefined,undefined,undefined,true));
-    async function jump(results, info, token, op,mode='peek') {
-        const targets=targetsFor(results);
+    builtins.set('editor.action.goToLocations', locations);
+    builtins.set('editor.action.peekLocations', (uri, p, refs, multiple) =>
+        locations(uri, p, refs, multiple, undefined, true)
+    );
+    builtins.set('editor.action.showReferences', builtins.get('editor.action.peekLocations'));
+    builtins.set('editor.action.findReferences', (uri, p) =>
+        locations(uri, p, undefined, undefined, undefined, true)
+    );
+    async function jump(results, info, token, op, mode = 'peek') {
+        const targets = targetsFor(results);
         if (!targets.length || token.isCancellationRequested) return false;
-        if(host.supports('showReferences') && (targets.length>1 || op==='references') && localReferences(targets,info,mode))return true;
+        if (
+            host.supports('showReferences') &&
+            (targets.length > 1 || op === 'references') &&
+            localReferences(targets, info, mode)
+        )
+            return true;
         let target = targets[0];
         if (targets.length > 1 || op === 'references') {
             const candidates = targets.map(t => {
@@ -1236,8 +1279,19 @@ function createProviders(host, documents) {
         for (const { provider } of entries(method, doc)) {
             if (!valid()) return result;
             try {
-                const callargs=inline && inlineProposal(providerIds.get(provider)) ?
-                    [doc,p,{...args[2],requestUuid:randomUUID(),requestIssuedDateTime:Date.now(),earliestShownDateTime:Date.now()}]:args;
+                const callargs =
+                    inline && inlineProposal(providerIds.get(provider))
+                        ? [
+                              doc,
+                              p,
+                              {
+                                  ...args[2],
+                                  requestUuid: randomUUID(),
+                                  requestIssuedDateTime: Date.now(),
+                                  earliestShownDateTime: Date.now()
+                              }
+                          ]
+                        : args;
                 const value = await provider[method](...callargs, token);
                 const values = inline ? (value?.items ?? value) : value;
                 if (!Array.isArray(values)) continue;
@@ -1248,7 +1302,13 @@ function createProviders(host, documents) {
                     if (offset === undefined || offset < start || offset > end) continue;
                     const prepared = inline ? inlineData(doc, p, item) : undefined;
                     if (inline && !prepared) continue;
-                    rows.push({ offset, item: remember(item, provider), provider, prepared,list:inline?value:undefined });
+                    rows.push({
+                        offset,
+                        item: remember(item, provider),
+                        provider,
+                        prepared,
+                        list: inline ? value : undefined
+                    });
                     if (rows.length >= limit) break;
                 }
             } catch (e) {
@@ -1276,7 +1336,7 @@ function createProviders(host, documents) {
         }
         if (!valid()) return result;
         if (lens) lensCommands.clear();
-        if(inline) retireInline();
+        if (inline) retireInline();
         if (inline)
             for (const [k, v] of acceptances)
                 if (v.inline || v.expires < Date.now() || v.doc.isClosed) acceptances.delete(k);
@@ -1298,10 +1358,16 @@ function createProviders(host, documents) {
             if (!entry || (lens && !entry.title)) continue;
             remaining -= Buffer.byteLength(JSON.stringify(entry)) + 48;
             if (remaining < 0) break;
-            const notify=inline && inlineProposal(providerIds.get(provider)) && [
-                'handleDidShowCompletionItem','handleDidPartiallyAcceptCompletionItem','handleEndOfLifetime',
-                'handleListEndOfLifetime','handleDidRejectCompletionItem'
-            ].some(key=>typeof provider[key]==='function');
+            const notify =
+                inline &&
+                inlineProposal(providerIds.get(provider)) &&
+                [
+                    'handleDidShowCompletionItem',
+                    'handleDidPartiallyAcceptCompletionItem',
+                    'handleEndOfLifetime',
+                    'handleListEndOfLifetime',
+                    'handleDidRejectCompletionItem'
+                ].some(key => typeof provider[key] === 'function');
             if (notify || ((inline || lens) && typeof command?.command === 'string' && command.command)) {
                 const key = randomInt(1, 2 ** 46);
                 const record = { doc, version: doc.version, command, owner: providerIds.get(provider) };
@@ -1310,7 +1376,17 @@ function createProviders(host, documents) {
                     lensCommands.set(key, record);
                 } else {
                     entry.acceptKey = key;
-                    acceptances.set(key, { ...record, batch, inline: true, notify,provider,item,list,text:entry.text,expires: Date.now() + 90000 });
+                    acceptances.set(key, {
+                        ...record,
+                        batch,
+                        inline: true,
+                        notify,
+                        provider,
+                        item,
+                        list,
+                        text: entry.text,
+                        expires: Date.now() + 90000
+                    });
                 }
             }
             items.push(entry);
@@ -1650,6 +1726,89 @@ function createProviders(host, documents) {
             if (requested.length) refreshExplorer();
         });
     }
+    const canonicalProviders = new Map(),
+        sessionProviders = new Map(),
+        creatingIdentity = new EventEmitter();
+    function registerIdentity(table, scheme, value, methods) {
+        if (typeof scheme !== 'string' || !/^[a-z][a-z0-9+.-]*$/.test(scheme))
+            throw new TypeError('Expected a URI scheme');
+        if (methods.some(method => typeof value?.[method] !== 'function'))
+            throw new TypeError('Invalid identity provider');
+        if (table.has(scheme)) throw new Error('Duplicate identity provider for ' + scheme);
+        const provider = host.ownedProvider(value);
+        table.set(scheme, provider);
+        return new Disposable(() => {
+            if (table.get(scheme) === provider) table.delete(scheme);
+        });
+    }
+    workspace.registerCanonicalUriProvider = (scheme, provider) =>
+        registerIdentity(canonicalProviders, scheme, provider, ['provideCanonicalUri']);
+    workspace.getCanonicalUri = async (uri, options, token) => {
+        if (!(uri instanceof Uri) || typeof options?.targetScheme !== 'string' || token?.isCancellationRequested)
+            return;
+        if (!canonicalProviders.has(uri.scheme)) await host.activateFor('onCanonicalUri:' + uri.scheme);
+        const provider = canonicalProviders.get(uri.scheme);
+        if (!provider || token?.isCancellationRequested) return;
+        const resolved = await provider.provideCanonicalUri(uri, options, token);
+        if (
+            !token?.isCancellationRequested &&
+            canonicalProviders.get(uri.scheme) === provider &&
+            resolved instanceof Uri &&
+            resolved.scheme === options.targetScheme
+        )
+            return resolved;
+    };
+    workspace.onWillCreateEditSessionIdentity = creatingIdentity.event;
+    workspace.registerEditSessionIdentityProvider = (scheme, provider) =>
+        registerIdentity(sessionProviders, scheme, provider, [
+            'provideEditSessionIdentity',
+            'provideEditSessionIdentityMatch'
+        ]);
+    // Session identities can include private remotes. Keep results in the
+    // initiating host, and do not call a provider on document open or save.
+    builtins.set(
+        'oxide.executeEditSessionIdentityProvider',
+        withToken(async (token, uri) => {
+            const folder = workspace.getWorkspaceFolder(uri);
+            if (!folder || !(await workspace.isResourceTrusted(uri))) return;
+            const provider = sessionProviders.get(folder.uri.scheme);
+            if (!provider || !(await host.confirm('Request an edit session identity for ' + folder.name + '?')))
+                return;
+            const pending = [];
+            let open = true;
+            creatingIdentity.fire({
+                workspaceFolder: folder,
+                token,
+                waitUntil(promise) {
+                    if (!open) throw new Error('waitUntil must be called during the event');
+                    pending.push(Promise.resolve(promise));
+                }
+            });
+            open = false;
+            await Promise.all(pending);
+            const valid = () =>
+                workspace.workspaceFolders.includes(folder) &&
+                sessionProviders.get(folder.uri.scheme) === provider &&
+                !token.isCancellationRequested;
+            if (!valid()) return;
+            const result = await provider.provideEditSessionIdentity(folder, token);
+            if (typeof result === 'string' && valid()) return result;
+        })
+    );
+    builtins.set(
+        'oxide.executeEditSessionIdentityMatchProvider',
+        withToken(async (token, scheme, a, b) => {
+            const provider = sessionProviders.get(scheme);
+            if (!provider || typeof a !== 'string' || typeof b !== 'string') return;
+            const result = await provider.provideEditSessionIdentityMatch(a, b, token);
+            if (
+                [0, 50, 100].includes(result) &&
+                sessionProviders.get(scheme) === provider &&
+                !token.isCancellationRequested
+            )
+                return result;
+        })
+    );
     function registerTimeline(table, id, label, scheme, value) {
         const method = table === timelines ? 'provideTimeline' : 'provideWorkspaceTimeline';
         if (typeof value?.[method] !== 'function') throw new TypeError('Expected ' + method);

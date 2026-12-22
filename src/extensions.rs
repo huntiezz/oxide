@@ -16,6 +16,8 @@ pub(crate) use install::{dependency_notice, missing_ids};
 mod output;
 #[path = "extension_prompt.rs"]
 mod prompt;
+#[path="extension_secrets.rs"]
+mod secrets;
 #[path = "extension_status.rs"]
 mod status;
 #[path = "extension_theme.rs"]
@@ -23,6 +25,7 @@ mod theme_bridge;
 #[path = "extension_views.rs"]
 mod views;
 pub use browser::Tab;
+pub(crate) use views::comments::gutter::{CommentGutter,CommentMarker};
 use documents::Payload;
 use packages::Package;
 pub use prompt::codicon;
@@ -55,6 +58,7 @@ pub struct Manager {
     pub bindings: Vec<extension_keys::Binding>,
     rules: Vec<extension_keys::Manifest>,
     controls: controls::State,
+    secrets: secrets::Broker,
     installation: install::State,
     messages: messages::Messages,
     pub query: String,
@@ -130,6 +134,10 @@ impl Host {
                 include_str!("../assets/extension-links.cjs"),
             ),
             (
+                "extension-secrets.cjs",
+                include_str!("../assets/extension-secrets.cjs"),
+            ),
+            (
                 "extension-output.cjs",
                 include_str!("../assets/extension-output.cjs"),
             ),
@@ -166,8 +174,24 @@ impl Host {
                 include_str!("../assets/extension-debug.cjs"),
             ),
             (
+                "extension-chat-edits.cjs",
+                include_str!("../assets/extension-chat-edits.cjs"),
+            ),
+            (
+                "extension-comments.cjs",
+                include_str!("../assets/extension-comments.cjs"),
+            ),
+            (
+                "extension-comment-gutter.cjs",
+                include_str!("../assets/extension-comment-gutter.cjs"),
+            ),
+            (
                 "extension-chat.cjs",
                 include_str!("../assets/extension-chat.cjs"),
+            ),
+            (
+                "extension-environment.cjs",
+                include_str!("../assets/extension-environment.cjs"),
             ),
             (
                 "extension-tasks.cjs",
@@ -282,7 +306,7 @@ impl Host {
         host.send(json!({"op":"start","extensions":enabled,"storage":storage,"root":root,"document":null,"prompts":true,"theme":theme,
             "folders":descriptor["folders"],"workspaceFile":descriptor["workspaceFile"],
             "portable":false,"newInstall":Settings::path().is_some_and(|p|!p.exists()),"language":"en","shell":shell,
-            "features":["tabs","tabGroups","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState","statusBar","colorTheme","signatureHelp","semanticTokens","documentHighlights","inlayHints","codeLenses","inlineCompletions","inlineFeedback","showReferences","messageActions","testing","treeViews","notebooks","scm"]}));
+            "features":["tabs","tabGroups","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState","statusBar","colorTheme","signatureHelp","semanticTokens","documentHighlights","inlayHints","codeLenses","inlineCompletions","inlineFeedback","showReferences","messageActions","testing","treeViews","notebooks","scm","terminalEnv","comments","commentGutter","secretStorage"]}));
         Ok(host)
     }
     fn send(&self, event: Value) -> bool {
@@ -323,6 +347,7 @@ impl Manager {
         storage: &Path,
         entries: Vec<Value>,
     ) {
+        self.secrets=secrets::Broker::session(storage,&entries);
         self.host = Some(Host::start(ctx, root, storage, entries).unwrap());
     }
 
@@ -334,7 +359,7 @@ impl Manager {
             .iter()
             .filter(|p| p.enabled)
             .map(
-                |p| json!({"dir":p.path,"id":p.id,"version":p.version,"manifestOnly":!use_node(p)}),
+                |p| json!({"dir":p.path,"id":p.id,"version":p.version,"manifestOnly":!use_node(p),"signed":p.signed}),
             )
             .collect()
     }
@@ -437,6 +462,7 @@ impl Manager {
         self.force_sync = false;
         self.tabs = Default::default();
         self.controls = Default::default();
+        self.secrets=Default::default();
         self.refresh_bindings();
         self.ready = false;
         self.commands.clear();
@@ -633,6 +659,7 @@ impl App {
         self.native_output_tick();
         self.extension_view_tick(ctx);
         self.extension_scm_tick(ctx);
+        self.extension_comments_tick(ctx);
     }
     pub fn poll_marketplace(&mut self, ctx: &Context) {
         let mgr = &mut self.extensions;
@@ -718,6 +745,7 @@ impl App {
                 && let Some(base) =
                     Settings::path().and_then(|p| p.parent().map(|p| p.join("extension-storage")))
             {
+                let secrets=secrets::Broker::session(&base,&wanted);
                 match Host::start_workspace(
                     ctx,
                     &self.project.workspace,
@@ -727,6 +755,7 @@ impl App {
                 ) {
                     Ok(host) => {
                         self.extensions.host = Some(host);
+                        self.extensions.secrets=secrets;
                         self.extensions.controls.theme = Some(self.extension_theme_key());
                     }
                     Err(msg) => {
@@ -911,6 +940,10 @@ impl App {
             }
             "scm" => {
                 self.extension_scm_event(v);
+                return;
+            }
+            "comments" => {
+                self.extension_comments_event(v);
                 return;
             }
             "treeView" => {

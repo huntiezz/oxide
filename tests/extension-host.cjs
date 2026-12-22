@@ -38,6 +38,7 @@ function createFixture(t, useDemo = false, { offline = false } = {}) {
     fs.mkdirSync(runtime);
     for (const name of [
         'host',
+        'secrets',
         'links',
         'output',
         'quick-input',
@@ -46,6 +47,7 @@ function createFixture(t, useDemo = false, { offline = false } = {}) {
         'schemas',
         'providers',
         'tasks',
+        'environment',
         'testing',
         'test-bridge',
         'views',
@@ -53,6 +55,9 @@ function createFixture(t, useDemo = false, { offline = false } = {}) {
         'scm',
         'webview',
         'debug',
+        'comments',
+        'comment-gutter',
+        'chat-edits',
         'chat'
     ]) {
         const file = 'extension-' + name + '.cjs';
@@ -104,6 +109,11 @@ function createFixture(t, useDemo = false, { offline = false } = {}) {
                 .map(k => [k, process.env[k]])
         );
         Object.assign(env, {
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: path.join(root, 'empty'),
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_ALLOW_PROTOCOL: 'file',
+            GIT_CEILING_DIRECTORIES: root,
             HOME: root,
             USERPROFILE: root,
             APPDATA: root,
@@ -1079,7 +1089,15 @@ require('./extension-webview.cjs')(createFixture);
 if (process.env.OXIDE_WEBVIEW_PLAYWRIGHT) require('./extension-browser.cjs')(createFixture);
 require('./extension-debug.cjs')(createFixture);
 require('./extension-chat.cjs')(createFixture);
+require('./extension-comments.cjs')(createFixture);
+require('./extension-secrets.cjs')(createFixture);
 if (process.env.OXIDE_OSS_SOURCE) require('./extension-upstream.cjs')(createFixture);
+if (
+    process.env.OXIDE_OSS_SOURCE &&
+    process.env.OXIDE_GIT_FIXTURE &&
+    (process.env.OXIDE_OSS_ESBUILD || process.env.OXIDE_WEBVIEW_ESBUILD)
+)
+    require('./extension-git.cjs')(createFixture);
 
 test('native inlay hints and code lenses resolve visible rows, preserve UTF-16 and reject stale click keys', async t => {
     const f = createFixture(t);
@@ -1266,87 +1284,138 @@ test('native inline completions retain snippet, default ranges, command identity
     f.send({ op: 'completionAccepted', key });
 });
 
-test('native inline proposal callbacks preserve object identity, partial lengths and lifecycle',async t=>{
-    const f=createFixture(t);
-    f.extension(async(v,assert)=>{
-        let list,current,sequence=0;
-        const report=text=>v.window.showInformationMessage(text);
-        v.languages.registerInlineCompletionItemProvider('abc',{
-            provideInlineCompletionItems(doc,p,context){
-                assert.ok(context.requestUuid && context.requestIssuedDateTime);
-                assert.equal(p.character,4);
-                current=new v.InlineCompletionItem('one 🚀');
-                list=new v.InlineCompletionList([current]);
-                return list;
-            },
-            handleDidShowCompletionItem(item,text){
-                assert.equal(item,current);assert.equal(text,current.insertText);report('shown '+(++sequence));
-            },
-            handleDidPartiallyAcceptCompletionItem(item,info){
-                assert.equal(item,current);
-                if(typeof info==='number')assert.equal(info,3);
-                else {assert.equal(info.acceptedLength,3);assert.equal(info.kind,v.PartialAcceptTriggerKind.Word);report('word');}
-            },
-            handleEndOfLifetime(item,reason){
-                assert.equal(item,current);report('end '+reason.kind);
-            },
-            handleDidRejectCompletionItem(item){assert.equal(item,current);report('reject');},
-            handleListEndOfLifetime(value,reason){assert.equal(value,list);assert.equal(reason.kind,v.InlineCompletionsDisposeReasonKind.Other);report('list');}
-        });
-    },{enabledApiProposals:['inlineCompletionsAdditions']});
-    f.start(f.doc,['inlineCompletions','inlineFeedback']);
+test('native inline proposal callbacks preserve object identity, partial lengths and lifecycle', async t => {
+    const f = createFixture(t);
+    f.extension(
+        async (v, assert) => {
+            let list,
+                current,
+                sequence = 0;
+            const report = text => v.window.showInformationMessage(text);
+            v.languages.registerInlineCompletionItemProvider('abc', {
+                provideInlineCompletionItems(doc, p, context) {
+                    assert.ok(context.requestUuid && context.requestIssuedDateTime);
+                    assert.equal(p.character, 4);
+                    current = new v.InlineCompletionItem('one 🚀');
+                    list = new v.InlineCompletionList([current]);
+                    return list;
+                },
+                handleDidShowCompletionItem(item, text) {
+                    assert.equal(item, current);
+                    assert.equal(text, current.insertText);
+                    report('shown ' + ++sequence);
+                },
+                handleDidPartiallyAcceptCompletionItem(item, info) {
+                    assert.equal(item, current);
+                    if (typeof info === 'number') assert.equal(info, 3);
+                    else {
+                        assert.equal(info.acceptedLength, 3);
+                        assert.equal(info.kind, v.PartialAcceptTriggerKind.Word);
+                        report('word');
+                    }
+                },
+                handleEndOfLifetime(item, reason) {
+                    assert.equal(item, current);
+                    report('end ' + reason.kind);
+                },
+                handleDidRejectCompletionItem(item) {
+                    assert.equal(item, current);
+                    report('reject');
+                },
+                handleListEndOfLifetime(value, reason) {
+                    assert.equal(value, list);
+                    assert.equal(reason.kind, v.InlineCompletionsDisposeReasonKind.Other);
+                    report('list');
+                }
+            });
+        },
+        { enabledApiProposals: ['inlineCompletionsAdditions'] }
+    );
+    f.start(f.doc, ['inlineCompletions', 'inlineFeedback']);
     await f.take('ready');
-    const say=text=>f.take('message',m=>m.text===text);
-    for(const i of [1,2]){
-        f.send({op:'inlineCompletions',offset:4,ticket:i});
-        const key=(await f.take('inlineCompletions')).items[0].acceptKey;
+    const say = text => f.take('message', m => m.text === text);
+    for (const i of [1, 2]) {
+        f.send({ op: 'inlineCompletions', offset: 4, ticket: i });
+        const key = (await f.take('inlineCompletions')).items[0].acceptKey;
         assert.ok(key);
-        f.send({op:'inlineShown',key});f.send({op:'inlineShown',key});
-        await say('shown '+i);
-        if(i===1){
-            f.send({op:'inlinePartial',key,acceptedLength:100,kind:1});
-            f.send({op:'inlinePartial',key,acceptedLength:3,kind:1});
+        f.send({ op: 'inlineShown', key });
+        f.send({ op: 'inlineShown', key });
+        await say('shown ' + i);
+        if (i === 1) {
+            f.send({ op: 'inlinePartial', key, acceptedLength: 100, kind: 1 });
+            f.send({ op: 'inlinePartial', key, acceptedLength: 3, kind: 1 });
             await say('word');
-            f.send({op:'completionAccepted',key});
+            f.send({ op: 'completionAccepted', key });
             await say('end 0');
-        }else{
-            f.send({op:'inlineRejected',key});
-            await say('reject');await say('end 1');
+        } else {
+            f.send({ op: 'inlineRejected', key });
+            await say('reject');
+            await say('end 1');
         }
         await say('list');
-        f.send({op:'completionAccepted',key});
+        f.send({ op: 'completionAccepted', key });
     }
 });
-test('native reference commands and provider results send bounded trusted locations at the exact anchor',async t=>{
-    const f=createFixture(t);
-    f.extension(async(v,assert)=>{
-        const doc=v.window.activeTextEditor.document;
-        const position=new v.Position(0,3);
-        const first=new v.Location(doc.uri,new v.Range(0,2,0,5));
-        const second=new v.Location(doc.uri,new v.Range(1,0,1,3));
-        const outside=new v.Location(v.Uri.file(process.execPath),new v.Range(0,0,0,1));
-        const all=[first,second,outside];
-        v.languages.registerReferenceProvider('abc',{provideReferences(d,p){assert.equal(d,doc);assert.equal(p.character,3);return all;}});
-        v.languages.registerDefinitionProvider('abc',{provideDefinition(){return [first,second];}});
-        v.commands.registerCommand('request',(command)=>{
-            if(command==='findReferences')return v.commands.executeCommand('editor.action.'+command,doc.uri,position);
-            if(command==='many')return v.commands.executeCommand('editor.action.peekLocations',doc.uri,position,Array(3000).fill(first));
-            return v.commands.executeCommand('editor.action.'+command,doc.uri,position,all,command==='goToLocations'?'goto':'peek');
+test('native reference commands and provider results send bounded trusted locations at the exact anchor', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const doc = v.window.activeTextEditor.document;
+        const position = new v.Position(0, 3);
+        const first = new v.Location(doc.uri, new v.Range(0, 2, 0, 5));
+        const second = new v.Location(doc.uri, new v.Range(1, 0, 1, 3));
+        const outside = new v.Location(v.Uri.file(process.execPath), new v.Range(0, 0, 0, 1));
+        const all = [first, second, outside];
+        v.languages.registerReferenceProvider('abc', {
+            provideReferences(d, p) {
+                assert.equal(d, doc);
+                assert.equal(p.character, 3);
+                return all;
+            }
+        });
+        v.languages.registerDefinitionProvider('abc', {
+            provideDefinition() {
+                return [first, second];
+            }
+        });
+        v.commands.registerCommand('request', command => {
+            if (command === 'findReferences')
+                return v.commands.executeCommand('editor.action.' + command, doc.uri, position);
+            if (command === 'many')
+                return v.commands.executeCommand(
+                    'editor.action.peekLocations',
+                    doc.uri,
+                    position,
+                    Array(3000).fill(first)
+                );
+            return v.commands.executeCommand(
+                'editor.action.' + command,
+                doc.uri,
+                position,
+                all,
+                command === 'goToLocations' ? 'goto' : 'peek'
+            );
         });
     });
-    f.start(f.doc,['showReferences']);
+    f.start(f.doc, ['showReferences']);
     await f.take('ready');
-    for(const op of ['references','definition','showReferences','peekLocations','goToLocations','findReferences','many']){
-        if(['references','definition'].includes(op))f.send({op,offset:3});
-        else f.send({op:'command',id:'request',args:[op]});
-        const res=await f.take('showReferences');
-        assert.equal(res.version,f.doc.version);
-        assert.equal(res.offset,3);
-        assert.equal(res.path,f.doc.path);
-        assert.equal(res.mode,op==='goToLocations'?'goto':'peek');
-        assert.equal(res.items.length,op==='goToLocations'?1:op==='many'?2048:2);
-        assert.ok(res.items.every(i=>i.path===f.doc.path));
-        assert.deepEqual(res.items[0],{path:f.doc.path,line:0,column:2,endLine:0,endColumn:5});
+    for (const op of [
+        'references',
+        'definition',
+        'showReferences',
+        'peekLocations',
+        'goToLocations',
+        'findReferences',
+        'many'
+    ]) {
+        if (['references', 'definition'].includes(op)) f.send({ op, offset: 3 });
+        else f.send({ op: 'command', id: 'request', args: [op] });
+        const res = await f.take('showReferences');
+        assert.equal(res.version, f.doc.version);
+        assert.equal(res.offset, 3);
+        assert.equal(res.path, f.doc.path);
+        assert.equal(res.mode, op === 'goToLocations' ? 'goto' : 'peek');
+        assert.equal(res.items.length, op === 'goToLocations' ? 1 : op === 'many' ? 2048 : 2);
+        assert.ok(res.items.every(i => i.path === f.doc.path));
+        assert.deepEqual(res.items[0], { path: f.doc.path, line: 0, column: 2, endLine: 0, endColumn: 5 });
     }
 });
-

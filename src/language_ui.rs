@@ -72,6 +72,21 @@ pub(crate) fn floating_scroll(ui: &mut Ui) {
     style.floating_width = 8.;
     style.dormant_handle_opacity = 0.08;
 }
+fn popup_fonts(ctx: &Context, size: f32) -> [FontId; 2] {
+    let families = ctx.fonts(|f| f.families());
+    let face = |name: &str| {
+        let family = FontFamily::Name(name.into());
+        families
+            .contains(&family)
+            .then(|| FontId::new(size, family))
+    };
+    let normal = face("overlay-mono").unwrap_or_else(|| FontId::monospace(size));
+    let bold = face("overlay-mono-bold")
+        .or_else(|| face("mono-bold"))
+        .unwrap_or_else(|| normal.clone());
+    [normal, bold]
+}
+
 fn detail(item: &lsp::Completion) -> &str {
     let s = item.detail.trim();
     // A type, signature or module conveys useful information. Avoid
@@ -170,7 +185,7 @@ fn completion_row(
     label.wrap.max_width = (r.width() - 36.).max(1.);
     label.wrap.max_rows = 1;
     let title = paint.layout_job(label);
-    let point = r.left_center() + vec2(22., -title.rect.height() * 0.5);
+    let point = r.left_center() + vec2(22., 2. - title.rect.height() * 0.5);
     let left = point.x + title.rect.width() + 10.;
     paint.galley(point, title, fg);
     let info = detail(item);
@@ -184,15 +199,15 @@ fn completion_row(
     if active && !details && left < r.right() - padding - 16. && !info.is_empty() {
         let mut job = LayoutJob::simple_singleline(
             info.replace(['\r', '\n'], ""),
-            FontId::monospace((fonts[0].size * 0.85).round()),
+            FontId::new((fonts[0].size * 0.85).round(), fonts[0].family.clone()),
             fg,
         );
-        job.wrap.max_width = (r.right() - left - padding).min(r.width() * 0.64);
+        job.wrap.max_width = (r.right() - left - padding).min(r.width() * 0.65);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let g = paint.layout_job(job);
         paint.galley(
-            r.right_center() - vec2(g.size().x + padding, g.size().y * 0.5),
+            r.right_center() - vec2(g.size().x + padding, g.size().y * 0.5 - 1.),
             g,
             fg,
         );
@@ -326,14 +341,7 @@ impl App {
         let height = row * rows as f32;
         let rect = place(screen, anchor, vec2(width + 2., height + 2.), false);
         let selected = self.suggest.selected.min(self.suggest.items.len() - 1);
-        let mut fonts = [
-            FontId::monospace(self.prefs.size),
-            FontId::monospace(self.prefs.size),
-        ];
-        let family = FontFamily::Name("mono-bold".into());
-        if !prefix.is_empty() && ctx.fonts(|f| f.families().contains(&family)) {
-            fonts[1] = FontId::new(self.prefs.size, family);
-        }
+        let fonts = popup_fonts(ctx, self.prefs.size);
         let mut picked = None;
         let mut details = self.suggest.details;
         area(Id::new("completion"), rect).show(ctx, |ui| {
@@ -584,7 +592,7 @@ pub(super) fn help_popup(
     let p = tokens();
     let bounds = ctx.content_rect().shrink(4.);
     let signature = matches!(help, Help::Signature(_));
-    let code_font = FontId::monospace(size);
+    let [code_font, _] = popup_fonts(ctx, size);
     let doc_font = FontId::proportional(size.clamp(12., 18.));
     let (mut job, doc, bg, fg, border, controls) = match &help {
         Help::Signature(help) => {
@@ -743,16 +751,18 @@ pub(super) fn help_popup(
                     .auto_shrink([false, true])
                     .max_height(list.height())
                     .show(ui, |ui| {
-                        let label = |ui: &mut Ui, g: &std::sync::Arc<egui::Galley>, h: f32| {
-                            let (r, _) =
-                                ui.allocate_exact_size(vec2(list.width(), h), Sense::hover());
-                            ui.painter().galley(
-                                r.left_center() + vec2(padding - 1., -g.size().y * 0.5),
-                                g.clone(),
-                                fg,
-                            );
-                        };
-                        label(ui, &code, code_h - 1.);
+                        let label =
+                            |ui: &mut Ui, g: &std::sync::Arc<egui::Galley>, h: f32, dy: f32| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(list.width(), h), Sense::hover());
+                                ui.painter().galley(
+                                    r.left_center() + vec2(padding - 1., dy - g.size().y * 0.5),
+                                    g.clone(),
+                                    fg,
+                                );
+                            };
+                        let inset = if signature { 1. } else { 2. };
+                        label(ui, &code, code_h - 1., inset);
                         if let Some(doc) = &doc {
                             if signature {
                                 ui.painter().hline(
@@ -761,7 +771,7 @@ pub(super) fn help_popup(
                                     Stroke::new(1f32, p.border.gamma_multiply(0.7)),
                                 );
                             }
-                            label(ui, doc, doc_h);
+                            label(ui, doc, doc_h, -inset);
                         }
                     });
             });

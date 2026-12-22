@@ -15,10 +15,12 @@ const GAP: f32 = 30.;
 #[derive(Default)]
 pub(super) struct Cache {
     syntax: HashMap<String, content::Syntax>,
-    markdown: HashMap<String, Markdown>,
+    pub markdown: HashMap<String, Markdown>,
     outputs: HashMap<String, Vec<content::Piece>>,
     heights: HashMap<String, f32>,
     pub cursor: HashMap<String, usize>,
+    pub caret: HashMap<String, Rect>,
+    drag: Option<(usize, bool)>,
 }
 impl Cache {
     pub fn invalidate(&mut self, id: &str) {
@@ -26,6 +28,8 @@ impl Cache {
         self.markdown.remove(id);
         self.outputs.remove(id);
         self.heights.remove(id);
+        self.caret.remove(id);
+        self.cursor.remove(id);
     }
 }
 pub(super) fn cell_input(path: &Path, id: &str, right: bool) -> Id {
@@ -428,6 +432,7 @@ fn label(lang: &str) -> &str {
     )
 }
 struct Render<'a> {
+    typing: edit::TypeOptions,
     path: &'a Path,
     right: bool,
     active: bool,
@@ -524,6 +529,7 @@ fn source(
             let edit = TextEdit::multiline(&mut cell.text)
                 .id(id)
                 .code_editor()
+                .cursor_at_end(false)
                 .frame(false)
                 .font(FontId::monospace(opts.size))
                 .margin(Margin::ZERO)
@@ -542,6 +548,13 @@ fn source(
             result.edit = result.click || focus_now;
             if let Some(cursor) = response.cursor_range {
                 cache.cursor.insert(cell.id.clone(), cursor.primary.index);
+                cache.caret.insert(
+                    cell.id.clone(),
+                    response
+                        .galley
+                        .pos_from_cursor(cursor.primary)
+                        .translate(response.galley_pos.to_vec2()),
+                );
                 if code && (focus_now || focus) {
                     let y = response.galley_pos.y
                         + response.galley.pos_from_cursor(cursor.primary).top()
@@ -842,6 +855,10 @@ fn render_cell(ui: &mut Ui, book: &mut Book, ix: usize, opts: &Render<'_>) -> Ou
 }
 fn cells(ui: &mut Ui, book: &mut Book, opts: &Render<'_>) -> Option<Action> {
     let mut action = None;
+    let mut drop_at = None;
+    if opts.locked {
+        book.cache.drag = None;
+    }
     ScrollArea::vertical()
         .id_salt(("notebook", opts.path, opts.right))
         .auto_shrink([false, false])
@@ -887,10 +904,52 @@ fn cells(ui: &mut Ui, book: &mut Book, opts: &Render<'_>) -> Option<Action> {
                         .layout(Layout::top_down(Align::Min)),
                 );
                 let outcome = render_cell(&mut child, book, ix, opts);
+                if !opts.locked {
+                    let grip = Rect::from_min_size(placeholder.min, vec2(14., outcome.height));
+                    let response = ui
+                        .interact(grip, child.id().with("move-cell"), Sense::drag())
+                        .on_hover_cursor(CursorIcon::Grab)
+                        .on_hover_text("Drag to move cell");
+                    if response.drag_started() {
+                        book.cache.drag = Some((ix, opts.right));
+                        book.selected = ix;
+                        book.editing = false;
+                        clear_focus(ui.ctx());
+                    }
+                    if let Some((from, right)) = book.cache.drag
+                        && right == opts.right
+                        && let Some(point) = ui.input(|i| i.pointer.latest_pos())
+                    {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let target = Rect::from_min_size(
+                            placeholder.min,
+                            vec2(placeholder.width(), outcome.height),
+                        )
+                        .expand2(vec2(0., GAP / 2.));
+                        if target.contains(point) && from != ix {
+                            let y = if from < ix {
+                                target.bottom() - 4.
+                            } else {
+                                target.top() + 4.
+                            };
+                            ui.painter().hline(
+                                (target.left() + 12.)..=(target.right() - RIGHT),
+                                y,
+                                Stroke::new(2f32, colors().focus),
+                            );
+                            if ui.input(|i| i.pointer.primary_released()) {
+                                drop_at = Some((from, ix));
+                            }
+                        }
+                    }
+                }
                 if outcome.click || outcome.action.is_some() || outcome.changed {
                     book.selected = ix;
                     book.editing = outcome.edit;
                     book.focus = outcome.edit && book.data.cells[ix].kind == Kind::Markdown;
+                }
+                if outcome.changed && opts.typing.suggest && !opts.locked {
+                    book.complete(false);
                 }
                 if outcome.action.is_some() {
                     action = outcome.action;
@@ -900,6 +959,18 @@ fn cells(ui: &mut Ui, book: &mut Book, opts: &Render<'_>) -> Option<Action> {
             }
             ui.add_space(160.);
         });
+    if let Some((from, to)) = drop_at {
+        book.data.move_to(from, to);
+        book.select(to, false);
+    }
+    if book
+        .cache
+        .drag
+        .is_some_and(|(_, right)| right == opts.right)
+        && !ui.input(|i| i.pointer.primary_down())
+    {
+        book.cache.drag = None;
+    }
     action
 }
 
@@ -916,9 +987,11 @@ impl App {
                 !self.focus_right
             };
         let readonly = self.docs[ix].b.read_only;
+        let typing = edit::TypeOptions::from(&self.docs[ix], self);
         let modal = self.notebooks.modal();
         let book = self.notebooks.books.get_mut(&path).unwrap();
         let opts = Render {
+            typing,
             path: &path,
             right,
             active: active && !modal,
@@ -938,6 +1011,9 @@ impl App {
         overlay(ui, book);
         if let Some(a) = cells(ui, book, &opts) {
             action = Some(a);
+        }
+        if opts.active && !opts.locked && action.is_none() {
+            book.suggestions_ui(ui.ctx(), &path, right, typing);
         }
         let changed = book.commit(&mut self.docs[ix]);
         if !active && (tapped || changed || action.is_some()) {

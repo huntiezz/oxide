@@ -11,7 +11,8 @@ visual-tests = []
 [dependencies]
 arboard = {version = "3.7.0", default-features = false}
 resvg = { version = "0.51.0", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png","jpeg","webp"] }
+image = { version = "=0.25.10", default-features = false, features = ["png","jpeg","webp","bmp","gif","ico"] }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 yaml-rust = "0.4.5"
@@ -25,6 +26,7 @@ unicode-width = "0.2"
 regex = "1"
 ignore = "0.4"
 globset = "0.4"
+notify = "=9.0.1"
 portable-pty = "0.9.0"
 vt100 = "0.16.2"
 rfd = "0.15"
@@ -37,6 +39,8 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate-flate
 sha2 = "0.11"
 base64 = "0.23.1"
 ring = "0.17.14"
+zeroize = "=1.9.2"
+keyring-core = "=1.1.0"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default", "gzip"] }
@@ -44,8 +48,13 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no
 [target.'cfg(target_os = "linux")'.dependencies]
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 windows = { version = "=0.101.0", default-features = false, features = ["Win32_Graphics_DirectWrite", "Win32_Foundation"] }
 ab_glyph = "0.2.32"
 

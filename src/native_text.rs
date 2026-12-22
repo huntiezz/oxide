@@ -274,7 +274,8 @@ impl Raster {
             FontFamily::Proportional => 0,
             FontFamily::Monospace => 2,
             FontFamily::Name(s) if &**s == "semibold" => 1,
-            FontFamily::Name(s) if &**s == "mono-bold" => 3,
+            FontFamily::Name(s) if &**s == "overlay-mono" => 2,
+            FontFamily::Name(s) if matches!(&**s, "mono-bold" | "overlay-mono-bold") => 3,
             _ => return None,
         };
         let mono = matches!(face, 2 | 3);
@@ -332,7 +333,8 @@ impl Raster {
         if subpixels.iter().all(|v| *v == 0) {
             return None;
         }
-        let level = if self.dark && self.geometry != DWRITE_PIXEL_GEOMETRY_FLAT {
+        let overlay = matches!(&font.family, FontFamily::Name(name) if name.starts_with("overlay-"));
+        let level = if self.dark && !overlay && self.geometry != DWRITE_PIXEL_GEOMETRY_FLAT {
             self.strength.clamp(0., 1.) * if mono { 0.88 } else { 0.76 }
         } else {
             0.

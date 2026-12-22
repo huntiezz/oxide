@@ -18,13 +18,13 @@ fn tree_snapshots_drop_invalid_depth_duplicate_rows_and_stale_actions() {
     assert_eq!(pane.data.rows[0].label, "Root");
 }
 
-struct Workbench {
-    app: App,
-    ctx: Context,
-    _tmp: tempfile::TempDir,
+pub(super) struct Workbench {
+    pub(super) app: App,
+    pub(super) ctx: Context,
+    pub(super) _tmp: tempfile::TempDir,
 }
 impl Workbench {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let ctx = Context::default();
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("demo.js");
@@ -46,7 +46,7 @@ impl Workbench {
         w.frame(vec![]);
         w
     }
-    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
+    pub(super) fn frame(&mut self, events: Vec<Event>) -> FullOutput {
         if self.app.extensions.running() {
             self.app.extension_tick(&self.ctx)
         }
@@ -58,7 +58,7 @@ impl Workbench {
         };
         self.ctx.run(raw, |ctx| self.app.render(ctx))
     }
-    fn label(&mut self, label: &str) -> Pos2 {
+    pub(super) fn label(&mut self, label: &str) -> Pos2 {
         self.frame(vec![]);
         let current = self.frame(vec![]);
         current
@@ -89,7 +89,7 @@ impl Workbench {
                 )
             })
     }
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let pos = self.label(label);
         self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {
@@ -102,7 +102,7 @@ impl Workbench {
         }
         self.frame(vec![]);
     }
-    fn key(&mut self, key: Key, modifiers: Modifiers) {
+    pub(super) fn key(&mut self, key: Key, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.frame(vec![Event::Key {
                 key,
@@ -114,7 +114,8 @@ impl Workbench {
         }
         self.frame(vec![]);
     }
-    fn until(&mut self, ready: impl Fn(&App) -> bool) {
+    #[track_caller]
+    pub(super) fn until(&mut self, ready: impl Fn(&App) -> bool) {
         let start = Instant::now();
         while !ready(&self.app) {
             assert!(

@@ -172,6 +172,8 @@ async function request(op, body) {
                 'clipboard',
                 'terminal',
                 'taskApproval',
+                'secretApproval',
+                'secretStorage',
                 'messageAction',
                 'preview',
                 'external',
@@ -213,6 +215,7 @@ function setFolders(req, initial = false) {
     if (!Array.isArray(input) || !input.length) throw new Error('A trusted local folder is required');
     const seen = new Set(),
         before = new Map(folders.map(f => [canonicalFolder(f.uri.fsPath), f]));
+    const previousRoots = new Set(before.keys());
     const added = [];
     const next = input.map((item, index) => {
         if (!path.isAbsolute(item.path) || !fs.statSync(item.path).isDirectory())
@@ -238,6 +241,8 @@ function setFolders(req, initial = false) {
     if (!initial) {
         documents.reloadSettings();
         documents.events.ChangeWorkspaceFolders.fire({ added, removed: [...before.values()] });
+        if (previousRoots.size !== seen.size || [...seen].some(key => !previousRoots.has(key)))
+            documents.events.ChangeWorkspaceTrustedFolders.fire(undefined);
         scheduledCommands();
         workspaceContains().catch(error => failure(error));
     }
@@ -668,7 +673,7 @@ const taskService = require('./extension-tasks.cjs')(bridge, window, workspace, 
 const links = require('./extension-links.cjs')(bridge, window);
 const previews = require('./extension-webview.cjs')(bridge, window, workspace, builtins, documents.notebookApi);
 const debugging = require('./extension-debug.cjs')(bridge, window, workspace, builtins, documents.parseSettings);
-const chatService = require('./extension-chat.cjs')(bridge, window, builtins);
+const chatService = require('./extension-chat.cjs')(bridge, window, builtins, documents);
 // Older workbenches receive the same provider through a Quick Pick.
 const viewDefinitions = new Map(),
     trees = new Map();
@@ -1047,6 +1052,7 @@ function advertisedCommands() {
     lastCommands = serialized;
     nativeViews.catalog();
     debugging.refreshScm();
+    debugging.refreshComments();
 }
 function registerCommand(id, handler, self) {
     if (commandTable.has(id)) throw new Error('Command already registered: ' + id);
@@ -1351,7 +1357,9 @@ builtins.set('vscode.openWith', async (uri, viewId, opts) => {
 });
 const uriHandlers = new Map(),
     logLevelChanges = new EventEmitter(),
-    shellChanges = new EventEmitter();
+    shellChanges = new EventEmitter(),
+    meterChanges = new EventEmitter();
+let metered = false;
 function registerUriHandler(handler) {
     const owner = bridge.owner();
     if (!registry.has(owner) || typeof handler?.handleUri !== 'function')
@@ -1404,6 +1412,17 @@ function enableWorkbenchFeatures(req) {
     };
     workspace.onDidChangeConfiguration(configureLog);
     configureLog();
+    const detectedMetered = req.metered === true;
+    function configureMetered() {
+        const setting = workspace.getConfiguration('network').get('meteredConnection', 'auto');
+        const next = setting === 'on' || (setting !== 'off' && detectedMetered);
+        if (next !== metered) {
+            metered = next;
+            meterChanges.fire(next);
+        }
+    }
+    workspace.onDidChangeConfiguration(configureMetered);
+    configureMetered();
     output.enable(api.env, debugging.debug);
     taskService.enable();
     links.enable();
@@ -1610,6 +1629,10 @@ const api = {
         remoteName: undefined,
         onDidChangeLogLevel: logLevelChanges.event,
         onDidChangeShell: shellChanges.event,
+        get isMeteredConnection() {
+            return metered;
+        },
+        onDidChangeMeteredConnection: meterChanges.event,
         openExternal,
         async asExternalUri(uri) {
             if (['https', 'http', 'oxide'].includes(uri?.scheme)) return uri;
@@ -1682,6 +1705,7 @@ Module._load = function (specifier, ...args) {
     return originalLoad.call(this, specifier, ...args);
 };
 
+const secretStorage = require('./extension-secrets.cjs')({ EventEmitter, supports, request });
 let workspaceStorage;
 function contextFor(ext) {
     const global = path.join(storage, 'global', ext.id);
@@ -1693,6 +1717,8 @@ function contextFor(ext) {
         extensionPath: ext.extensionPath,
         extensionUri: ext.extensionUri,
         extensionMode: 1,
+        secrets: secretStorage.context(ext.id),
+        environmentVariableCollection: taskService.environment(ext.id),
         asAbsolutePath: rel => path.resolve(ext.extensionPath, rel),
         storageUri: Uri.file(local),
         storagePath: local,
@@ -1963,7 +1989,7 @@ async function dispatch(req) {
         if (req.op === 'sync') await activateLanguage();
     } else if (req.op === 'invokeLens' && supports('codeLenses')) {
         await providers.invokeLens(req);
-    } else if (['inlineShown','inlinePartial','inlineRejected'].includes(req.op) && supports('inlineFeedback')) {
+    } else if (['inlineShown', 'inlinePartial', 'inlineRejected'].includes(req.op) && supports('inlineFeedback')) {
         providers.inlineFeedback(req);
     } else if (req.op === 'completionAccepted') {
         await providers.completionAccepted(req.key);
@@ -2018,12 +2044,20 @@ lines.on('line', line => {
         taskService.terminalClosed(req);
         return;
     }
+    if (req.op === 'secretStorage' && req.action === 'revoke' && supports('secretStorage')) {
+        secretStorage.revoke();
+        return;
+    }
     if (req.op === 'terminalState' && supports('terminalState')) {
         taskService.terminalState(req);
         return;
     }
     if (req.op === 'outputControl' && supports('output')) {
         output.receive(req).catch(err => failure(err, 'Output'));
+        return;
+    }
+    if (req.op === 'commentControl' && supports('comments')) {
+        debugging.commentControl(req).catch(err => failure(err, 'Comments'));
         return;
     }
     if (req.op === 'scmControl' && supports('scm')) {

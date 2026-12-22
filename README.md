@@ -21,15 +21,22 @@ Open the [Aurora example](examples/aurora), put your cursor inside a method and 
 
 Oxide uses Rust for the window, editor, workspace, terminal, search, agent clients and workbench controls. The desktop packages include a Node.js runtime for JavaScript extensions and language tools. The optional [Oxide Workbench](compatibility/README.md) runs the upstream Code – OSS desktop application for extensions that need its full host. These are separate processes with separate profiles. See [what is implemented](PORT.md) before switching a project.
 
+## Try these workflows
+
+- Open an [EXE or ZIP](https://oxide-editor.vercel.app/docs/binary), select **Binary** and jump to a byte offset. Inspecting a file leaves it unchanged.
+- Compare the Git index with the working tree in two synchronized panes. Check the [commit graph](https://oxide-editor.vercel.app/docs/source-control) before switching branches.
+- Edit the same file from a search excerpt and a split editor. Both views use the same buffer.
+- Choose an external coding agent, inspect its proposed edits and decide which MCP tools it can run.
+
 ## Install
 
-Choose an archive from [Releases](https://github.com/huntiezz/oxide/releases). Compare its SHA-256 digest with `SHA256SUMS.txt`. Keep the included `runtime` directory with the editor.
+Choose an installer or portable package from [Releases](https://github.com/huntiezz/oxide/releases). Compare its SHA-256 digest with `SHA256SUMS.txt`. Keep the included `runtime` directory with the editor.
 
 | System | Start Oxide |
 | --- | --- |
-| Windows x64 | Extract the ZIP and open `Oxide\oxide.exe`. |
-| Linux x64 or arm64 | Extract the tarball and run `./Oxide/oxide`. An OpenGL-capable X11 or Wayland desktop is required. |
-| macOS Apple silicon or Intel | Open the ZIP for your CPU and place `Oxide.app` in Applications. |
+| Windows x64 | Run `Oxide-Windows-x64-Setup.exe` or extract the ZIP and open `Oxide\oxide.exe`. |
+| Linux x64 or arm64 | Install the matching `.deb` with `sudo apt install ./Oxide-Linux-x64.deb` (use `arm64` for ARM), or extract the tarball and run `./Oxide/oxide`. An OpenGL-capable X11 or Wayland desktop is required. |
+| macOS Apple silicon or Intel | Open the matching `.pkg` installer, or extract the ZIP and place `Oxide.app` in Applications. |
 
 The Windows binaries are unsigned. The macOS application is ad hoc signed and has no Apple notarization. Build from source if your system requires a locally trusted build. Git actions require Git on the executable search path.
 

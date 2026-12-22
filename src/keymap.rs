@@ -19,6 +19,12 @@ fn action(id: &str) -> Option<Action> {
     Some(match id {
         "workbench.action.openGlobalKeybindings"=>Shortcuts,
         "workbench.action.files.newUntitledFile" => New,
+        "markdown.showPreview" => MarkdownPreview,
+        "markdown.showPreviewToSide" => MarkdownBeside,
+        "markdown.showSource" => MarkdownSource,
+        "markdown.togglePreview" => MarkdownToggle,
+        "imagePreview.zoomIn" => ImageZoomIn,
+        "imagePreview.zoomOut" => ImageZoomOut,
         "ipynb.newUntitledIpynb" | "jupyter.createnewnotebook" => NotebookNew,
         "notebook.selectKernel" => NotebookSelect,
         "notebook.execute" => NotebookRunAll,
@@ -43,6 +49,7 @@ fn action(id: &str) -> Option<Action> {
         "workbench.action.files.save" => Save,
         "workbench.action.files.saveAs" => SaveAs,
         "workbench.action.files.saveAll" | "saveAll" => SaveAll,
+        "workbench.action.files.revert" => RevertFile,
         "workbench.action.closeActiveEditor" => Close,
         "undo" => Undo,
         "redo" => Redo,
@@ -104,6 +111,14 @@ fn action(id: &str) -> Option<Action> {
         "workbench.action.toggleCenteredLayout" => Centered,
         "editor.action.toggleMinimap" => Minimap,
         "editor.action.toggleStickyScroll" => StickyScroll,
+        "workbench.action.addComment"=>ReviewAdd,
+        "workbench.action.focusCommentOnCurrentLine"=>ReviewFocus,
+        "editor.action.nextCommentThreadAction"=>ReviewNextThread,
+        "editor.action.previousCommentThreadAction"=>ReviewPreviousThread,
+        "editor.action.nextCommentedRangeAction"=>ReviewNextCommented,
+        "editor.action.previousCommentedRangeAction"=>ReviewPreviousCommented,
+        "editor.action.nextCommentingRange"=>ReviewNextRange,
+        "editor.action.previousCommentingRange"=>ReviewPreviousRange,
         "editor.action.wordHighlight.next"=>NextHighlight,
         "editor.action.wordHighlight.prev"=>PreviousHighlight,
         "editor.action.wordHighlight.trigger"=>TriggerHighlight,
@@ -357,6 +372,7 @@ impl Binding {
                     | SelectAll
                     | NextMatch | PreviousMatch | MoveNextMatch | MovePreviousMatch
                     | NextHighlight | PreviousHighlight | TriggerHighlight
+                    | ReviewAdd|ReviewFocus|ReviewNextThread|ReviewPreviousThread|ReviewNextCommented|ReviewPreviousCommented|ReviewNextRange|ReviewPreviousRange
                     | InlineTrigger | InlineAccept | InlineWord | InlineLine | InlinePrevious | InlineNext | InlineHide
                     | CursorsLineEnds | CursorsTop | CursorsBottom
                     | Fold | Unfold | ToggleFold | FoldAll | UnfoldAll | FoldRecursively | UnfoldRecursively

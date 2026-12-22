@@ -57,9 +57,17 @@ impl App {
         let note_title = format!("Release Notes: {}", env!("CARGO_PKG_VERSION"));
         let mut left = r;
         let notebook = !self.welcome && self.notebook_enabled(selected);
-        left.max.x -= if notebook { 80. } else { 54. };
+        let markdown = !self.welcome && !self.zen && self.multiple.is_none() && self.review.is_none()
+            && self.extensions.selected.is_none() && self.markdown_available(selected);
+        let side=group.unwrap_or(self.focus_right);
+        let showing_markdown=markdown && self.markdown_preview(selected,side);
+        let compare=self.review.is_some() && left.width()>408.;
+        let git_file = !compare && !markdown && !notebook && !self.welcome
+            && self.docs.get(selected).and_then(|d| d.path.as_deref()).and_then(|p|self.project.git_decoration(p)).is_some();
+        left.max.x -= if compare { 152. } else if notebook || markdown || git_file { 80. } else { 54. };
         let mut n = None;
         let mut close = None;
+        let mut markdown_tab=None;
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(left)
@@ -73,11 +81,15 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let utility = self.multiple.is_some() || self.review.is_some();
-                            for j in 0..self.docs.len()
+                            let count=self.docs.len()
                                 + usize::from(self.page_open)
                                 + usize::from(utility)
-                                + usize::from(extension_title.is_some())
-                            {
+                                + usize::from(extension_title.is_some());
+                            for slot in 0..2*count {
+                                let j=slot/2;
+                                let companion=self.has_markdown_tab(j,side);
+                                let secondary=slot%2==1;
+                                if secondary && !companion {continue;}
                                 let page = self.page_open && j == self.docs.len();
                                 let ext = extension_title.is_some()
                                     && j == self.docs.len()
@@ -104,13 +116,19 @@ impl App {
                                         extension_title.as_deref().unwrap_or_default()
                                     } else if page {
                                         if self.notes { &note_title } else { "Welcome" }
-                                    } else if self.review.is_some() {
-                                        "Unsaved Changes"
+                                    } else if let Some(view) = &self.review {
+                                        &view.title
                                     } else {
                                         "Search Results"
                                     },
                                     |d| &d.title,
                                 );
+                                let external = doc.and_then(Doc::file_suffix).map(|suffix|format!("{title}{suffix}"));
+                                let title=external.as_deref().unwrap_or(title);
+                                let showing_preview=self.markdown_preview(j,side);
+                                let preview=if companion{secondary}else{showing_preview};
+                                let preview_title=preview.then(||format!("Preview {title}"));
+                                let title=preview_title.as_deref().unwrap_or(title);
                                 let active = if extension_title.is_some() {
                                     ext
                                 } else if page {
@@ -119,8 +137,12 @@ impl App {
                                     utility
                                 } else {
                                     !self.welcome && !utility && j == selected
+                                        && (!companion || showing_preview==secondary)
                                 };
-                                let dirty = doc.is_some_and(|d| d.dirty());
+                                let dirty = (!companion || !preview) && doc.is_some_and(|d| d.dirty());
+                                let git_path=if let Some(doc)=doc{doc.path.as_deref()}
+                                    else if !page&&!ext{self.review.as_ref().and_then(diff::Diff::path)}else{None};
+                                let status=git_path.and_then(|p|self.project.git_decoration(p)).map(crate::scm::decoration);
                                 let w = (ui
                                     .painter()
                                     .layout_no_wrap(
@@ -130,7 +152,7 @@ impl App {
                                     )
                                     .size()
                                     .x
-                                    + 59.)
+                                    + if status.is_some() {73.} else {59.})
                                     .round().clamp(88., 265.);
                                 let (r, resp) =
                                     ui.allocate_exact_size(vec2(w, 33.), Sense::click());
@@ -157,7 +179,9 @@ impl App {
                                     p.rect_filled(r.shrink(2.), 5, colors().active);
                                 }
                                 let center = r.left_center() + vec2(14., 0.);
-                                if let Some(d) = doc {
+                                if preview {
+                                    p.text(center,Align2::CENTER_CENTER,"\u{eb2f}",FontId::proportional(16.),colors().text);
+                                } else if let Some(d) = doc {
                                     paint_file(
                                         &p,
                                         center,
@@ -182,13 +206,17 @@ impl App {
                                     );
                                 }
                                 let mut label = r;
-                                label.max.x -= 25.;
+                                label.max.x -= if status.is_some(){39.}else{25.};
+                                if let Some((letter,fg,_))=status{
+                                    p.text(r.right_center()-vec2(34.,0.),Align2::CENTER_CENTER,letter,semibold(11.),fg.gamma_multiply(0.82));
+                                }
                                 p.with_clip_rect(label).text(
                                     r.left_center() + vec2(28., 0.),
                                     Align2::LEFT_CENTER,
                                     title,
                                     FontId::proportional(13.),
-                                    if active { colors().inactive_selection_fg.unwrap_or(colors().tab_fg) } else { colors().tab_inactive_fg },
+                                    status.map(|(_,fg,_)|if active{fg}else{fg.gamma_multiply(0.80)}).unwrap_or_else(||
+                                        if active { colors().inactive_selection_fg.unwrap_or(colors().tab_fg) } else { colors().tab_inactive_fg }),
                                 );
                                 let x = Rect::from_center_size(
                                     r.right_center() - vec2(16., 0.),
@@ -212,7 +240,10 @@ impl App {
                                         if active{colors().inactive_selection_fg.unwrap_or(colors().tab_fg)}else{colors().text},
                                     );
                                 }
-                                if resp.middle_clicked() || (resp.clicked() && hover) {
+                                let closing=resp.middle_clicked() || (resp.clicked() && hover);
+                                if companion && (closing||resp.clicked()){
+                                    markdown_tab=Some((j,preview,closing));
+                                } else if closing {
                                     close = Some(j)
                                 } else if resp.clicked() && (doc.is_some() || page) {
                                     n = Some(j);
@@ -229,6 +260,14 @@ impl App {
             },
         );
         if focused{self.focus_tab=false;}
+        if let Some((j,preview,closing))=markdown_tab{
+            if closing {self.close_markdown_tab(j,side,preview);}
+            else {
+                if let Some(right)=group {self.focus_group(right);}
+                self.markdown_mode(j,if preview{crate::preview::View::Preview}else{crate::preview::View::Source});
+                clear_focus(ui.ctx());
+            }
+        }
         if (n.is_some() || close.is_some()) && let Some(right)=group{self.focus_group(right);}
         if let Some(j) = n {
             if j == self.docs.len() {
@@ -264,6 +303,22 @@ impl App {
                 .max_rect(end)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
+                if compare && let Some(view)=&mut self.review{view.tools(ui);}
+                if git_file && btn(ui,i::GIT_COMPARE,"Open Changes"){
+                    if let Some(right)=group {self.focus_group(right);}
+                    self.action(ui.ctx(),GitOpenChanges);
+                }
+                if markdown {
+                    let (icon,tip,action)=if showing_markdown {
+                        (i::FILE_CODE,"Show Source",MarkdownSource)
+                    } else {
+                        ("\u{eb28}","Open Preview to the Side  Ctrl+K V",MarkdownBeside)
+                    };
+                    if btn(ui, icon, tip) {
+                        if let Some(right)=group {self.focus_group(right);}
+                        self.action(ui.ctx(), action);
+                    }
+                }
                 if notebook && btn(ui, i::SETTINGS_GEAR, "Notebook Settings") {
                     self.action(ui.ctx(), Settings);
                 }
@@ -297,12 +352,15 @@ impl App {
     }
     pub(super) fn editor_view(&mut self, ui: &mut Ui, ix: usize, active:bool) {
         if self.notebook_view(ui,ix,active){return;}
+        if self.preview_view(ui,ix,active){return;}
+        if self.binary_view(ui,ix,active){return;}
         if !self.zen {
             self.breadcrumbs(ui,ix,active);
         }
         if active && self.find.visible {self.find_widget(ui);}
         let linked=if active {None} else {self.linked_highlights(ix,ui.ctx())};
         let ghost=if active {self.inline_ghost(ui.ctx())} else {None};
+        let comments=self.comment_gutter(ix);
         let d = &mut self.docs[ix];
         let diagnostics = d
             .path
@@ -328,6 +386,7 @@ impl App {
         };
         let rules=self.prefs.languages.rules(d);
         let opt = editor::Options {
+            comments,
             debug:d.path.as_deref().map(|path|self.debug.gutter(path)).unwrap_or_default(),
             size: self.prefs.size,
             motion: self.prefs.motion,
@@ -356,6 +415,7 @@ impl App {
         d.view.annotations.ghost=ghost;
         let response = editor::show(ui, d, opt);
         let annotation=d.view.annotations.click.take();
+        let comment=d.view.comments.click.take();
         if let Some(row)=d.view.breakpoint.take()
             && let Some(path)=d.path.clone(){
             self.debug_toggle_breakpoint(ui.ctx(),&path,row);
@@ -366,6 +426,9 @@ impl App {
                 self.activate(ix);
             }
             self.suggest = Default::default();
+        }
+        if let Some((first,last))=comment {
+            self.comment_gutter_click(ui.ctx(),ix,first,last);
         }
         response.context_menu(|ui| {
             ui.spacing_mut().item_spacing = vec2(5., 3.);

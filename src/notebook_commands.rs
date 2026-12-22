@@ -258,6 +258,9 @@ impl App {
             return false;
         }
         match action {
+            Save => {
+                self.save_doc(self.current(), false);
+            }
             Find | Replace => {
                 let ix = self.current();
                 if self.ensure_notebook(ix) {
@@ -280,7 +283,7 @@ impl App {
                         book.alert = Some("Stop the running cells before undoing changes.".into());
                         return true;
                     }
-                    book.editing = false;
+                    book.editing &= book.data.cells.get(book.selected).is_some();
                 }
                 let b = &mut self.doc_mut().b;
                 if action == Undo {
@@ -298,10 +301,18 @@ impl App {
                     ctx.copy_text(cell.text.clone());
                 }
             }
+            Suggest => {
+                if let Some(path) = key(self.doc()).map(Path::to_owned)
+                    && let Some(book) = self.notebooks.books.get_mut(&path)
+                {
+                    book.select(book.selected, true);
+                    book.complete(true);
+                }
+            }
             Cut | Paste | SelectAll | NextMatch | PreviousMatch | MoveNextMatch
             | MovePreviousMatch | AllMatches | Above | Below | CursorsLineEnds | CursorsTop
             | CursorsBottom | Comment | Duplicate | DeleteLine | Format | FormatSelection
-            | Rename | QuickFix | Suggest | Snippets | InlineAccept | InlineLine | InlineWord
+            | Rename | QuickFix | Snippets | InlineAccept | InlineLine | InlineWord
             | ChangeLanguage | Line => {
                 self.notice("Edit the cell directly or reopen this notebook with Text Editor.");
             }
@@ -322,6 +333,8 @@ impl App {
         let Some(path) = key(self.doc()).map(Path::to_owned) else {
             return false;
         };
+        let editable = !self.doc().b.read_only;
+        let opts = edit::TypeOptions::from(self.doc(), self);
         let Some(book) = self.notebooks.books.get_mut(&path) else {
             return false;
         };
@@ -337,6 +350,17 @@ impl App {
                 return true;
             }
             return false;
+        }
+        if editable
+            && cell_focus
+            && let Some(id) = focus
+            && book.edit_key(ctx, id, keypress, m, opts)
+        {
+            ctx.input_mut(|input|input.events.retain(|e|{
+                !matches!(e, Event::Key{key:k,pressed:true,..} if *k==keypress)
+                    && !matches!(e,Event::Text(s) if (s==" "&&keypress==Key::Space)||s=="\n"||s=="\t")
+            }));
+            return true;
         }
         let no_mod = m.is_none();
         let action = match keypress {

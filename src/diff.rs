@@ -1,4 +1,6 @@
-//! Read-only inline comparison of a disk snapshot and an editor snapshot.
+//! Read-only comparisons of file, index and editor snapshots.
+#[path = "diff_split.rs"]
+mod split;
 use crate::style::palette as colors;
 use crate::{document::Doc, icons, style::*, syntax::Syntax};
 use eframe::egui::{self, *};
@@ -120,7 +122,9 @@ pub struct Diff {
     added: usize,
     removed: usize,
     format_change: String,
-    comparison_label:&'static str,
+    comparison_label: &'static str,
+    pub(crate) title: String,
+    split: split::Split,
 }
 
 impl Diff {
@@ -129,9 +133,9 @@ impl Diff {
             Some(path) => Doc::open(path).map_err(|e| format!("Cannot compare with disk — {e}"))?,
             None => Doc::new(String::new(), "", None),
         };
-        Self::compare(doc,disk)
+        Self::compare(doc, disk)
     }
-    pub fn compare(doc:&Doc,disk:Doc)->Result<Self,String>{
+    pub fn compare(doc: &Doc, disk: Doc) -> Result<Self, String> {
         let mut format = Vec::new();
         if disk.b.crlf != doc.b.crlf && doc.path.is_some() {
             format.push(if doc.b.crlf {
@@ -140,8 +144,9 @@ impl Diff {
                 "CRLF → LF"
             });
         }
-        if doc.encoding!=disk.encoding { format.push(doc.encoding.label(doc.b.bom)); }
-        else if disk.b.bom != doc.b.bom {
+        if doc.encoding != disk.encoding {
+            format.push(doc.encoding.label(doc.b.bom));
+        } else if disk.b.bom != doc.b.bom {
             format.push(if doc.b.bom {
                 "BOM added"
             } else {
@@ -182,19 +187,46 @@ impl Diff {
             added,
             removed,
             format_change: format.join("   "),
-            comparison_label:"Disk   →   Editor",
+            comparison_label: "Disk   →   Editor",
+            title: "Unsaved Changes".into(),
+            split: Default::default(),
         })
     }
 
-    pub(crate) fn files(after:&Doc,before:Doc)->Result<Self,String>{
-        let mut diff=Self::compare(after,before)?;
-        diff.comparison_label="Original   \u{2192}   Modified";
+    pub(crate) fn git(
+        after: &Doc,
+        before: Doc,
+        staged: bool,
+        path: std::path::PathBuf,
+    ) -> Result<Self, String> {
+        let mut view = Self::compare(after, before)?;
+        view.split.path = Some(path);
+        view.split.ratio = 0.5;
+        view.toggle_split();
+        view.title = format!(
+            "{} ({})",
+            after.title,
+            if staged { "Index" } else { "Working Tree" }
+        );
+        view.comparison_label = if staged {
+            "HEAD   →   Index"
+        } else {
+            "Index   →   Working Tree"
+        };
+        Ok(view)
+    }
+
+    pub(crate) fn files(after: &Doc, before: Doc) -> Result<Self, String> {
+        let mut diff = Self::compare(after, before)?;
+        diff.split.ratio = 0.5;
+        diff.toggle_split();
+        diff.comparison_label = "Original   \u{2192}   Modified";
         Ok(diff)
     }
 
-    pub(crate) fn proposed(after:&Doc,before:Doc)->Result<Self,String>{
-        let mut diff=Self::compare(after,before)?;
-        diff.comparison_label="Current   →   Proposed";
+    pub(crate) fn proposed(after: &Doc, before: Doc) -> Result<Self, String> {
+        let mut diff = Self::compare(after, before)?;
+        diff.comparison_label = "Current   →   Proposed";
         Ok(diff)
     }
 
@@ -238,7 +270,8 @@ impl Diff {
                     if ui.available_width() > 66. {
                         ui.add_space(6.);
                         ui.label(
-                            RichText::new(format!("{} of {count}", self.current + 1)).color(colors().dim),
+                            RichText::new(format!("{} of {count}", self.current + 1))
+                                .color(colors().dim),
                         );
                     }
                 }

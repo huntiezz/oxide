@@ -9,6 +9,8 @@ mod model;
 use model::{Document, Kind};
 #[path = "notebook_commands.rs"]
 mod commands;
+#[path = "notebook_edit.rs"]
+mod edit;
 #[path = "notebook_host.rs"]
 mod host;
 #[path = "notebook_kernel.rs"]
@@ -122,6 +124,7 @@ struct Book {
     flight: Option<Flight>,
     cache: view::Cache,
     search: Search,
+    completions: Option<edit::Popup>,
 }
 impl Book {
     fn new(data: Document) -> Self {
@@ -139,9 +142,11 @@ impl Book {
             flight: None,
             cache: Default::default(),
             search: Default::default(),
+            completions: None,
         }
     }
     fn select(&mut self, ix: usize, edit: bool) {
+        self.completions = None;
         self.selected = ix.min(self.data.cells.len().saturating_sub(1));
         self.editing = edit && !self.data.cells.is_empty();
         self.focus = self.editing;
@@ -285,6 +290,7 @@ impl Book {
     }
 }
 fn key(doc: &Doc) -> Option<&Path> {
+    if doc.binary.is_some(){return None;}
     if doc.path.as_ref().is_some_and(|p| {
         p.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("ipynb"))
@@ -297,6 +303,22 @@ fn key(doc: &Doc) -> Option<&Path> {
 }
 
 impl App {
+    /// External reloads invalidate kernel approval as well as cached cells.
+    pub(crate) fn notebook_will_reload(&mut self, ix: usize) {
+        if let Some(path) = self.docs.get(ix).and_then(key)
+            && let Some(mut book) = self.notebooks.books.remove(path)
+        {
+            book.close(path, &self.extensions);
+            self.notebooks.dialog = None;
+        }
+    }
+    pub(crate) fn notebook_saved(&mut self, ix: usize) {
+        if let Some(path) = key(&self.docs[ix])
+            && let Some(book) = self.notebooks.books.get_mut(path)
+        {
+            book.host.saved_pending = true;
+        }
+    }
     pub(crate) fn notebook_status(&self) -> Option<(usize, usize, bool)> {
         if !self.active_notebook() {
             return None;

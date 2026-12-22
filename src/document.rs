@@ -1,9 +1,10 @@
 use crate::buffer::Buffer;
 use crate::editor::View;
 use crate::syntax::Syntax;
-use ropey::Rope;
+use crate::file_watch::{Disk, Raw};
+#[cfg(test)]
+use std::fs;
 use std::{
-    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -31,7 +32,7 @@ impl Encoding {
             Self::Utf16Be => "UTF-16 BE",
         }
     }
-    fn decode(bytes: Vec<u8>) -> io::Result<(Self, String)> {
+    pub(crate) fn decode(bytes: Vec<u8>) -> io::Result<(Self, String)> {
         let mode = if bytes.starts_with(&[0xff, 0xfe]) {
             Self::Utf16Le
         } else if bytes.starts_with(&[0xfe, 0xff]) {
@@ -66,7 +67,7 @@ impl Encoding {
         }
         Ok((mode, text))
     }
-    fn write(self, to: &mut impl Write, text: &str) -> io::Result<()> {
+    pub(crate) fn write(self, to: &mut impl Write, text: &str) -> io::Result<()> {
         if self == Self::Utf8 {
             return to.write_all(text.as_bytes());
         }
@@ -88,6 +89,7 @@ impl Encoding {
 }
 
 pub struct Doc {
+    pub(crate) binary: Option<Box<crate::binary::Document>>,
     pub listed: bool,
     pub title: String,
     pub decorations: Vec<crate::decorations::Set>,
@@ -103,7 +105,8 @@ pub struct Doc {
     pub(crate) navigation: crate::breadcrumbs::Index,
     pub syntax: Syntax,
     pub encoding: Encoding,
-    saved: Option<(Rope, bool, bool, Encoding)>,
+    saved: Option<(bool, bool, Encoding)>,
+    pub(crate) disk: Option<Disk>,
 }
 impl Doc {
     pub fn new(title: String, text: &str, path: Option<PathBuf>) -> Self {
@@ -111,8 +114,10 @@ impl Doc {
         let ext = extension(&title);
         let saved = path
             .as_ref()
-            .map(|_| (b.rope.clone(), b.bom, b.crlf, Encoding::Utf8));
+            .map(|_| (b.bom, b.crlf, Encoding::Utf8));
         Self {
+            binary: None,
+            disk: path.as_ref().map(|_|Disk::new(text)),
             listed: true,
             title,
             decorations: vec![],
@@ -137,50 +142,48 @@ impl Doc {
         doc
     }
     pub fn host_path(&self) -> Option<&Path> {
+        if self.binary.is_some(){ return None; }
         self.path
             .as_deref()
             .or_else(|| self.uri.as_deref().map(Path::new))
     }
     pub fn open(path: &Path) -> io::Result<Self> {
-        let meta = path.metadata()?;
-        if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
-            return Err(io::Error::other("Choose a text file up to 128 MiB"));
-        }
-        let (encoding, text) = Encoding::decode(fs::read(path)?)?;
-        let mut doc = Self::new(name(path), &text, Some(path.to_owned()));
-        doc.encoding = encoding;
-        doc.accept_saved();
+        if let Some(doc)=crate::binary::open_doc(path,false)? { return Ok(doc); }
+        let loaded=match Raw::read(path,None)?.load() {
+            Ok(loaded)=>loaded,
+            Err(error)=>return crate::binary::open_doc(path,true)?.ok_or(error),
+        };
+        let mut doc=Self::new(name(path),"",None);
+        doc.b=loaded.buffer;
+        doc.encoding=loaded.encoding;
+        doc.path=Some(path.to_owned());
+        doc.accept_disk(loaded.disk);
         Ok(doc)
     }
     pub fn dirty(&self) -> bool {
-        self.b.dirty()
-            || self.saved.as_ref().is_some_and(|(_, bom, crlf, encoding)| {
-                *bom != self.b.bom || *crlf != self.b.crlf || *encoding != self.encoding
-            })
+        self.content_dirty() || self.disk.as_ref().is_some_and(Disk::missing)
+    }
+    pub(crate) fn content_dirty(&self) -> bool {
+        self.b.dirty() || self.saved.as_ref().is_some_and(|(bom,crlf,encoding)|{
+            *bom!=self.b.bom || *crlf!=self.b.crlf || *encoding!=self.encoding
+        })
+    }
+    pub(crate) fn accept_disk(&mut self, disk: Disk) {
+        self.disk=Some(disk);
+        self.b.mark_saved();
+        self.saved=Some((self.b.bom,self.b.crlf,self.encoding));
     }
     pub(crate) fn accept_saved(&mut self) {
-        self.b.mark_saved();
-        self.saved = Some((self.b.rope.clone(), self.b.bom, self.b.crlf, self.encoding));
+        let hash=Disk::write(&mut io::sink(),self.encoding,&self.b.encoded()).expect("hashing never fails");
+        let disk=match self.disk.as_ref(){
+            Some(old)=>old.retain_path(hash),
+            None=>Disk::written(self.path.as_deref().unwrap_or(Path::new("")),hash),
+        };
+        self.accept_disk(disk);
     }
     pub fn write(&mut self, path: &Path, overwrite: bool) -> io::Result<()> {
+        if self.binary.is_some() {return Err(io::Error::other("Read-only binary. Use Save Selection to create a copy."));}
         let same = self.path.as_deref() == Some(path);
-        if same
-            && !overwrite
-            && let Some((rope, bom, crlf, encoding)) = &self.saved
-        {
-            let (actual, disk) = Encoding::decode(fs::read(path)?)?;
-            let baseline = Buffer::new(&disk);
-            if *encoding != actual
-                || baseline.rope != *rope
-                || *bom != baseline.bom
-                || *crlf != baseline.crlf
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "File changed on disk. Use Save As to keep a separate copy.",
-                ));
-            }
-        }
         // A refactor can propose a new file without writing it. A file
         // created externally while the preview was open must win the race.
         let new_document = same && self.saved.is_none() && !overwrite;
@@ -193,7 +196,7 @@ impl Doc {
         if self.encoding != Encoding::Utf8 && !self.b.bom {
             return Err(io::Error::other("UTF-16 requires a byte order mark."));
         }
-        self.encoding.write(&mut tmp, &self.b.encoded())?;
+        let digest=Disk::write(&mut tmp,self.encoding,&self.b.encoded())?;
         if let Ok(meta) = target.metadata() {
             let perm = meta.permissions();
             if perm.readonly() {
@@ -202,12 +205,22 @@ impl Doc {
             tmp.as_file().set_permissions(perm)?;
         }
         tmp.as_file().sync_all()?;
+        // Do the content check immediately before publication, not before a
+        // potentially slow encode and fsync. Compare the original bytes so
+        // a change in just BOM, encoding or mixed line endings is not lost.
+        if same && !overwrite && !new_document {
+            let disk=self.disk.as_ref().ok_or_else(||io::Error::other("Missing file snapshot."))?;
+            disk.check(path)?;
+            if path.canonicalize()?!=target {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists,"File target changed during save."));
+            }
+        }
         if new_document {
             tmp.persist_noclobber(&target).map_err(|e| e.error)?;
         } else {
             tmp.persist(&target).map_err(|e| e.error)?;
         }
-        self.accept_saved();
+        self.accept_disk(Disk::written(path,digest));
         self.uri = None;
         if !same {
             self.language_id = None;
@@ -238,6 +251,17 @@ impl Doc {
             "sql" | "lua" | "luau" | "hs" => "--",
             _ => "//",
         }
+    }
+    pub(crate) fn service_language(&self)->String {
+        match self.ext.as_str() {
+                "jsonc" | "less" | "scss" => self.ext.clone(),
+                "htm" => "html".into(),
+                "tsx" => "typescriptreact".into(),
+                "jsx" => "javascriptreact".into(),
+                "cs" => "csharp".into(),
+                "cpp" | "h" => "cpp".into(),
+                _ => self.language().to_ascii_lowercase(),
+            }
     }
     pub fn language(&self) -> &str {
         if let Some(id) = &self.language_id {

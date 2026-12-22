@@ -202,6 +202,7 @@ pub(super) struct Host {
     active: bool,
     selected: usize,
     dirty: bool,
+    pub saved_pending: bool,
 }
 impl Host {
     pub fn close(&mut self, path: &Path, ext: &crate::extensions::Manager) {
@@ -309,11 +310,13 @@ pub(super) fn sync(
         book.host.selected=book.selected;
     }
     if let Some(sent) = book.host.sent
-        && book.host.dirty
+        && sent == version
+        && (book.host.dirty || book.host.saved_pending)
         && !dirty
         && book.flight.is_none()
         && ext.send(json!({"op":"notebookControl","action":"save","path":path,"version":sent}))
     {
         book.host.dirty = false;
+        book.host.saved_pending = false;
     }
 }

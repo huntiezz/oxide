@@ -364,7 +364,7 @@
   choices.forEach((tab, index) => {
     const select = n => {
       showBuild(n, true);
-      if (location.hash === '#workbench' || location.hash === '#native') {
+      if (roster.some(panel => panel && location.hash === '#' + panel.id)) {
         history.replaceState(null, '', '#' + roster[n].id);
       }
     };
@@ -383,12 +383,13 @@
       get('download').scrollIntoView({block: 'start'});
     } else if (location.hash === '#download') showBuild(0);
   };
-  all('a[href="#native"],a[href="#workbench"],a[href="#download"]').forEach(link => {
-    link.addEventListener('click', () => showBuild(link.hash === '#workbench' ? 1 : 0));
+  const downloadIndex = hash => Math.max(0, roster.findIndex(panel => panel && hash === '#' + panel.id));
+  all('a[href="#native"],a[href="#workbench"],a[href="#portable"],a[href="#download"]').forEach(link => {
+    link.addEventListener('click', () => showBuild(downloadIndex(link.hash)));
   });
-  showBuild(location.hash === '#workbench' ? 1 : 0, false, false);
+  showBuild(downloadIndex(location.hash), false, false);
   window.addEventListener('hashchange', chooseFromHash);
-  if (location.hash === '#workbench' || location.hash === '#native') chooseFromHash();
+  if (roster.some(panel => panel && location.hash === '#' + panel.id)) chooseFromHash();
 
   // Never wait on a network image with an empty frame. Only the most recent
   // choice can finish a transition, even on a slow connection.

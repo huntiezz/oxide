@@ -6,6 +6,74 @@ const path = require('node:path');
 const features = ['tabs', 'document', 'workspaceEdits', 'editAck', 'external', 'chat'];
 
 module.exports = createFixture => {
+    test('reviewed extension text changes require consent, keep UTF-16 identity and reject stale edits', async t => {
+        const f = createFixture(t);
+        f.extension(async (v, assert) => {
+            const doc = v.window.activeTextEditor.document;
+            v.chat.createChatParticipant('fixture.edit', async (req, context, stream) => {
+                assert.equal(typeof stream.textEdit, 'function');
+                const range = new v.Range(0, req.prompt === 'split' ? 1 : 2, 0, 5);
+                const change = v.TextEdit.replace(range, 'ONE');
+                stream.textEdit(doc.uri, change);
+                change.newText = 'changed after sending';
+                stream.push(new v.ChatResponseTextEditPart(doc.uri, true));
+            });
+            v.commands.registerCommand('fixture.seal', async () => {
+                await v.commands.executeCommand('_chat.editSessions.accept', [doc.uri]);
+                assert.equal(await v.commands.executeCommand('_aiEdits.hasAiContributions', [doc.uri]), false);
+                v.window.showInformationMessage('sealed');
+            });
+        });
+        f.start(f.doc, [...features, 'messageActions']);
+        await f.take('ready');
+        const command = (id, ...args) => f.send({ op: 'command', id, args });
+        async function ask(input) {
+            command('oxide.chat.ask', input, 'fixture.edit');
+            f.reply(await f.take('prompt'), 1);
+            return (await f.take('chatResult', x => x.done && x.role === 'assistant')).text;
+        }
+        async function review() {
+            command('oxide.chat.review');
+            const request = await f.take('messageAction');
+            assert.equal(request.modal, true);
+            assert.equal(request.extension, 'fixture.check');
+            assert.match(request.detail, /Line 1, column 3/);
+            assert.match(request.detail, /− "one"\n\+ "ONE"/);
+            assert.ok(!request.detail.includes('changed after sending'));
+            return request;
+        }
+        assert.match(await ask('split'), /invalid edit range/);
+        assert.match(await ask('review'), /ready/);
+        command('fixture.seal');
+        await f.take('message', x => x.text === 'sealed');
+        f.reply(await review(), 2);
+        const stale = await review();
+        f.send({ op: 'sync', document: { ...f.doc, text: f.doc.text + '!', version: 4 } });
+        f.reply(stale, 0);
+        await f.take('message', x => x.text.includes('document changed'));
+        assert.ok(!f.output.some(m => m.op === 'edit' || m.op === 'workspaceEdits'));
+        assert.match(await ask('discard'), /ready/);
+        f.reply(await review(), 1);
+        assert.match(await ask('approve'), /ready/);
+        f.reply(await review(), 0);
+        const edit = await f.take('edit');
+        assert.equal(edit.version, 4);
+        assert.deepEqual(edit.edits, [{ start: 2, end: 5, text: 'ONE' }]);
+        f.send({ op: 'sync', document: { ...f.doc, text: f.doc.text.replace('one', 'ONE') + '!', version: 5 } });
+        f.reply(edit, true);
+        await f.take('commands', m => m.commands.some(c => c.id === 'oxide.chat.editedFiles'));
+        for (let i = f.output.length - 1; i >= 0; i--) if (f.output[i].op === 'commands') f.output.splice(i, 1);
+        command('fixture.seal');
+        await f.take('message', x => x.text === 'sealed');
+        const changed = await f.take(
+            'commands',
+            m =>
+                m.commands.some(c => c.id === 'oxide.chat.actions') &&
+                !m.commands.some(c => c.id === 'oxide.chat.editedFiles')
+        );
+        assert.ok(changed);
+        assert.ok(!f.output.some(m => ['edit', 'workspaceEdits', 'save', 'file'].includes(m.op)));
+    });
     test('model enumeration, explicit approval, dual response streams and provider lifecycle', async t => {
         const f = createFixture(t);
         f.extension(async (v, assert, ctx) => {

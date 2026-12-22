@@ -66,6 +66,11 @@ pub struct Palette {
     pub indent: Color32,
     pub find_match: Color32,
     pub inactive_selection: Color32,
+    pub git_added:Color32,
+    pub git_untracked:Color32,
+    pub git_modified:Color32,
+    pub git_deleted:Color32,
+    pub git_conflict:Color32,
     pub diff_added: Color32,
     pub diff_added_text: Color32,
     pub diff_removed: Color32,
@@ -193,7 +198,23 @@ pub fn chrome(ctx: &Context) {
         .families
         .insert(FontFamily::Name("mono-bold".into()), mono);
     #[cfg(windows)]
-    crate::native_text::configure(ctx,&fonts);
+    {
+        // Composited IntelliSense popups use grayscale glyphs. Give the
+        // overlay a separate atlas entry while preserving the original face,
+        // metrics and fallback chain for the code canvas.
+        for (alias, source, family) in [
+            ("overlay-mono","consola.ttf",FontFamily::Monospace),
+            ("overlay-mono-bold","mono-bold",FontFamily::Name("mono-bold".into())),
+        ] {
+            let Some(data)=fonts.font_data.get(source).cloned() else {continue};
+            let mut list=fonts.families[&family].clone();
+            let Some(face)=list.iter_mut().find(|name|name.as_str()==source) else {continue;};
+            *face=alias.into();
+            fonts.font_data.insert(alias.into(),data);
+            fonts.families.insert(FontFamily::Name(alias.into()),list);
+        }
+        crate::native_text::configure(ctx,&fonts);
+    }
     ctx.set_fonts(fonts);
     apply_palette(ctx, crate::theme::default_theme().colors);
 }

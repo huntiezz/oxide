@@ -21,6 +21,7 @@ pub(crate) enum Tab {
     Terminal,
     Ports,
     Tests,
+    Comments,
 }
 
 #[derive(Default)]
@@ -84,6 +85,7 @@ impl Tab {
             Self::Terminal => "Terminal",
             Self::Ports => "Ports",
             Self::Tests => "Test Results",
+            Self::Comments => "Comments",
         }
     }
 }
@@ -118,6 +120,9 @@ impl App {
         clear_focus(ctx);
     }
     pub(super) fn panel_shortcut(&mut self, ctx: &Context) -> bool {
+        if self.terminal_open && self.panel.tab == Tab::Comments {
+            return self.extension_comments_keyboard(ctx);
+        }
         if !self.terminal_open || self.panel.tab != Tab::Problems {
             return false;
         }
@@ -308,6 +313,7 @@ impl App {
             }
             Tab::Output => self.extension_output_actions(ui),
             Tab::Tests => self.test_results_actions(ui),
+            Tab::Comments => self.extension_comments_actions(ui),
             _ => {}
         }
     }
@@ -465,6 +471,7 @@ impl App {
             Tab::Terminal,
             Tab::Ports,
             Tab::Tests,
+            Tab::Comments,
         ];
         let count = self
             .language
@@ -474,6 +481,9 @@ impl App {
             .map(Vec::len)
             .sum::<usize>();
         for tab in tabs {
+            if tab == Tab::Comments && !self.comments_visible() {
+                continue;
+            }
             if tab==Tab::Tests && !self.testing_results_visible(){continue;}
             if tab == Tab::Debug && !self.panel.debug {
                 continue;
@@ -486,7 +496,12 @@ impl App {
                 colors().tab_inactive_fg
             };
             let text = p.layout_no_wrap(name.into(), FontId::proportional(13.), fg);
-            let badge = tab == Tab::Problems && count > 0;
+            let count = match tab {
+                Tab::Problems => count,
+                Tab::Comments => self.unresolved_comments(),
+                _ => 0,
+            };
+            let badge = count > 0;
             let width = text.size().x.ceil() + 32. + if badge { 30. } else { 0. };
             if x + width > r.right() - 106. {
                 more.push(tab);
@@ -643,6 +658,7 @@ impl App {
                         Tab::Problems => self.draw_problems(ui),
                         Tab::Output => self.extension_output_ui(ui, false),
                         Tab::Tests => self.test_results_ui(ui),
+                        Tab::Comments => self.extension_comments_ui(ui),
                         Tab::Debug => {
                             if !self.debug_console_ui(ui) {
                                 self.extension_output_ui(ui, true);

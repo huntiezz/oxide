@@ -9,6 +9,8 @@ use std::{collections::VecDeque, ops::Range, sync::Arc, time::Duration};
 use syntect::highlighting::FontStyle;
 use unicode_width::UnicodeWidthChar;
 
+#[path = "editor_comments.rs"]
+mod comments;
 #[path = "folding.rs"]
 mod folding;
 #[path = "injections.rs"]
@@ -154,6 +156,8 @@ pub struct PointerTarget {
 
 #[derive(Default)]
 pub struct View {
+    pub(crate) preview: Option<crate::preview::State>,
+    pub(crate) markdown_tab: bool,
     pub reveal: bool,
     requested_range: Option<(usize, usize, u8)>,
     pub page: usize,
@@ -172,6 +176,7 @@ pub struct View {
     pub(crate) code: Option<Rect>,
     pub pointer: Option<PointerTarget>,
     pub(crate) breakpoint: Option<usize>,
+    pub(crate) comments: comments::State,
     pub(crate) highlights:crate::document_highlights::State,
     pub(crate) annotations:crate::annotations::State,
     zones: Option<injections::Zones>,
@@ -184,6 +189,22 @@ pub struct View {
     cached: RowCache,
 }
 impl View {
+    pub(crate) fn external_reload(&mut self) {
+        // Keep the viewport, but never reuse stale shaped rows, annotations,
+        // cursor interpolation or fold coordinates for the replaced text.
+        self.cached=Default::default();
+        self.folds=Default::default();
+        self.caret=None;
+        self.pointer=None;
+        self.input_time=0.;
+        self.typed=0;
+        self.typing=Default::default();
+        self.highlights=Default::default();
+        self.annotations=Default::default();
+        self.ime.clear();
+        self.requested_range=None;
+    }
+
     /// Return the exact device-independent bounds of a rendered text span,
     /// including tabs and fallback glyphs. Offscreen rows have no popup.
     pub(crate) fn text_rect(&self, start: usize, end: usize) -> Option<Rect> {
@@ -351,6 +372,7 @@ pub struct Options<'a> {
     pub relative: bool,
     pub inline_diagnostics: bool,
     pub debug: crate::debug::Gutter,
+    pub comments: Option<crate::extensions::CommentGutter>,
     pub matches: &'a [Range<usize>],
     pub diagnostics: &'a [Diagnostic],
 }
@@ -1021,11 +1043,19 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     }
     let logical_lines = b.lines();
     let lines = v.folds.total(logical_lines);
-    let gutter = if opt.numbers {
+    let normal_gutter = if opt.numbers {
         gutter_width(logical_lines, cw, h)
     } else {
         16.
     };
+    // Code - OSS reserves 24px, sharing 11px with folding when enabled.
+    let extra = match (opt.comments.is_some(), opt.numbers) {
+        (true, true) => 13.,
+        (true, false) => 24.,
+        _ => 0.,
+    };
+    let gutter = normal_gutter + extra;
+    let number_edge = area.left() + normal_gutter - if opt.numbers { 26. } else { 0. };
     let map = if opt.minimap && area.width() > 600. {
         minimap_width(area.width() - gutter, cw)
     } else {
@@ -1320,7 +1350,25 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let decoration_hover=injections.hit(&rows);
     let visible_mouse=visible_mouse.filter(|_|!decoration_hover);
     let row_at=|y:f32|rows.partition_point(|r|r.origin.y+h<=y);
+    let mut comments = comments::Lane::new(opt.comments.as_ref(), number_edge);
+    let mut comment_pointer = None;
+    if opt.comments.is_some() {
+        let dragging = v.comments.dragging();
+        let pointer = if dragging { mouse } else { visible_mouse };
+        if let Some(point) = pointer {
+            let y = point.y.clamp(area.top(), (area.bottom() - 0.1).max(area.top()));
+            let row = pin_hover.or_else(|| rows.get(row_at(y)).filter(|r| y >= r.origin.y).map(|r| r.number));
+            comment_pointer = row.map(|n| (point, n));
+            if dragging && y != point.y {
+                v.target.y += (point.y - y).clamp(-h, h);
+                ctx.request_repaint();
+            }
+        }
+    }
+    comments.interact(ctx, &mut v.comments, b, comment_pointer);
     let gutter_mouse = visible_mouse.is_some_and(|p| p.x < body.left());
+    let visible_mouse = visible_mouse.filter(|_| !comments.captured);
+    let pin_hover = pin_hover.filter(|_| !comments.captured);
     let fade_goal = if gutter_mouse { 1f32 } else { 0f32 };
     if opt.motion && (v.folds.fade - fade_goal).abs() > 0.015 {
         v.folds.fade += (fade_goal - v.folds.fade) * (1. - (-dt * 29.).exp());
@@ -1328,7 +1376,11 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     } else {
         v.folds.fade = fade_goal;
     }
-    let gutter_button = |x: f32| opt.numbers && x >= body.left() - 23. && x < body.left() - 2.;
+    let fold_center = body.left() - if opt.comments.is_some() { 9. } else { 13. };
+    let gutter_button = |x: f32| {
+        opt.numbers && x >= (fold_center - 10.).max(number_edge + if extra > 0. { 21. } else { 0. })
+            && x < body.left() - 2.
+    };
     let fold_hover = visible_mouse.and_then(|m| {
         if let Some(row) = pin_hover {
             return gutter_button(m.x).then_some(row);
@@ -1343,7 +1395,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
             && (end..=end + cw * 4.).contains(&m.x);
         (gutter || ellipsis).then_some(r.number)
     });
-    let debug_width = h.min(gutter);
+    let debug_width = h.min(normal_gutter);
     let debug_hover = visible_mouse.and_then(|m| {
         if doc.path.is_none() || m.x >= area.left() + debug_width {
             return None;
@@ -1390,6 +1442,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     }
     if !track
         && !decoration_hover
+        && !comments.captured
         && debug_hover.is_none()
         && pin_hover.is_none()
         && fold_hover.is_none()
@@ -1471,7 +1524,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         if !closed && (v.folds.fade <= 0.01 || !v.folds.foldable(n)) {
             return;
         }
-        let at = pos2(body.left() - 13., y + h * 0.5);
+        let at = pos2(fold_center, y + h * 0.5);
         let fg = if fold_hover == Some(n) {
             colors().strong
         } else {
@@ -1575,6 +1628,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         }
         chevron(v, n, y);
         debug_mark(n, y);
+        comments.paint(&p, n, y, h, &symbol_colors.comments);
         for mark in &r.marks {
             if let Some(bg) = mark.background {
                 if mark.whole_line {
@@ -1596,7 +1650,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                 opt.size,
             );
             let pos = pos2(
-                body.left() - 26. - label.size().x,
+                number_edge - label.size().x,
                 baseline(y, h, opt.size, &label),
             );
             p.galley(pos, label, colors().line_number);
@@ -1850,6 +1904,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                 );
             }
             debug_mark(n, y);
+            comments.paint(&p, n, y, h, &symbol_colors.comments);
             if opt.numbers {
                 let label = p.layout_no_wrap(
                     line_number(n, current, opt.relative).to_string(),
@@ -1857,7 +1912,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                     colors().line_number,
                 );
                 let pos = pos2(
-                    body.left() - 26. - label.size().x,
+                    number_edge - label.size().x,
                     baseline(y, h, opt.size, &label),
                 );
                 p.galley(pos, label, colors().line_number);
@@ -1948,6 +2003,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         );
         previous = y;
     }
+    comments.overview(&symbol_colors.comments, |n, color| {
+        if n < logical_lines {
+            let y = area.top() + (zones.top(v.folds.visual(n)) + h * 0.5) * ratio;
+            p.rect_filled(Rect::from_center_size(pos2(rail + SCROLLBAR * 0.5 + 0.5, y), vec2(5., band)), 0, color);
+        }
+    });
     let marker = |n: usize, color: Color32| {
         let y = area.top() + zones.top(v.folds.visual(n))*ratio;
         p.rect_filled(
@@ -1977,7 +2038,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
             None => "Add breakpoint",
         };
         response.clone().on_hover_text(text);
-    } else if let Some(tip) = diag_tip {
+    } else if let Some(tip) = comments.tooltip() {
+        response.clone().on_hover_text(tip);
+    } else if let Some(tip) = diag_tip.filter(|_| !comments.captured) {
         response.clone().on_hover_text(tip);
     }
     response
@@ -2071,7 +2134,17 @@ mod tests {
         motion: bool,
         minimap: bool,
     ) {
-        let _ = ctx.run(
+        let _ = render_frame(ctx, doc, size, raw, motion, minimap);
+    }
+    fn render_frame(
+        ctx: &Context,
+        doc: &mut Doc,
+        size: f32,
+        raw: RawInput,
+        motion: bool,
+        minimap: bool,
+    ) -> FullOutput {
+        ctx.run(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 500.))),
                 ..raw
@@ -2094,6 +2167,7 @@ mod tests {
                             relative: true,
                             inline_diagnostics: true,
                             debug: Default::default(),
+                            comments: ctx.data(|d| d.get_temp(Id::new("comment-gutter-fixture"))),
                             matches: &[],
                             diagnostics: &[Diagnostic {
                                 source: "fixture".into(),
@@ -2108,7 +2182,7 @@ mod tests {
                     );
                 });
             },
-        );
+        )
     }
     fn click(ctx: &Context, doc: &mut Doc, pos: Pos2) {
         for pressed in [true, false] {
@@ -2300,6 +2374,127 @@ mod tests {
         assert_eq!(d.b.primary().head,at+3);
         assert_eq!(d.b.text(),source);
         assert!(!d.dirty());
+    }
+
+    fn comment_fixture(ctx: &Context, doc: &mut Doc) {
+        use crate::extensions::{CommentGutter, CommentMarker};
+        let gutter = CommentGutter::fixture(
+            &[(3, CommentMarker::Unresolved), (4, CommentMarker::Draft), (6, CommentMarker::Resolved)],
+            &[(0, 3), (6, 6)],
+        );
+        ctx.data_mut(|d| d.insert_temp(Id::new("comment-gutter-fixture"), gutter));
+        frame(ctx, doc, 14.);
+    }
+    fn comment_pos(doc: &Doc, row: usize) -> Pos2 {
+        let line = doc.view.cached.rows.iter().find(|r| r.number == row).unwrap();
+        pos2(doc.view.code.unwrap().left() - 27.5, line.origin.y + 9.)
+    }
+    fn comment_drag(ctx: &Context, doc: &mut Doc, start: Pos2, end: Pos2) {
+        for (pos, pressed) in [(start, Some(true)), (end, None), (end, Some(false))] {
+            let mut events = vec![Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            input_frame(ctx, doc, 14., RawInput { events, ..Default::default() }, false, false);
+        }
+    }
+
+    #[test]
+    fn review_gutter_uses_native_codicons_and_only_shows_add_on_hover() {
+        let ctx = Context::default();
+        chrome(&ctx);
+        let mut d = Doc::new("review.ts".into(), "a\nb\nc\nd\ne\nf\ng", Some("review.ts".into()));
+        comment_fixture(&ctx, &mut d);
+        let painted = |output: &FullOutput, glyph: &str| {
+            output.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()==glyph))
+        };
+        let empty = render_frame(&ctx,&mut d,14.,RawInput::default(),false,false);
+        for glyph in ["\u{ec0a}", "\u{ec0e}", "\u{ea6b}"] {
+            assert!(painted(&empty, glyph), "missing {glyph:?}");
+        }
+        assert!(!painted(&empty,"\u{ea60}"));
+        let at = comment_pos(&d,1);
+        let raw = RawInput { events:vec![Event::PointerMoved(at)], ..Default::default() };
+        let hover = render_frame(&ctx,&mut d,14.,raw,false,false);
+        assert!(painted(&hover,"\u{ea60}"));
+        assert_eq!(hover.platform_output.cursor_icon, CursorIcon::PointingHand);
+        let off = comment_pos(&d,5);
+        let raw = RawInput { events:vec![Event::PointerMoved(off)], ..Default::default() };
+        let off = render_frame(&ctx,&mut d,14.,raw,false,false);
+        assert!(!painted(&off,"\u{ea60}"));
+    }
+
+    #[test]
+    fn changed_document_cancels_pending_comment_click() {
+        let ctx = Context::default();
+        let mut d = Doc::new("review.ts".into(), "a\nb\nc\nd\ne\nf\ng", Some("review.ts".into()));
+        comment_fixture(&ctx, &mut d);
+        let pos = comment_pos(&d,1);
+        for pressed in [true,false] {
+            if !pressed { d.b.insert("edit"); }
+            let events=vec![Event::PointerMoved(pos),Event::PointerButton {
+                pos,button: PointerButton::Primary,pressed,modifiers:Modifiers::NONE,
+            }];
+            input_frame(&ctx,&mut d,14.,RawInput {events,..Default::default()},false,false);
+        }
+        assert!(!d.view.comments.dragging());
+        assert_eq!(d.view.comments.click,None);
+        assert!(d.b.text().starts_with("edit"));
+    }
+
+    #[test]
+    fn comment_gutter_preserves_caret_and_selection_and_never_steals_breakpoints() {
+        let ctx = Context::default();
+        let mut d = Doc::new("review.rs".into(), "fn f() {\n    a();\n}\nfn g() {}\n// draft\n// untouched\n// resolved", Some("review.rs".into()));
+        frame(&ctx, &mut d, 14.);
+        let baseline = d.view.code.unwrap().left();
+        comment_fixture(&ctx, &mut d);
+        assert_eq!(d.view.code.unwrap().left(), baseline + 13.);
+        d.b.set_cursor(d.b.pos(0, 3), false);
+        d.b.set_cursor(d.b.pos(2, 1), true);
+        let before = d.b.primary();
+        for (row, range) in [(1, (0, 2)), (3, (3, 3)), (4, (4, 4)), (6, (6, 6))] {
+            let at = comment_pos(&d, row);
+            click(&ctx, &mut d, at);
+            assert_eq!(d.view.comments.click.take(), Some(range));
+            assert!(d.view.breakpoint.is_none());
+            assert_eq!(d.b.primary(), before);
+        }
+        let mut at = comment_pos(&d, 3);
+        at.x = 16.;
+        click(&ctx, &mut d, at);
+        assert_eq!(d.view.breakpoint.take(), Some(3));
+        assert!(d.view.comments.click.is_none());
+        let mut at = comment_pos(&d, 0);
+        at.x = d.view.code.unwrap().left() - 9.;
+        click(&ctx, &mut d, at);
+        assert!(d.view.folds.closed_at(0));
+        assert!(d.view.comments.click.is_none());
+        let at = comment_pos(&d, 3);
+        click(&ctx, &mut d, at);
+        assert_eq!(d.view.comments.click.take(), Some((3, 3)));
+        assert!(!d.dirty());
+    }
+
+    #[test]
+    fn comment_drag_uses_logical_rows_and_stops_at_non_commentable_lines() {
+        let ctx = Context::default();
+        let mut d = Doc::new("review.ts".into(), "a\nb\nc\nd\ne\nf\ng", Some("review.ts".into()));
+        comment_fixture(&ctx, &mut d);
+        let before = d.b.primary();
+        for (start, end, range) in [(2, 0, (0, 2)), (1, 5, (1, 3))] {
+            let from = comment_pos(&d, start);
+            let to = comment_pos(&d, end);
+            comment_drag(&ctx, &mut d, from, to);
+            assert_eq!(d.view.comments.click.take(), Some(range));
+            assert_eq!(d.b.primary(), before);
+            assert!(!d.view.comments.dragging());
+        }
     }
 
     #[test]

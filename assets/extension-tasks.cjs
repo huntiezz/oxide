@@ -85,10 +85,6 @@ function cwdFor(input, root) {
     if (!fs.statSync(cwd).isDirectory()) throw new Error('Expected a working directory');
     return cwd;
 }
-function noEnvironment(options) {
-    if (options?.strictEnv || Object.keys(options?.env || {}).length)
-        throw new Error('Environment overrides are not supported by the native terminal');
-}
 const strings = values => {
     if (!Array.isArray(values) || values.some(v => typeof v !== 'string' || v.includes('\0')))
         throw new TypeError('Expected a string array without NUL characters');
@@ -118,7 +114,6 @@ function shellLine(execution, executable) {
 function planFor(task, root) {
     const execution = task.execution;
     const opts = execution.options || {};
-    noEnvironment(opts);
     const base = task.scope?.uri ? cwdFor(task.scope.uri, root) : root;
     const cwd = cwdFor(opts.cwd, base);
     if (execution instanceof CustomExecution) return { mode: 'custom', program: 'CustomExecution', cwd, args: [] };
@@ -301,6 +296,7 @@ function pseudoShell(host, terminal, owner, cwd, events, write) {
 
 module.exports = function createTaskService(host, window, workspace, builtins) {
     const testing = require('./extension-testing.cjs')(host, window, builtins);
+    const environment = require('./extension-environment.cjs')(host, workspace);
     const { EventEmitter, Disposable, CancellationTokenSource, supports, request, failure } = host;
     const events = {},
         executions = new Set(),
@@ -399,6 +395,11 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
         const execution = task.execution,
             definition = structuredClone(task.definition);
         const custom = execution instanceof CustomExecution ? execution.callback : undefined;
+        if (!custom)
+            Object.assign(
+                plan,
+                environment.plan(owners.get(task) ?? host.owner(), execution.options ?? {}, plan.cwd)
+            );
         if (!(await confirm(task, plan))) throw new CancellationError();
         const output = host.output.internal('Task · ' + task.name, 'task');
         const reveal = task.presentationOptions?.reveal;
@@ -467,6 +468,7 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
         } else {
             child = cp.spawn(plan.program, plan.args, {
                 cwd: plan.cwd,
+                env: environment.taskEnv(plan),
                 windowsHide: true,
                 shell: false,
                 stdio: ['ignore', 'pipe', 'pipe']
@@ -550,7 +552,6 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
     }
     function createTerminal(input, shellPath, shellArgs) {
         const options = typeof input === 'object' && input ? { ...input } : { name: input, shellPath, shellArgs };
-        noEnvironment(options);
         if (options.hideFromUser) throw new Error('Hidden terminals are unavailable.');
         if (options.shellArgs && typeof options.shellArgs === 'string')
             throw new Error('Pass terminal arguments as separate strings');
@@ -558,6 +559,9 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
         const id = randomUUID(),
             extension = host.owner();
         const pty = options.pty && host.ownedProvider(options.pty);
+        const changes = pty ? {} : environment.plan(extension, options, cwd);
+        if (options.env) options.env = Object.freeze({ ...options.env });
+        if (options.shellArgs) options.shellArgs = Object.freeze(strings(options.shellArgs));
         let output;
         const resources = [];
         const send = (action, body) => request('terminal', { id, extension, action, ...body });
@@ -697,6 +701,7 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
                 resolveId(undefined);
             } else {
                 const result = await send('create', {
+                    ...changes,
                     cwd,
                     name,
                     shellPath: options.shellPath,
@@ -816,6 +821,7 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
         tasks,
         tests: testing.api,
         testControl: testing.receive,
+        environment: environment.collection,
         types: { Task, TaskGroup, ShellExecution, CustomExecution, ProcessExecution },
         enable,
         terminalClosed,
