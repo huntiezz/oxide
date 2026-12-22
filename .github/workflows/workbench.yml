@@ -125,6 +125,12 @@ jobs:
           if [[ "$CHECK_GALLERY" == true ]]; then options+=(--gallery); fi
           # A job-specific home distinguishes local input from paths embedded
           # in prebuilt dependencies by unrelated hosted CI jobs.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # The Electron headers use C++20 attributes rejected by the
+            # system's older default g++ on Ubuntu 22.04.
+            export CC=clang-15 CXX=clang++-15
+            "$CXX" --version
+          fi
           build_home="$(mktemp -d "$RUNNER_TEMP/oxide-home.XXXXXXXX")"
           export HOME="$build_home"
           test "$(node -p 'require("node:os").homedir()')" = "$build_home"
