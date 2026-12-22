@@ -25,6 +25,7 @@
       search.setAttribute('aria-keyshortcuts', 'Meta+K /');
     }
     const primary = get('primary-download');
+    if (primary.hasAttribute('data-source')) return;
     const name = isApple ? 'macOS' : /Linux/.test(platform) ? 'Linux' : /Win/.test(platform) ? 'Windows' : '';
     const label = primary.querySelector('.download-label');
     const icon = primary.querySelector('.os-slot > :first-child');
@@ -33,13 +34,35 @@
       icon.replaceWith(document.querySelector('.nav-download .icon').cloneNode(true));
       label.textContent = 'Download Oxide';
     } else {
-      const row = dropdown.querySelector('[data-platform="' + name + '"]');
-      primary.href = row.href;
+      const options = all('#platforms [data-platform="' + name + '"]');
+      const [row] = options;
+      if (!row) {
+        primary.href = '#download';
+        label.textContent = 'Get Oxide';
+        return;
+      }
+      // macOS may report Intel on Apple silicon. Offer both downloads when
+      // the browser does not already identify a particular architecture.
+      const cpu = /aarch64|arm64/i.test(navigator.platform) ? 'arm64' :
+        /x86_64|amd64/i.test(navigator.platform) ? 'x64' : '';
+      const known = name === 'Linux' && cpu && options.find(a => a.dataset.arch === cpu);
+      if (options.length === 1 || known) {
+        primary.href = (known || row).href;
+      } else {
+        primary.href = '#native';
+        primary.addEventListener('click', event => {
+          if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          toggleMenu(toggle);
+          if (!dropdown.hidden) row.focus({preventScroll: true});
+        });
+      }
       icon.replaceWith(row.firstElementChild.cloneNode(true));
       const suffix = document.createElement('span');
       suffix.className = 'platform-name';
       suffix.textContent = ' for ' + name;
-      label.replaceChildren(row.hash ? 'Build' : 'Download', suffix);
+      label.replaceChildren('Download', suffix);
       primary.setAttribute('aria-label', label.textContent);
     }
   }
@@ -97,10 +120,14 @@
   let lastSection = -1;
   function pinHeader() {
     const y = innerHeight * .42;
-    const index = sections.findIndex(section => {
+    let index = sections.findIndex(section => {
       const rect = section.getBoundingClientRect();
       return rect.top <= y && rect.bottom >= y;
     });
+    if (location.hash === '#agents' && sections[index]?.id === 'extensions') {
+      const row = get('agents').getBoundingClientRect();
+      if (row.top <= y && row.bottom >= y) index = sections.indexOf(get('agents'));
+    }
     header.classList.toggle('pinned', window.scrollY > 10);
     if (lastSection === index) return;
     links[lastSection]?.removeAttribute('aria-current');
@@ -109,6 +136,7 @@
   }
   window.addEventListener('scroll', pinHeader, { passive: true });
   window.addEventListener('resize', pinHeader);
+  window.addEventListener('hashchange',pinHeader);
   updatePlatform();
   pinHeader();
 
@@ -184,7 +212,7 @@
     {id: "extensions", label: "Extensions", desc: "Search Open VSX and inspect available extensions.", keys: "Ctrl Shift X", alt: "Extensions view in Oxide with real Open VSX search results"}
   ];
   const agents = [
-    {id:'agents', label:'Agents', icon:'agent', desc:'Find an agent in the ACP Registry and review its launch command.',alt:'The live ACP Registry in Oxide with Codex, Claude Agent and Gemini CLI'},
+    {id:'agents', label:'Agents', icon:'agent', desc:'Find Codex, Claude and Gemini in the ACP Registry. Review the launch command before you connect.',alt:'The live ACP Registry in Oxide with Codex, Claude Agent and Gemini CLI'},
     {id:'chat', label:'Chat', icon:'chat', desc:'Attach files and selected code to a conversation in the editor sidebar.',alt:'Oxide chat beside an open TypeScript document'},
     {id:'mcp', label:'MCP', icon:'mcp', desc:'Browse Model Context Protocol servers, inspect their tools and approve calls.',alt:'The MCP Registry displaying remote and local server connections'},
     {id:'skills', label:'Skills', icon:'skills', desc:'Preview instructions from skills.sh and attach installed skills with a slash command.',alt:'The skills registry with installation counts and preview controls'}
@@ -255,6 +283,57 @@
     return move;
   }
 
+  const builds = get('download-tabs');
+  const choices = all('#download-tabs [role="tab"]');
+  const roster = choices.map(item => get(item.getAttribute('aria-controls')));
+  const slideBuilds = rail(builds);
+  function showBuild(index, focus = false, animate = true) {
+    const changed = choices[index].getAttribute('aria-selected') !== 'true';
+    choices.forEach((tab, n) => {
+      tab.setAttribute('aria-selected', String(n === index));
+      tab.tabIndex = n === index ? 0 : -1;
+      roster[n].hidden = n !== index;
+    });
+    slideBuilds();
+    if (focus) choices[index].focus({ preventScroll: true });
+    if (changed && animate && !motion.matches) {
+      const nodes = roster[index].querySelectorAll('p, .platform-card');
+      nodes.forEach((node, n) => {
+        node.getAnimations?.().forEach(animation => animation.cancel());
+        node.animate?.([{opacity: 0, transform: 'translateY(7px)'}, {opacity: 1, transform: 'none'}],
+          {duration: 300, delay: n * 32, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards'});
+      });
+    }
+  }
+  choices.forEach((tab, index) => {
+    const select = n => {
+      showBuild(n, true);
+      if (location.hash === '#workbench' || location.hash === '#native') {
+        history.replaceState(null, '', '#' + roster[n].id);
+      }
+    };
+    tab.addEventListener('click', () => select(index));
+    tab.addEventListener('keydown', event => {
+      const adjacent = moveIndex(event, index, choices.length);
+      if (adjacent === null) return;
+      event.preventDefault();
+      select(adjacent);
+    });
+  });
+  const chooseFromHash = () => {
+    const n = roster.findIndex(panel => location.hash === '#' + panel.id);
+    if (n >= 0) {
+      showBuild(n);
+      get('download').scrollIntoView({block: 'start'});
+    } else if (location.hash === '#download') showBuild(0);
+  };
+  all('a[href="#native"],a[href="#workbench"],a[href="#download"]').forEach(link => {
+    link.addEventListener('click', () => showBuild(link.hash === '#workbench' ? 1 : 0));
+  });
+  showBuild(location.hash === '#workbench' ? 1 : 0, false, false);
+  window.addEventListener('hashchange', chooseFromHash);
+  if (location.hash === '#workbench' || location.hash === '#native') chooseFromHash();
+
   // Never wait on a network image with an empty frame. Only the most recent
   // choice can finish a transition, even on a slow connection.
   const transitions = new WeakMap();
@@ -318,7 +397,7 @@
     const buttons = Array.from(container.querySelectorAll('button'));
     const isTheme = attribute === 'aria-checked';
     const updateRail = isTheme ? null : rail(container);
-    let index = 0;
+    let index = Math.max(0, buttons.findIndex(button => button.getAttribute(attribute) === 'true'));
     function select(i, focus = false) {
       const step = i < index ? -1 : 1;
       index = (i + items.length) % items.length;
@@ -341,11 +420,11 @@
         if (container === get('editor-tabs')) {
           showView(item);
         } else {
-          get('agent-panel').setAttribute('aria-labelledby', active.id);
-          get('agent-caption').textContent = item.desc;
+          switchAgent(item, index);
         }
       } else {
         preview.parentElement.style.setProperty('--theme-tint', item.tint);
+        updateDeck(index);
       }
       showShot(preview, item, step);
     }
@@ -374,6 +453,82 @@
   const editorGallery = gallery(views, get('editor-tabs'), get('preview'), 'aria-selected');
   const agentGallery = gallery(agents, get('agent-tabs'), get('agent-preview'), 'aria-selected');
   const themeGallery = gallery(themes, document.querySelector('.theme-options'), get('theme-preview'), 'aria-checked');
+
+  function updateDeck(index) {
+    const current = themes[index];
+    const theater = get('theme-deck');
+    const root = get('themes');
+    root.style.setProperty('--look', current.tint);
+    get('look-name').textContent = current.label;
+    get('look-info').textContent = String(index + 1).padStart(2,'0') + ' of ' + String(themes.length).padStart(2,'0');
+    for (const wing of theater.querySelectorAll('.wing')) {
+      const step = Number(wing.dataset.step);
+      const neighbor = themes[(index + step + themes.length) % themes.length];
+      wing.setAttribute('aria-label', 'Preview ' + neighbor.label);
+      const frame = wing.querySelector('img');
+      frame.src = srcFor(neighbor.id);
+      frame.decode?.().then(() => {
+        if (motion.matches || viewer.open || frame.getAttribute('src') !== srcFor(neighbor.id)) return;
+        frame.animate?.([{opacity:.55, translate:(step * 11) + 'px 0'},{opacity:1, translate:'0 0'}],
+          {duration:350,easing:'cubic-bezier(.22,1,.36,1)'});
+      }).catch(() => {});
+    }
+  }
+  for (const element of all('#theme-deck [data-step]')) {
+    if (element.classList.contains('wing')) element.tabIndex = -1;
+    element.addEventListener('click', () => themeGallery.select(themeGallery.index + Number(element.dataset.step)));
+  }
+  const agentCard = get('agent-frame');
+  const graph = document.querySelector('.constellation');
+  function switchAgent(item, index) {
+    const showing = index !== 0;
+    if (showing) showShot(agentCard, item);
+    graph.hidden = showing;
+    agentCard.hidden = !showing;
+    get('close-agent-frame').hidden = !showing;
+    const more = get('agent-' + item.id);
+    get('agent-panel').setAttribute('aria-labelledby', more.id);
+    get('agent-caption').textContent = item.desc;
+    if (!motion.matches) {
+      const stage = showing ? agentCard : graph;
+      stage.animate?.([{opacity:0,translate:'0 5px'},{opacity:1,translate:'0 0'}],{duration:240,easing:'cubic-bezier(.22,1,.36,1)'});
+    }
+  }
+  get('close-agent-frame').addEventListener('click', () => agentGallery.select(0,true));
+  all('.peer').forEach(button => button.addEventListener('click', () => {
+    const index = agents.findIndex(view => view.id === button.dataset.agent);
+    agentGallery.select(index,index !== 0);
+    if (!index) get('agent-preview').click();
+  }));
+  const detail = document.querySelector('.wall-hint span');
+  for (const tile of all('.package-tile')) {
+    const update = () => { detail.textContent = tile.dataset.title; };
+    tile.addEventListener('pointerenter',update);
+    tile.addEventListener('focus',update);
+  }
+  // CSS controls hover and pressed states, with a paint-only highlight
+  // on the wordmark. No idle animation work runs outside the viewport.
+  const signature = document.querySelector('.word-cut');
+  signature.addEventListener('pointermove', e => {
+    if (motion.matches || e.pointerType !== 'mouse') return;
+    signature.style.setProperty('--shine', (e.offsetX / signature.clientWidth * 100).toFixed(2) + '%');
+  }, {passive:true});
+  if ('IntersectionObserver' in window) {
+    const watch = new IntersectionObserver(records => {
+      for (const record of records) {
+        const el = record.target;
+        el.classList.toggle('seen',record.isIntersecting);
+        if (!record.isIntersecting || motion.matches || el.dataset.shown) continue;
+        el.dataset.shown = 'true';
+        const pieces = el.querySelectorAll('.package-tile,.peer,.app-tile,.key-row');
+        pieces.forEach((child,k) => child.animate?.(
+          [{opacity:0,transform:'translateY(12px) scale(.94)'},{opacity:1,transform:'none'}],
+          {duration:535,delay:35*k,easing:'cubic-bezier(.22,1,.36,1)',fill:'backwards'}
+        ));
+      }
+    }, {rootMargin:'0px 0px -2% 0px'});
+    all('.tool-art,.workshop,.downloads').forEach(el => watch.observe(el));
+  }
 
   const image = get('image-view');
   const zoom = get('zoom');
@@ -422,6 +577,7 @@
   registerViewer(get('preview'), editorGallery);
   registerViewer(get('theme-preview'), themeGallery);
   registerViewer(get('agent-preview'), agentGallery);
+  registerViewer(get('agent-frame'), agentGallery);
   registerViewer(get('market-preview'), editorGallery, views.findIndex(v => v.id === 'extensions'));
   zoom.addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')));
   let drag = null;
@@ -494,7 +650,14 @@
       if (focus.tabIndex < 0 && !focus.hasAttribute('tabindex')) focus.tabIndex = -1;
       focus.focus({ preventScroll: true });
     }
-    add('Download Oxide', 'download', 'Get started', 'windows linux mac os build release install x64 source', () => jump('download'));
+    add('Download Oxide', 'download', 'Get started', 'windows linux mac os build release install x64 arm64 apple silicon source', () => {
+      showBuild(0);
+      jump('download', choices[0]);
+    });
+    add('Download Oxide Workbench', 'window', 'Get started', 'extension support compatibility code oss', () => {
+      showBuild(1);
+      jump('workbench', choices[1]);
+    });
     add('Try smooth typing', 'caret', 'Feature', 'animation motion fps VSync rust cursor example', () => jump('features', get('try-typing')));
     add('Explore color themes', 'palette', 'Feature', 'color palette material file icons appearance', () => jump('themes'));
     add('Extension support', 'extensions', 'Feature', 'Open VSX VSIX package marketplace', () => jump('extensions'));
@@ -640,7 +803,108 @@
     const feedback = get('sample-feedback');
     const description = get('sample-description');
     const status = description.textContent;
-    const start = input.defaultValue.indexOf('Oxide') + 5;
+    let language = 0;
+    const tabs = all('.file-tab');
+    const samples = [
+      { label:'Rust', source:input.defaultValue },
+      { label:'TypeScript', source:'function hello() {\n  const name = "Oxide";\n  console.log(name);\n}\n\nhello();' },
+      { label:'Python', source:'def hello():\n    name = "Oxide"\n    print(name)\n\n\nhello()' }
+    ];
+    const saved = new Map();
+    function switchFile(index, focus) {
+      if (index === language) return;
+      saved.set(language, { text:input.value, first:input.selectionStart, last:input.selectionEnd, x:input.scrollLeft, y:input.scrollTop });
+      language = index;
+      const sample = samples[index];
+      const active = tabs[index];
+      tabs.forEach((tab, i) => {
+        tab.setAttribute('aria-selected', String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+      });
+      if (focus) active.focus({preventScroll:true});
+      input.setAttribute('aria-label', 'Editable ' + sample.label + ' typing sample');
+      get('sample-editor').setAttribute('aria-labelledby', active.id);
+      const old = saved.get(index);
+      if (old) {
+        input.value = old.text;
+        input.setSelectionRange(old.first,old.last);
+        input.scrollTo(old.x,old.y);
+        parse();
+        resize();
+      } else {
+        reset();
+      }
+      if (!motion.matches) highlight.parentElement.animate?.(
+        [{opacity:.4,translate:'0 4px'},{opacity:1,translate:'0 0'}],{duration:245,easing:'cubic-bezier(.22,1,.36,1)'}
+      );
+      message(sample.label);
+    }
+    tabs.forEach((tab,index) => {
+      tab.addEventListener('click', () => switchFile(index,false));
+      tab.addEventListener('keydown', event => {
+        const adjacent = moveIndex(event, language, tabs.length);
+        if (adjacent === null) return;
+        event.preventDefault();
+        switchFile(adjacent,true);
+      });
+    });
+
+    // The decorative keycaps mirror this specific textarea only.
+    const caps = new Map(all('.cap').map(node => [node.dataset.letter, node]));
+    const effects = new Map();
+    let shift = false;
+    function press(key) {
+      const node = caps.get(key.toUpperCase());
+      if (!node) return;
+      clearTimeout(effects.get(node));
+      node.classList.add('active');
+      effects.set(node, setTimeout(() => {
+        node.classList.remove('active');
+        effects.delete(node);
+      }, 180));
+    }
+    input.addEventListener('keydown', e => press(e.key));
+    input.addEventListener('beforeinput', e => {
+      if (e.data && e.data.length === 1) press(e.data);
+    });
+    const deck = document.querySelector('.key-bank');
+    deck.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || !e.target.closest('.cap')) return;
+      if (e.pointerType === 'mouse') e.preventDefault();
+    });
+    deck.addEventListener('click', e => {
+      const node = e.target.closest('.cap');
+      if (!node) return;
+      const key = node.dataset.letter;
+      press(key);
+      if (key === 'SHIFT') {
+        shift = !shift;
+        node.classList.toggle('locked', shift);
+        return;
+      }
+      if (key === 'CONTROL' || key === 'META' || key === 'ALT') {
+        focus();
+        return;
+      }
+      const text = key === 'BACKSPACE' ? '' : key === 'ENTER' ? '\n' : key === 'TAB' ? '    ' :
+        shift ? key : key.toLowerCase();
+      let from = input.selectionStart;
+      const end = input.selectionEnd;
+      if (key === 'BACKSPACE' && from === end && end !== 0) {
+        const before = input.value.slice(0, from);
+        if (typeof Intl.Segmenter === 'function') {
+          from = new Intl.Segmenter().segment(before).containing(from - 1).index;
+        } else {
+          from -= Array.from(before).pop().length;
+        }
+      }
+      if (input.value.length + text.length - (end - from) > input.maxLength) return;
+      input.setRangeText(text, from, end, 'end');
+      if (!handheld) input.focus({preventScroll:true});
+      shift = false;
+      caps.get('SHIFT').classList.remove('locked');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    });
     let animating = !motion.matches;
     let lineHeight, padding, previous, timer;
     function setMotion(value) {
@@ -664,14 +928,14 @@
     }
     function parse() {
       const code = input.value;
-      const pattern = /\/\/[^\n]*|"(?:\\.|[^"\n\\])*"?|\b(?:fn|for|in|let|mut|if|else|use|mod|pub|return|match|impl|struct|enum|const|while|loop|as|break|continue)\b|\b(?:true|false|\d+(?:\.\d+)?)\b|\b[a-zA-Z_]\w*!?(?=\()/g;
+      const pattern = /(?:\/\/|#)[^\n]*|"(?:\\.|[^"\n\\])*"?|'(?:\\.|[^'\n\\])*'?|\b(?:fn|def|function|var|class|type|async|await|for|in|let|mut|if|else|use|mod|pub|return|match|impl|struct|enum|const|while|loop|as|break|continue)\b|\b(?:true|false|\d+(?:\.\d+)?)\b|\b[a-zA-Z_]\w*!?(?=\()/g;
       let offset = 0;
       const fragment = document.createDocumentFragment();
       for (const match of code.matchAll(pattern)) {
         const token = match[0];
         const node = document.createElement('span');
         node.textContent = token;
-        node.className = token.startsWith('//') ? 'comment' : token.startsWith('"') ? 'str' :
+        node.className = token.startsWith('//') || token.startsWith('#') ? 'comment' : /^['"]/.test(token) ? 'str' :
           /^(\d|true|false)/.test(token) ? 'literal' :
           code[match.index + token.length] === '(' ? 'fn' : 'keyword';
         fragment.append(code.slice(offset, match.index), node);
@@ -695,6 +959,8 @@
       const offset = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
       const before = input.value.slice(0, offset);
       const row = before.split('\n').length - 1;
+      const coords = 'Ln ' + (row + 1) + ', Col ' + (offset - before.lastIndexOf('\n'));
+      if (get('demo-position').textContent !== coords) get('demo-position').textContent = coords;
       probe.textContent = before.slice(before.lastIndexOf('\n') + 1);
       const left = probe.getBoundingClientRect().width + x;
       const top = y + row * lineHeight;
@@ -724,7 +990,8 @@
       align();
     }
     function reset() {
-      input.value = input.defaultValue;
+      input.value = samples[language].source;
+      const start = input.value.indexOf('Oxide') + 5;
       input.setSelectionRange(start, start);
       input.scrollTo(0, 0);
       parse();

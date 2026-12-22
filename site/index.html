@@ -105,10 +105,12 @@
               </a>
               <button type="button" class="button primary js" id="toggle-platforms" aria-expanded="false" aria-controls="platforms" aria-label="Other platforms" title="Other platforms"><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
               <div id="platforms" class="floating" role="group" aria-label="Download options" hidden>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" data-platform="Windows"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg>Windows<span>x64 · ZIP</span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" data-platform="Linux"><img src="assets/linux.svg" alt="" class="os-icon">Linux<span>x64 · TAR.GZ</span></a>
-                <a href="https://github.com/huntiezz/oxide#build-and-test" data-platform="macOS"><img src="assets/apple.svg" alt="" class="os-icon">macOS<span>Build guide <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></span></a>
-                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Workbench<span>Windows · ZIP</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" data-platform="Windows" data-arch="x64"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg>Windows<span>x64 · ZIP</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" data-platform="Linux" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>x64 · TAR.GZ</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.tar.gz" data-platform="Linux" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">Linux<span>ARM64 · TAR.GZ</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.zip" data-platform="macOS" data-arch="arm64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Apple silicon · ZIP</span></a>
+                <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.zip" data-platform="macOS" data-arch="x64"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">macOS<span>Intel · ZIP</span></a>
+                <a href="#workbench"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Oxide Workbench<span>All builds <svg class="icon" aria-hidden="true"><use href="#i-right"></use></svg></span></a>
                 <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Source.zip"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Source code<span>ZIP</span></a>
               </div>
             </div>
@@ -143,49 +145,72 @@
         </div>
       </div>
     </section>
-    <section class="band feature wrap" id="features" aria-labelledby="motion-title">
-      <div class="explain">
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-caret"></use></svg> Typing motion</p>
-        <h2 id="motion-title">A cursor that<br> keeps up.</h2>
-        <p>The caret glides from one letter to the next in 67 milliseconds. Change the frame limit, enable VSync or leave redraws uncapped.</p>
-        <button type="button" class="inline-link js" id="try-typing">Try typing <svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
+    <section class="workshop wrap" id="features" aria-labelledby="motion-title">
+      <div class="work-top">
+        <div>
+          <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#i-caret"></use></svg> Typing playground</div>
+          <h2 id="motion-title">Try a few lines.<span class="title-caret" aria-hidden="true"></span></h2>
+          <p>Switch between smooth and instant cursor movement as you type.</p>
+        </div>
+        <button type="button" class="studio-button js" id="try-typing">Start typing <svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
       </div>
-      <div class="motion-demo" id="motion-demo">
-        <div class="tool-row">
-          <div class="tab-title"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg> main.rs</div>
-          <div class="demo-actions js">
-            <button type="button" data-action="reset" title="Reset sample" aria-label="Reset sample"><svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg></button>
-            <button type="button" data-action="copy" title="Copy code" aria-label="Copy code"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></button>
+      <div class="bench">
+        <div class="motion-demo" id="motion-demo">
+          <div class="tool-row">
+            <div class="file-tabs" role="tablist" aria-label="Sample language">
+              <button type="button" class="file-tab" data-lang="rust" role="tab" aria-selected="true" aria-controls="sample-editor" id="sample-rust" tabindex="0" title="Rust"><img width="19" height="19" alt="" src="assets/tools/rust.svg"><span>main.rs</span></button>
+              <button type="button" class="file-tab js" data-lang="typescript" role="tab" aria-selected="false" aria-controls="sample-editor" id="sample-typescript" tabindex="-1" title="TypeScript"><img width="19" height="19" alt="" src="assets/tools/typescript.svg"><span>app.ts</span></button>
+              <button type="button" class="file-tab js" data-lang="python" role="tab" aria-selected="false" aria-controls="sample-editor" id="sample-python" tabindex="-1" title="Python"><img width="19" height="19" alt="" src="assets/tools/python.svg"><span>hello.py</span></button>
+            </div>
+            <div class="demo-actions js">
+              <button type="button" data-action="reset" title="Reset sample" aria-label="Reset sample"><svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg></button>
+              <button type="button" data-action="copy" title="Copy code" aria-label="Copy code"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></button>
+            </div>
           </div>
-        </div>
-        <div class="sample-surface">
-          <div class="line-nums" aria-hidden="true"></div>
-          <div class="code-layer" aria-hidden="true">
-            <span class="cursor-line"></span>
-            <pre id="highlight"></pre>
-            <span class="cursor"></span>
-            <span class="ink"></span>
-          </div>
-          <textarea id="typing" wrap="off" rows="8" cols="44" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" maxlength="16000" aria-label="Editable Rust typing sample" aria-describedby="sample-description">fn main() {
+          <div class="sample-surface" id="sample-editor" role="tabpanel" aria-labelledby="sample-rust">
+            <div class="line-nums" aria-hidden="true"></div>
+            <div class="code-layer" aria-hidden="true">
+              <span class="cursor-line"></span>
+              <pre id="highlight"></pre>
+              <span class="cursor"></span>
+              <span class="ink"></span>
+            </div>
+            <textarea id="typing" wrap="off" rows="8" cols="44" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" maxlength="16000" aria-label="Editable Rust typing sample" aria-describedby="sample-description">fn main() {
     let name = "Oxide";
-    println!("Hello, {name}!");
+
+    print!("Hello, ");
+    println!("{name}!");
 }</textarea>
+          </div>
+          <div class="demo-status">
+            <span id="sample-description">Browser demo</span>
+            <span id="demo-position" class="js" aria-hidden="true"></span>
+            <button type="button" id="motion-toggle" class="js" role="switch" aria-checked="true">Smooth motion <span class="toggle"></span></button>
+          </div>
+          <div class="sr-only" aria-live="polite" id="sample-feedback"></div>
         </div>
-        <div class="demo-status">
-          <span id="sample-description">Browser typing sample</span>
-          <button type="button" id="motion-toggle" class="js" role="switch" aria-checked="true">Smooth motion <span class="toggle"></span></button>
+        <div class="key-space" aria-hidden="true">
+          <div class="key-plate">
+            <div class="key-bank">
+              <div class="key-row"><span class="cap" data-letter="Q"><span>Q</span></span><span class="cap" data-letter="W"><span>W</span></span><span class="cap" data-letter="E"><span>E</span></span><span class="cap" data-letter="R"><span>R</span></span><span class="cap" data-letter="T"><span>T</span></span><span class="cap" data-letter="Y"><span>Y</span></span><span class="cap" data-letter="U"><span>U</span></span><span class="cap" data-letter="I"><span>I</span></span><span class="cap" data-letter="O"><span>O</span></span><span class="cap" data-letter="P"><span>P</span></span></div>
+              <div class="key-row"><span class="cap" data-letter="A"><span>A</span></span><span class="cap" data-letter="S"><span>S</span></span><span class="cap" data-letter="D"><span>D</span></span><span class="cap" data-letter="F"><span>F</span></span><span class="cap" data-letter="G"><span>G</span></span><span class="cap" data-letter="H"><span>H</span></span><span class="cap" data-letter="J"><span>J</span></span><span class="cap" data-letter="K"><span>K</span></span><span class="cap" data-letter="L"><span>L</span></span><span class="cap wide" data-letter="ENTER"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v8H4m5-5-5 5 5 5"/></svg></span></span></div>
+              <div class="key-row"><span class="cap wide" data-letter="SHIFT"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20v-9H3l9-8 9 8h-5v9Z"/></svg></span></span><span class="cap" data-letter="Z"><span>Z</span></span><span class="cap" data-letter="X"><span>X</span></span><span class="cap" data-letter="C"><span>C</span></span><span class="cap" data-letter="V"><span>V</span></span><span class="cap" data-letter="B"><span>B</span></span><span class="cap" data-letter="N"><span>N</span></span><span class="cap" data-letter="M"><span>M</span></span><span class="cap wide" data-letter="BACKSPACE"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11.5A1.5 1.5 0 0 1 22 6.5v11a1.5 1.5 0 0 1-1.5 1.5H9l-7-7zM12 9l6 6m-6 0 6-6"/></svg></span></span></div>
+              <div class="key-row modifiers"><span class="cap wide" data-letter="CONTROL"><span>Ctrl</span></span><span class="cap wide" data-letter="ALT"><span>Alt</span></span><span class="cap long" data-letter=" "><span><img src="assets/oxide.svg" width="32" height="32" alt=""></span></span><span class="cap wide" data-letter="META"><span>⌘</span></span><span class="cap wide" data-letter="TAB"><span>Tab</span></span></div>
+            </div>
+          </div>
         </div>
-        <div class="sr-only" aria-live="polite" id="sample-feedback"></div>
       </div>
     </section>
 
-    <section class="band themes wrap" id="themes" aria-labelledby="themes-title">
-      <div class="explain">
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-palette"></use></svg> Color themes</p>
-        <h2 id="themes-title">Pick your palette.</h2>
-        <p>Try eight of the 46 bundled themes on the same project. Material file and folder icons come with every theme.</p>
+    <section class="lookbook" id="themes" aria-labelledby="themes-title">
+      <header class="chapter-head wrap">
+        <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#i-palette"></use></svg> Color themes</div>
+        <h2 id="themes-title">Make it <em>yours.</em></h2>
+        <p>Explore eight of the 46 bundled themes on the same TypeScript project.</p>
+      </header>
+      <div class="lookbook-options wrap">
         <div class="theme-options js" role="radiogroup" aria-label="Preview color theme">
-            <button role="radio" data-theme="dark" aria-checked="true" tabindex="0">
+            <button role="radio" data-theme="dark" aria-checked="false" tabindex="-1">
               <span class="swatch" aria-hidden="true"><i style="background:#121314"></i><i style="background:#ff7b72"></i><i style="background:#d2a8ff"></i><i style="background:#a5d6ff"></i></span>
               Dark 2026 <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
             </button>
@@ -205,7 +230,7 @@
               <span class="swatch" aria-hidden="true"><i style="background:#1e1e2e"></i><i style="background:#cba6f7"></i><i style="background:#89b4fa"></i><i style="background:#a6e3a1"></i></span>
               Mocha <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
             </button>
-            <button role="radio" data-theme="tokyo" aria-checked="false" tabindex="-1">
+            <button role="radio" data-theme="tokyo" aria-checked="true" tabindex="0">
               <span class="swatch" aria-hidden="true"><i style="background:#1a1b26"></i><i style="background:#bb9af7"></i><i style="background:#7aa2f7"></i><i style="background:#9ece6a"></i></span>
               Tokyo Night <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
             </button>
@@ -219,90 +244,122 @@
             </button>
         </div>
       </div>
-      <div class="theme-art">
-        <a class="preview" id="theme-preview" href="assets/previews/editor.webp" aria-label="Enlarge color theme screenshot">
-          <img src="assets/previews/editor.webp" width="1440" height="900" alt="Oxide using the Dark 2026 theme" id="theme-shot" loading="lazy">
+      <div class="theater" id="theme-deck">
+        <button class="wing wing-prev js" type="button" data-step="-1" aria-label="Previous color theme">
+          <img src="assets/previews/mocha.webp" width="1440" height="900" alt="" loading="lazy">
+        </button>
+        <a class="preview" id="theme-preview" href="assets/previews/tokyo.webp" aria-label="Enlarge color theme screenshot">
+          <img src="assets/previews/tokyo.webp" width="1440" height="900" alt="Oxide using the Tokyo Night theme" id="theme-shot" loading="lazy">
           <span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span>
         </a>
+        <button class="wing wing-next js" type="button" data-step="1" aria-label="Next color theme">
+          <img src="assets/previews/onedark.webp" width="1440" height="900" alt="" loading="lazy">
+        </button>
+        <button type="button" class="step step-prev js" data-step="-1" aria-label="Show previous color theme"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg></button>
+        <button type="button" class="step step-next js" data-step="1" aria-label="Show next color theme"><svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
+      </div>
+      <div class="look-label js" aria-live="polite">
+        <span id="look-name">Tokyo Night</span><span class="look-separator">/</span><span id="look-info">06 of 08</span>
       </div>
     </section>
-
-    <section class="band extension-band wrap" id="extensions" aria-labelledby="extensions-title">
-      <div class="explain">
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-extensions"></use></svg> Extensions</p>
-        <h2 id="extensions-title">Bring your tools.</h2>
-        <p>Browse Open VSX, install a local VSIX file or enable compatible extensions from your VS Code setup.</p>
-        <p>New packages start disabled. You decide which extensions can run in trusted folders.</p>
-        <a class="inline-link" href="https://github.com/huntiezz/oxide#extensions">Check extension support <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
-      </div>
-      <div class="market-art">
-        <a class="preview" id="market-preview" href="assets/previews/extensions.webp" aria-label="Enlarge Extensions screenshot">
-          <img src="assets/previews/extensions.webp" width="1440" height="900" alt="Open VSX search results in Oxide" loading="lazy">
-          <span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span>
-        </a>
-      </div>
-    </section>
-    <section class="band themes agents wrap" id="agents" aria-labelledby="agents-title">
-      <div class="explain">
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-agent"></use></svg> Agent tools</p>
-        <h2 id="agents-title">Choose your agent.</h2>
-        <p>Connect an ACP agent, bring a selection into chat and review proposed edits before saving.</p>
-        <div class="tabs agent-tabs js" id="agent-tabs" role="tablist" aria-label="Agent tools">
+    <div class="suites wrap">
+      <section class="tool-suite" id="extensions" aria-labelledby="extensions-title">
+        <div class="tool-art logo-wall">
+          <div class="wall-tray" role="group" aria-label="Extensions on Open VSX">
+              <div class="tile-row">
+                <a class="package-tile brand-rust" style="--brand:#ff8962" href="https://open-vsx.org/extension/rust-lang/rust-analyzer" aria-label="Rust Analyzer on Open VSX" data-title="Rust Analyzer" target="_blank" rel="noopener noreferrer"><img src="assets/tools/rust.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-prettier" style="--brand:#e4ad52" href="https://open-vsx.org/extension/esbenp/prettier-vscode" aria-label="Prettier on Open VSX" data-title="Prettier" target="_blank" rel="noopener noreferrer"><img src="assets/tools/prettier.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-python" style="--brand:#459bfa" href="https://open-vsx.org/extension/ms-python/python" aria-label="Python on Open VSX" data-title="Python" target="_blank" rel="noopener noreferrer"><img src="assets/tools/python.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-eslint" style="--brand:#9977f7" href="https://open-vsx.org/extension/dbaeumer/vscode-eslint" aria-label="ESLint on Open VSX" data-title="ESLint" target="_blank" rel="noopener noreferrer"><img src="assets/tools/eslint.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-vuejs" style="--brand:#4addac" href="https://open-vsx.org/extension/Vue/volar" aria-label="Vue on Open VSX" data-title="Vue" target="_blank" rel="noopener noreferrer"><img src="assets/tools/vuejs.svg" width="38" height="38" loading="lazy" alt=""></a>
+              </div>
+              <div class="tile-row">
+                <a class="package-tile brand-go" style="--brand:#40d6ff" href="https://open-vsx.org/extension/golang/Go" aria-label="Go on Open VSX" data-title="Go" target="_blank" rel="noopener noreferrer"><img src="assets/tools/go.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-svelte" style="--brand:#ff5e30" href="https://open-vsx.org/extension/svelte/svelte-vscode" aria-label="Svelte on Open VSX" data-title="Svelte" target="_blank" rel="noopener noreferrer"><img src="assets/tools/svelte.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-tailwindcss" style="--brand:#38cbff" href="https://open-vsx.org/extension/bradlc/vscode-tailwindcss" aria-label="Tailwind CSS on Open VSX" data-title="Tailwind CSS" target="_blank" rel="noopener noreferrer"><img src="assets/tools/tailwindcss.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-docker" style="--brand:#299aff" href="https://open-vsx.org/extension/ms-azuretools/vscode-docker" aria-label="Docker on Open VSX" data-title="Docker" target="_blank" rel="noopener noreferrer"><img src="assets/tools/docker.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-kotlin" style="--brand:#b977ef" href="https://open-vsx.org/extension/fwcd/kotlin" aria-label="Kotlin on Open VSX" data-title="Kotlin" target="_blank" rel="noopener noreferrer"><img src="assets/tools/kotlin.svg" width="38" height="38" loading="lazy" alt=""></a>
+              </div>
+              <div class="tile-row">
+                <a class="package-tile brand-yaml" style="--brand:#ff798b" href="https://open-vsx.org/extension/redhat/vscode-yaml" aria-label="YAML on Open VSX" data-title="YAML" target="_blank" rel="noopener noreferrer"><img src="assets/tools/yaml.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-denojs" style="--brand:#b8bfd5" href="https://open-vsx.org/extension/denoland/vscode-deno" aria-label="Deno on Open VSX" data-title="Deno" target="_blank" rel="noopener noreferrer"><img src="assets/tools/denojs.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-angular" style="--brand:#ff428d" href="https://open-vsx.org/extension/Angular/ng-template" aria-label="Angular on Open VSX" data-title="Angular" target="_blank" rel="noopener noreferrer"><img src="assets/tools/angular.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-dart" style="--brand:#3eb5ff" href="https://open-vsx.org/extension/Dart-Code/dart-code" aria-label="Dart on Open VSX" data-title="Dart" target="_blank" rel="noopener noreferrer"><img src="assets/tools/dart.svg" width="38" height="38" loading="lazy" alt=""></a>
+                <a class="package-tile brand-astro" style="--brand:#ff7638" href="https://open-vsx.org/extension/astro-build/astro-vscode" aria-label="Astro on Open VSX" data-title="Astro" target="_blank" rel="noopener noreferrer"><img src="assets/tools/astro.svg" width="38" height="38" loading="lazy" alt=""></a>
+              </div>
+          </div>
+          <div class="wall-hint" aria-hidden="true"><span>Open VSX</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></div>
+        </div>
+        <div class="suite-body">
+          <h2 id="extensions-title">Extensions.</h2>
+          <p>Browse Open VSX, install a VSIX file or bring over compatible extensions from VS Code.</p>
+          <div class="extension-note"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg> <span>New extensions stay disabled until you enable them in a trusted folder.</span></div>
+          <div class="suite-foot">
+            <a id="market-preview" class="peek-link" href="assets/previews/extensions.webp" aria-label="Enlarge Extensions screenshot">
+                  <img src="assets/previews/extensions.webp" width="1440" height="900" alt="Open VSX in the native Oxide editor" loading="eager">
+                  <span class="show-preview">View in Oxide</span>
+                  <span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span>
+                </a>
+            <a class="quiet-link" href="https://github.com/huntiezz/oxide#extensions">Compatibility <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+          </div>
+        </div>
+      </section>
+      <section class="tool-suite" id="agents" aria-labelledby="agents-title">
+        <div class="tool-art agent-art" role="group" aria-label="Connected tools">
+          <a hidden id="agent-frame" class="preview" href="assets/previews/chat.webp" aria-label="Enlarge Chat screenshot"><img src="assets/previews/chat.webp" alt="Oxide chat" width="1440" height="900" loading="lazy"><span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span></a>
+          <button type="button" class="close-frame" aria-label="Back to agent connections" title="Back to agent connections" id="close-agent-frame" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+          <div class="constellation">
+            <svg viewBox="0 0 540 236" role="presentation" fill="none" stroke="#fff2" stroke-width="1.25" stroke-linecap="round" aria-hidden="true">
+               <g>
+                 <path d="M90 41H133Q145 41 153 49L207 104Q219 116 232 116H262"/><path class="spark" pathLength="100" style="--delay:0s" d="M90 41H133Q145 41 153 49L207 104Q219 116 232 116H262"/>
+                 <path d="M78 118H271"/><path class="spark" pathLength="100" style="--delay:-1.35s" d="M78 118H271"/>
+                 <path d="M90 195H133Q145 195 153 187L207 132Q219 120 232 120H262"/><path class="spark" pathLength="100" style="--delay:-2.7s" d="M90 195H133Q145 195 153 187L207 132Q219 120 232 120H262"/>
+               </g>
+               <g transform="translate(540 0) scale(-1 1)">
+                 <path d="M90 41H133Q145 41 153 49L207 104Q219 116 232 116H262"/><path class="spark" pathLength="100" style="--delay:-1.8s" d="M90 41H133Q145 41 153 49L207 104Q219 116 232 116H262"/>
+                 <path d="M78 118H271"/><path class="spark" pathLength="100" style="--delay:-3.1500000000000004s" d="M78 118H271"/>
+                 <path d="M90 195H133Q145 195 153 187L207 132Q219 120 232 120H262"/><path class="spark" pathLength="100" style="--delay:-4.5s" d="M90 195H133Q145 195 153 187L207 132Q219 120 232 120H262"/>
+               </g>
+            </svg>
+            <div class="hub"><img width="55" height="55" src="assets/oxide.svg" alt="" loading="lazy"></div>
+            <button type="button" class="peer js brand-claude-color" style="left:16.6667%;top:17.3729%" data-agent="agents" title="Claude" aria-label="View Claude in the agent registry"><img width="31" height="31" src="assets/tools/claude-color.svg" alt="" loading="lazy"></button>
+              <button type="button" class="peer js brand-codex-color" style="left:14.4444%;top:50.0000%" data-agent="agents" title="Codex" aria-label="View Codex in the agent registry"><img width="31" height="31" src="assets/tools/codex-color.svg" alt="" loading="lazy"></button>
+              <button type="button" class="peer js brand-gemini-color" style="left:16.6667%;top:82.6271%" data-agent="agents" title="Gemini" aria-label="View Gemini in the agent registry"><img width="31" height="31" src="assets/tools/gemini-color.svg" alt="" loading="lazy"></button>
+              <button type="button" class="peer js brand-mcp" style="left:83.3333%;top:17.3729%" data-agent="mcp" title="MCP servers" aria-label="View MCP servers in the editor"><img width="31" height="31" src="assets/tools/mcp.svg" alt="" loading="lazy"></button>
+              <button type="button" class="peer js brand-chat" style="left:85.5556%;top:50.0000%" data-agent="chat" title="Agent chat" aria-label="View Agent chat in the editor"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg></button>
+              <button type="button" class="peer js brand-skills" style="left:83.3333%;top:82.6271%" data-agent="skills" title="Agent skills" aria-label="View Agent skills in the editor"><svg class="icon" aria-hidden="true"><use href="#i-skills"></use></svg></button>
+          </div>
+        </div>
+        <div class="suite-body">
+          <h2 id="agents-title">AI agents.</h2>
+          <p id="agent-caption" class="agent-caption" aria-live="polite">Find Codex, Claude and Gemini in the ACP Registry. Review the launch command before you connect.</p>
+          <div class="tabs agent-tabs js" id="agent-tabs" role="tablist" aria-label="Agent tools">
           <button role="tab" id="agent-agents" aria-selected="true" aria-controls="agent-panel" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-agent"></use></svg> Agents</button>
           <button role="tab" id="agent-chat" aria-selected="false" aria-controls="agent-panel" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg> Chat</button>
           <button role="tab" id="agent-mcp" aria-selected="false" aria-controls="agent-panel" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-mcp"></use></svg> MCP</button>
           <button role="tab" id="agent-skills" aria-selected="false" aria-controls="agent-panel" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-skills"></use></svg> Skills</button>
         </div>
-        <div class="agent-caption js" id="agent-caption" aria-live="polite">Find an agent in the ACP Registry and review its launch command.</div>
-        <a class="inline-link" href="https://github.com/huntiezz/oxide#agents-mcp-and-skills">Set up an agent <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
-      </div>
-      <div class="theme-art" id="agent-panel" role="tabpanel" aria-labelledby="agent-agents">
-        <a class="preview" id="agent-preview" href="assets/previews/agents.webp" aria-label="Enlarge Agents screenshot">
-          <img src="assets/previews/agents.webp" width="1440" height="900" alt="The live ACP Registry in Oxide with Codex, Claude Agent and Gemini CLI" loading="lazy">
-          <span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span>
-        </a>
-      </div>
-    </section>
-    <section class="downloads wrap" id="download" aria-labelledby="download-title">
-      <div class="download-head">
-        <h2 id="download-title">Get Oxide.</h2>
-        <a class="quiet-link" href="https://github.com/huntiezz/oxide/releases/latest">Release notes <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
-      </div>
-      <div class="platform-list">
-        <a class="platform-card" href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip">
-          <svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg>
-          <div><h3>Windows</h3><span>x64 · ZIP</span></div>
-          <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
-        </a>
-        <a class="platform-card" href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz">
-          <img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg">
-          <div><h3>Linux</h3><span>x64 · TAR.GZ</span></div>
-          <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
-        </a>
-        <a class="platform-card" href="https://github.com/huntiezz/oxide#build-and-test">
-          <img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg">
-          <div><h3>macOS</h3><span>Build from source</span></div>
-          <span class="download-icon"><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></span>
-        </a>
-      </div>
-      <a class="workbench" href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-Windows-x64.zip">
-        <svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>
-        <div><h3>Windows compatibility workbench</h3><span>Optional Code – OSS runtime for extensions that need additional VS Code APIs.</span></div>
-        <span class="download-icon">x64 · ZIP <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
-      </a>
-      <div class="build-info">
-        <span>Version 0.4.0 · Open source</span>
-        <div>
-          <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Source.zip">Source ZIP <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
-          <a href="https://github.com/huntiezz/oxide/releases/latest/download/SHA256SUMS.txt">Checksums <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+          <div class="suite-foot">
+            <div id="agent-panel" role="tabpanel" aria-labelledby="agent-agents">
+              <a id="agent-preview" class="peek-link" href="assets/previews/agents.webp" aria-label="Enlarge Agents screenshot">
+                  <img src="assets/previews/agents.webp" width="1440" height="900" alt="Agent registry in Oxide with Codex, Claude Agent and Gemini CLI" loading="lazy">
+                  <span class="show-preview">View in Oxide</span>
+                  <span class="expand"><svg class="icon" aria-hidden="true"><use href="#i-expand"></use></svg></span>
+                </a>
+            </div>
+            <a class="quiet-link" href="https://github.com/huntiezz/oxide#agents-mcp-and-skills">Setup guide <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
+
 
     <section class="faq wrap" id="faq" aria-labelledby="faq-title">
-      <div>
-        <h2 id="faq-title">Questions?</h2>
-        <a class="inline-link" href="https://github.com/huntiezz/oxide#readme">Read the docs <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+      <div class="support">
+        <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg> Help</div>
+        <h2 id="faq-title">Common<br> questions.</h2>
+        <p>Need a hand getting set up?</p>
+        <a class="studio-button" href="https://github.com/huntiezz/oxide#readme">Read the docs <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
       </div>
       <div class="questions">
         <details id="compatibility">
@@ -315,11 +372,11 @@
         </details>
         <details id="completion-setup">
           <summary>How do I get automatic completions? <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></summary>
-          <p>Save a JavaScript or TypeScript file and start typing. The Windows and Linux packages include Node.js and the TypeScript language server. Rust projects need rust-analyzer and a trusted folder. <a href="https://github.com/huntiezz/oxide#automatic-intellisense">Check language requirements</a>.</p>
+          <p>Save a JavaScript or TypeScript file and start typing. All desktop packages include Node.js and the TypeScript language server. Rust projects need rust-analyzer and a trusted folder. <a href="https://github.com/huntiezz/oxide#automatic-intellisense">Check language requirements</a>.</p>
         </details>
         <details id="extension-support">
           <summary>Will my extensions work? <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></summary>
-          <p>Oxide supports selected VS Code APIs, local snippets and language associations. JavaScript extensions use Node.js. On Windows, the separate <a href="#download">compatibility workbench</a> supports additional APIs. <a href="https://github.com/huntiezz/oxide#extensions">Read the extension guide</a>.</p>
+          <p>Oxide supports selected VS Code APIs, local snippets and language associations. JavaScript extensions use Node.js. The optional <a href="#workbench">Oxide Workbench</a> supports additional APIs through Code – OSS. <a href="https://github.com/huntiezz/oxide#extensions">Read the extension guide</a>.</p>
         </details>
         <details id="agent-safety">
           <summary>What can an agent access? <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></summary>
@@ -331,24 +388,100 @@
         </details>
         <details id="mac">
           <summary>Can I run Oxide on a Mac? <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></summary>
-          <p>You can build it from source with Rust, Python 3 and the Xcode Command Line Tools. Run <code>bash build.sh</code> in the source folder. The script creates an ad-hoc signed Oxide.app in a ZIP file. <a href="https://github.com/huntiezz/oxide#build-and-test">Open the build guide</a>.</p>
+          <p>Choose the <a href="#native">Apple silicon or Intel download</a> for your Mac. Extract the ZIP and move Oxide.app into Applications. These builds are signed locally and haven’t been notarized by Apple. You can also build from source. <a href="https://github.com/huntiezz/oxide#build-and-test">Open the build guide</a>.</p>
         </details>
+      </div>
+    </section>
+    <section class="downloads" id="download" aria-labelledby="download-title">
+      <div class="drop-atlas" aria-hidden="true"></div>
+      <div class="wrap download-body">
+        <div class="app-tile" aria-hidden="true"><img src="assets/oxide.svg" alt="" width="62" height="62" loading="lazy"></div>
+        <div class="download-head">
+          <h2 id="download-title">Get <em>Oxide.</em></h2>
+        </div>
+        <div class="tabs js" id="download-tabs" role="tablist" aria-label="Choose a download">
+        <button id="native-tab" type="button" role="tab" aria-selected="true" aria-controls="native"><svg class="icon" aria-hidden="true"><use href="#i-code"></use></svg>Editor</button>
+        <button id="workbench-tab" type="button" role="tab" aria-selected="false" aria-controls="workbench" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Workbench</button>
+      </div>
+      <div class="distribution" id="native" role="tabpanel" aria-labelledby="native-tab">
+        <h3>Oxide Editor</h3>
+        <p>The native Rust editor with a built-in JavaScript debugger and automatic code completion.</p>
+        <div class="platform-list" data-archives>
+          <div class="platform-card">
+            <div class="os-title"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg><h4>Windows</h4><small>ZIP</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Windows-x64.zip" aria-label="Download Oxide for Windows x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a class="install" href="https://github.com/huntiezz/oxide#install" aria-label="How to install Oxide on Windows">Install guide<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg"><h4>Linux</h4><small>TAR.GZ</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-x64.tar.gz" aria-label="Download Oxide for Linux x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Linux-arm64.tar.gz" aria-label="Download Oxide for Linux ARM64"><span>ARM64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg"><h4>macOS</h4><small>ZIP</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-arm64.zip" aria-label="Download Oxide for macOS Apple silicon"><span>Apple silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-macOS-x64.zip" aria-label="Download Oxide for macOS Intel"><span>Intel</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="distribution" id="workbench" role="tabpanel" aria-labelledby="workbench-tab">
+        <h3>Oxide Workbench</h3>
+        <p>The optional Code – OSS desktop app for extensions that need additional VS Code APIs.</p>
+        <div class="compat-list" data-archives>
+          <div class="platform-card">
+            <div class="os-title"><svg class="icon" aria-hidden="true"><use href="#i-windows"></use></svg><h4>Windows</h4><small>ZIP</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-Windows-x64.zip" aria-label="Download Oxide Workbench for Windows x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a class="install" href="https://github.com/huntiezz/oxide#workbench" aria-label="How to install Oxide Workbench on Windows">Install guide<svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/linux.svg"><h4>Linux</h4><small>ZIP</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-Linux-x64.zip" aria-label="Download Oxide Workbench for Linux x64"><span>x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-Linux-arm64.zip" aria-label="Download Oxide Workbench for Linux ARM64"><span>ARM64</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+          <div class="platform-card">
+            <div class="os-title"><img class="os-icon" width="32" height="32" alt="" src="assets/apple.svg"><h4>macOS</h4><small>ZIP</small></div>
+            <div class="arch-links">
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-macOS-arm64.zip" aria-label="Download Oxide Workbench for macOS Apple silicon"><span>Apple silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+              <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Workbench-macOS-x64.zip" aria-label="Download Oxide Workbench for macOS Intel"><span>Intel</span><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="build-info">
+        <a class="quiet-link" href="https://github.com/huntiezz/oxide/releases/latest">Release notes <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+        <div>
+          <a href="https://github.com/huntiezz/oxide/releases/latest/download/Oxide-Source.zip">Source ZIP <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+          <a href="https://github.com/huntiezz/oxide/releases/latest/download/SHA256SUMS.txt">Checksums <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></a>
+        </div>
+      </div>
       </div>
     </section>
   </main>
 
   <footer>
-    <div class="wrap">
-      <a class="brand" href="#top" aria-label="Oxide home"><img src="assets/oxide.svg" width="32" height="32" alt=""><img class="wordmark" src="assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <div class="wrap colophon">
+      <div class="word">
+        <a class="brand" href="#top" aria-label="Oxide home"><img src="assets/oxide.svg" width="32" height="32" alt=""><img class="wordmark" src="assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+        <p>A native code editor built in Rust.</p>
+      </div>
       <nav aria-label="Footer">
-        <a href="https://github.com/huntiezz/oxide">GitHub</a>
-        <a href="https://github.com/huntiezz/oxide#readme">Docs</a>
-        <a href="https://github.com/huntiezz/oxide/issues">Issues</a>
-        <a href="#privacy">Privacy</a>
-        <a href="credits.txt">Credits</a>
+        <div><h3>Product</h3><a href="#editor">Editor</a><a href="#themes">Themes</a><a href="#download">Download</a></div>
+        <div><h3>Resources</h3><a href="https://github.com/huntiezz/oxide#readme">Documentation</a><a href="#faq">FAQ</a><a href="#privacy">Privacy</a></div>
+        <div><h3>Project</h3><a href="https://github.com/huntiezz/oxide">GitHub <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a><a href="https://github.com/huntiezz/oxide/issues">Issues <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a><a href="credits.txt">Credits</a></div>
       </nav>
-      <a class="back-top" href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="#i-up"></use></svg></a>
+      <a class="back-top" href="#top" aria-label="Back to top" title="Back to top"><svg class="icon" aria-hidden="true"><use href="#i-up"></use></svg></a>
     </div>
+    <div class="word-cut" aria-hidden="true"><img src="assets/wordmark.svg" width="286" height="84" alt="" loading="lazy"><img src="assets/wordmark.svg" width="286" height="84" alt="" loading="lazy"></div>
   </footer>
 
   <dialog id="palette" class="palette" aria-label="Search Oxide">

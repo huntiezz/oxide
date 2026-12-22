@@ -37,3 +37,19 @@ https://github.com/huntiezz/oxide/blob/main/THIRD-PARTY-NOTICES.txt
 
 Trademarks belong to their respective owners. Oxide is an independent
 project and is unaffiliated with Microsoft.
+
+The sample tabs and extension directory use Devicon artwork (MIT).
+https://github.com/devicons/devicon
+assets/tools/devicon-LICENSE.txt
+
+The Prettier symbol is from Simple Icons (CC0).
+https://github.com/simple-icons/simple-icons
+assets/tools/simple-LICENSE.txt
+
+Claude, Codex, Gemini and MCP marks from Lobe Icons (MIT).
+https://github.com/lobehub/lobe-icons
+assets/tools/lobe-LICENSE.txt
+
+The links go to the corresponding publishers' listings on Open VSX.
+An icon identifies a tool. Compatibility varies by extension and platform.
+
