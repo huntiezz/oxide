@@ -9,6 +9,8 @@ on:
         default: unix
         options:
           - unix
+          - linux
+          - macos
           - standard
           - windows-x64
           - linux-x64
@@ -40,12 +42,17 @@ jobs:
           hosts = {
               'windows-x64':'windows-2025-vs2026',
               'linux-x64':'ubuntu-24.04',
-              'macos-arm64':'macos-15',
+              'macos-arm64':'macos-26',
               'macos-x64':'macos-15-intel',
               'linux-arm64':'ubuntu-24.04-arm'
           }
           target = os.environ['TARGET']
-          selected = {'unix':list(hosts)[1:], 'standard':list(hosts)[:3]}.get(target, [target])
+          selected = {
+              'unix': list(hosts)[1:],
+              'standard': list(hosts)[:3],
+              'linux': ['linux-x64','linux-arm64'],
+              'macos': ['macos-x64','macos-arm64'],
+          }.get(target, [target])
           matrix = {'include': [{'target':key, 'os':hosts[key]} for key in selected]}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print('matrix=' + json.dumps(matrix), file=output)
@@ -114,6 +121,11 @@ jobs:
           set -euo pipefail
           options=()
           if [[ "$CHECK_GALLERY" == true ]]; then options+=(--gallery); fi
+          # A job-specific home distinguishes local input from paths embedded
+          # in prebuilt dependencies by unrelated hosted CI jobs.
+          build_home="$(mktemp -d "$RUNNER_TEMP/oxide-home.XXXXXXXX")"
+          export HOME="$build_home"
+          test "$(node -p 'require("node:os").homedir()')" = "$build_home"
           python -B compatibility/build.py --output workbench-release --build-parent /tmp "${options[@]}"
       - name: Keep the verified ZIP and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

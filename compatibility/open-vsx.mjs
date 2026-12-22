@@ -47,7 +47,17 @@ export function verifyVerifier(folder) {
         const manifest=JSON.parse(read(join(folder,id,'package.json')));
         assert.equal('node_modules/'+manifest.name,id);
         assert.equal(manifest.version,spec.version);
-        if(spec.optional) assert.ok(lstatSync(join(folder,id,manifest.main)).isFile());
+        if(spec.optional) {
+            const native=join(folder,id,manifest.main);
+            assert.ok(lstatSync(native).isFile());
+            if(process.platform==='linux'){
+                const digests={
+                    x64:'28245b7fed8fd0353752098af5ee51950f0500915d0e380a56ded30dfd8f48e3',
+                    arm64:'726e7974c2ec44dd1cdeaa9b8c413dc2a53145d3679786384e0b1885c01c57b2'
+                };
+                assert.equal(sha256(read(native)),digests[process.arch],'Unrecognized Linux checksum library');
+            }
+        }
     }
 }
 

@@ -118,37 +118,16 @@ if(windows) {
 
 // Check *all* files, including native dependencies, archive contents, hidden
 // files, UTF-16 paths and JSON-escaped paths. Never print personal paths.
-const home=homedir();
-// The locked, precompiled crc32 packages contain Cargo source paths from
-// node-rs's public hosted runners. They can coincide with our runner HOME.
-// Only pinned upstream files can have that prefix (before local signing).
-// All local builds and any other file (including a changed binary) must pass.
-const upstreamCrc32=new Map([
-    ['crc32.linux-x64-gnu.node','28245b7fed8fd0353752098af5ee51950f0500915d0e380a56ded30dfd8f48e3'],
-    ['crc32.linux-arm64-gnu.node','726e7974c2ec44dd1cdeaa9b8c413dc2a53145d3679786384e0b1885c01c57b2'],
-    ['crc32.darwin-x64.node','420dd73e647470fcd0e2f06769494a769410b9743fc24b409299d41717dcb541'],
-    ['crc32.darwin-arm64.node','32039b02cd2521990fb8a2d81b7bbf20eb5e6e82280ee467f95e7ab9390c4909'],
-]);
-function pinnedRunnerArtifact(file) {
-    if(process.env.GITHUB_ACTIONS!=='true' || !['/home/runner','/Users/runner'].includes(home)) return false;
-    const filename=basename(file);
-    const digest=upstreamCrc32.get(filename);
-    if(!digest) return false;
-    const component=filename.slice('crc32.'.length,-'.node'.length);
-    const pinned=join(app,'node_modules','oxide-ovsx-sign','node_modules','@node-rs','crc32-'+component,filename);
-    if(pinned!==file) return false;
-    const bytes=read(file);
-    if(createHash('sha256').update(bytes).digest('hex')===digest) return true;
-    // macOS replaces the Mach-O signature after checking the original digest
-    // in macos_sign.py. Restrict its strings to the two known upstream roots.
-    if(!mac || home!=='/Users/runner' || !component.startsWith('darwin-')) return false;
-    const paths=bytes.toString('latin1')
-        .replaceAll('/Users/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/', '')
-        .replaceAll('/Users/runner/work/node-rs/node-rs/target/', '');
-    return !homePatterns.some(pattern=>paths.includes(pattern.toString('latin1')));
+// Hosted runners use an isolated HOME. Check its entire path plus the
+// checkout and runner scratch directory. The generic runner account alone
+// also occurs in upstream prebuilt modules published by other projects.
+const profiles=[homedir()];
+if(process.env.GITHUB_ACTIONS==='true') {
+    profiles.push(process.env.GITHUB_WORKSPACE, process.env.RUNNER_TEMP);
 }
 const variants=new Set();
-if(home.split(/[\\/]+/).filter(Boolean).length>1) {
+for(const home of profiles) {
+    if(!home || home.split(/[\\/]+/).filter(Boolean).length<2) continue;
     for(const path of [home,home.toLowerCase(),home.toUpperCase()])
         for(const stem of [path,path.replaceAll('\\','/'),path.replaceAll('\\','\\\\')]) variants.add(stem);
 }
@@ -175,8 +154,7 @@ function scan(file) {
             if(!bytes) break;
             total+=bytes;
             const data=block.subarray(0,bytes+carry);
-            assert.ok(!homePatterns.some(pattern=>data.includes(pattern)) || pinnedRunnerArtifact(file),
-                'Local profile path in '+rel);
+            assert.ok(!homePatterns.some(pattern=>data.includes(pattern)),'Local profile path in '+rel);
             if(checkCollectors) assert.ok(!collectors.some(pattern=>data.includes(pattern)),'Unexpected collector in '+rel);
             if(embeddedImage && file===binary && data.includes(embeddedImage)) foundImage=true;
             carry=Math.min(overlap,data.length);
