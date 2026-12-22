@@ -12,6 +12,8 @@
   <a href="https://github.com/huntiezz/oxide/issues">Issues</a>
 </p>
 
+I started Oxide as a fun vibe coding project to see how far I could get building a code editor with AI. It’s an experiment, and I’m sharing the code as I go.
+
 ![Oxide editing the included Aurora TypeScript example in Dark 2026](site/assets/previews/editor.webp)
 
 Open the [Aurora example](examples/aurora), put your cursor inside a method and follow its symbol in the breadcrumbs. Type `this.frames.` inside `Timeline.tick` for TypeScript completions. Search for `point` and choose **Open in Editor** to edit the matching lines across both files.
