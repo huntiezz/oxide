@@ -891,6 +891,35 @@ mod tests {
     }
 
     #[test]
+    fn same_relative_file_in_two_repositories_has_independent_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        if git(root).arg("--version").output().is_err() {
+            return;
+        }
+        for branch in ["one", "two"] {
+            let folder = root.join(branch);
+            fs::create_dir(&folder).unwrap();
+            init(&folder);
+            fs::write(folder.join("shared.ts"), branch).unwrap();
+            git_run(&folder, &["add", "--", "shared.ts"]);
+            git_run(&folder, &["commit", "--no-gpg-sign", "-m", branch]);
+        }
+        let workspace = root.join("pair.code-workspace");
+        fs::write(&workspace, r#"{"folders":[{"path":"one"},{"path":"two"}]}"#).unwrap();
+        let mut p = Project::from_workspace(Workspace::open(&workspace).unwrap(), true);
+        wait(&mut p);
+        for branch in ["two", "one"] {
+            let path = root.join(branch).join("shared.ts");
+            p.history_for(&path);
+            wait(&mut p);
+            assert_eq!(p.history.len(), 1);
+            assert_eq!(p.history[0].1, format!("{branch} · Test Author"));
+            assert_eq!(p.revision(&path, &p.history[0].0).unwrap(), branch);
+        }
+    }
+
+    #[test]
     fn stage_only_the_selected_root_and_reject_paths_replaced_with_directories() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

@@ -85,7 +85,7 @@ pub struct GitStatus {
     pub available: bool,
     pub branch: String,
     pub changes: Vec<Change>,
-    decorations: HashMap<PathBuf,char>,
+    decorations: HashMap<PathBuf, char>,
 }
 
 struct Job<T> {
@@ -994,14 +994,26 @@ fn parse_git_status(root: &Path, prefix: &str, bytes: &[u8]) -> GitStatus {
     // Lookups run for every visible file and editor tab. Build this once
     // on the Git worker, preferring the working tree over the index.
     for c in &status.changes {
-        status.decorations.insert(c.path.clone(),c.status);
-        if let Some(parent)=c.path.parent(){
-            for folder in parent.ancestors().take_while(|d|*d!=root && d.starts_with(root)){
-                if let Some(old)=status.decorations.get(folder)
-                    && *old==c.status { break }
-                status.decorations.entry(folder.to_owned()).and_modify(|old|{
-                    if *old!='U' { *old=if c.status=='U' {'U'}else{'M'}; }
-                }).or_insert(c.status);
+        status.decorations.insert(c.path.clone(), c.status);
+        if let Some(parent) = c.path.parent() {
+            for folder in parent
+                .ancestors()
+                .take_while(|d| *d != root && d.starts_with(root))
+            {
+                if let Some(old) = status.decorations.get(folder)
+                    && *old == c.status
+                {
+                    break;
+                }
+                status
+                    .decorations
+                    .entry(folder.to_owned())
+                    .and_modify(|old| {
+                        if *old != 'U' {
+                            *old = if c.status == 'U' { 'U' } else { 'M' };
+                        }
+                    })
+                    .or_insert(c.status);
             }
         }
     }
@@ -1269,12 +1281,21 @@ mod tests {
         assert_eq!(p.children(&api.join("src"))[0].path, api_file);
         assert!(p.children(tmp.path()).is_empty());
         assert!(!p.allow_git && !p.git_busy);
-        // No secondary folder paths should be sent to a different repository.
-        p.allow_git = true;
+        // Restricted roots cannot start Git. Once trusted, both folders
+        // are valid, but history must still reject paths outside the workspace.
         p.history_for(&api_file);
         assert!(!p.history_busy && p.history_job.is_none());
-        assert!(p.error.as_deref().is_some_and(|s| s.contains("primary")));
-        assert!(p.revision(&api_file, "aa1234").is_err());
+        p.allow_git = true;
+        assert!(p.validate_git_path(&api_file).is_ok());
+        let outside = tmp.path().join("shared.ts");
+        p.history_for(&outside);
+        assert!(!p.history_busy && p.history_job.is_none());
+        assert!(
+            p.error
+                .as_deref()
+                .is_some_and(|s| s.contains("trusted workspace folder"))
+        );
+        assert!(p.revision(&outside, "aa1234").is_err());
         let mut workspace = p.workspace.clone();
         workspace.remove_folder(0).unwrap();
         p = Project::from_workspace(workspace, false);
