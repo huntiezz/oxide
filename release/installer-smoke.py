@@ -108,8 +108,10 @@ def windows(path, target, stage, files, graphical):
         inno(path, "upgrade", "/TASKS=desktopicon,shellmenu")
         pkg.verify_files(root, files, extra)
         check_shortcut(desktop)
-        if any(read(k) != f'"{exe}" "%1"' for k in verbs):
-            raise RuntimeError("Optional File Explorer commands were not registered")
+        for key in verbs:
+            command = read(key)
+            if command != f'"{exe}" "%1"':
+                raise RuntimeError(f"Incorrect optional File Explorer command {key}: {command!r}")
         marker = root / "ci-user-owned.txt"
         marker.write_bytes(b"keep")
     finally:
@@ -128,7 +130,7 @@ def windows(path, target, stage, files, graphical):
 
 
 def installed_deb():
-    state = subprocess.run(["dpkg-query", "-W", "-f=" + "$" + "{Status}", pkg.DEB_NAME],
+    state = subprocess.run(["dpkg-query", "-W", "-f=${Status}", pkg.DEB_NAME],
                            capture_output=True, text=True, timeout=30)
     return state.stdout if state.returncode == 0 else None
 

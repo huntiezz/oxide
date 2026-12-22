@@ -6,6 +6,7 @@ Comment=Edit code and work with local projects
 TryExec=/usr/bin/oxide
 Exec=/usr/bin/oxide %F
 Icon=oxide
+StartupWMClass=oxide
 Terminal=false
 Categories=Development;IDE;
 Keywords=editor;source;code;programming;

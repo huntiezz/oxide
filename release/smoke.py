@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -25,8 +26,8 @@ def file_hash(path):
 
 
 def verify_checksum(archive):
-    expected = archive.with_name(archive.name + ".sha256").read_text().split()[0]
-    if len(expected) != 64 or expected != file_hash(archive):
+    digest = archive.with_name(archive.name + ".sha256").read_text(encoding="utf-8").split(maxsplit=1)
+    if not digest or len(digest[0]) != 64 or digest[0] != file_hash(archive):
         raise ValueError("The package checksum does not match")
 
 
@@ -39,6 +40,12 @@ def extract(archive, target, stage):
             seen = set()
             for item in package.infolist():
                 name = item.filename.removesuffix("/")
+                if item.orig_filename != item.filename or any(ord(c) < 32 for c in name):
+                    raise ValueError(f"Ambiguous ZIP name: {item.orig_filename!r}")
+                if target.startswith("win-") and any(
+                        re.fullmatch(r"(?i)CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", part.split(".")[0])
+                        or any(c in part for c in '<>"|?*') for part in name.split("/")):
+                    raise ValueError(f"Reserved Windows name: {name}")
                 base = "__MACOSX" if root == "Oxide.app" and name.split("/")[0] == "__MACOSX" else root
                 if not item.is_dir() or name != base:
                     member_path(name, base)

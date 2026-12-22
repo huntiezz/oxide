@@ -43,14 +43,9 @@ Name: "{autodesktop}\Oxide"; Filename: "{app}\oxide.exe"; Tasks: desktopicon
 
 [Registry]
 ; Opt-in verbs only. Never change extension associations, PATH or the default action.
-#define Classes "Software\Classes"
-#sub AddVerb
-Root: HKCU; Subkey: "{#Classes}\{#VerbClass}\shell\OxideEditor"; ValueType: string; ValueData: "Open with Oxide"; Flags: uninsdeletekey; Tasks: shellmenu
-Root: HKCU; Subkey: "{#Classes}\{#VerbClass}\shell\OxideEditor"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\oxide.exe"""; Tasks: shellmenu
-Root: HKCU; Subkey: "{#Classes}\{#VerbClass}\shell\OxideEditor\command"; ValueType: string; ValueData: """{app}\oxide.exe"" ""%1"""; Tasks: shellmenu
-#endsub
-#define VerbClass "*"
-#expr AddVerb
-#undef VerbClass
-#define VerbClass "Directory"
-#expr AddVerb
+Root: HKCU; Subkey: "Software\Classes\*\shell\OxideEditor"; ValueType: string; ValueData: "Open with Oxide"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\OxideEditor"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\oxide.exe"""; Tasks: shellmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\OxideEditor\command"; ValueType: string; ValueData: """{app}\oxide.exe"" ""%1"""; Tasks: shellmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\OxideEditor"; ValueType: string; ValueData: "Open with Oxide"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\OxideEditor"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\oxide.exe"""; Tasks: shellmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\OxideEditor\command"; ValueType: string; ValueData: """{app}\oxide.exe"" ""%1"""; Tasks: shellmenu
