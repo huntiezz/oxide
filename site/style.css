@@ -25,16 +25,16 @@
   --mono: "Geist Mono", ui-monospace, monospace;
   --ease: cubic-bezier(.22, 1, .36, 1);
   --margin: clamp(24px, 5vw, 72px);
-  --header: 68px;
+  --header: 77px;
 }
 * { box-sizing: border-box }
 body, h1, h2, h3, figure, p, pre { margin: 0 }
 html { background: var(--bg); color: var(--paper); scroll-padding-top: calc(var(--header) + 32px); scroll-behavior: smooth }
-body, button, input { font: 480 16px/1.5 Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.018em }
+body, button, input { font: 425 16px/1.5 Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.018em }
 body { -webkit-font-smoothing: antialiased; min-width: 290px }
 html:has(dialog[open]) { scrollbar-gutter: stable }
 h1, h2, h3 { text-wrap: balance }
-h2 { font-size: clamp(38px, 4vw, 56px); font-weight: 635; line-height: 1.06; letter-spacing: -.055em }
+h2 { font-size: clamp(38px, 4vw, 56px); font-weight: 570; line-height: 1.06; letter-spacing: -.055em }
 a, button { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
 button, input, textarea { appearance: none; padding: 0; border: 0; outline: none; background: none; color: inherit; border-radius: 0 }
 button, summary { cursor: pointer }
@@ -56,26 +56,74 @@ a, button { transition: color .18s, background-color .18s, border-color .18s, bo
 .icon-button { padding: 0; min-width: 36px; min-height: 36px; color: var(--muted) }
 .icon-button:hover { color: #fff }
 .header, main, footer { position: relative }
-#header { position: sticky; z-index: 8; top: 0; background: var(--bg); border-bottom: 1px solid transparent; transition: background-color .22s,border-color .22s }
-#header.pinned { background: #0a0a0beb; backdrop-filter: blur(18px); border-color: var(--line) }
+/* The header keeps a fixed slot. Only the floating bar changes size. */
+#header {
+  position: sticky; top: 0; z-index: 8; height: var(--header);
+  padding-top: 16px; pointer-events: none;
+}
+#header::before {
+  content: ""; pointer-events: none; position: absolute; inset: 0 0 -18px; opacity: 0;
+  background: linear-gradient(to bottom, #0a0a0bfa, #0a0a0b9e 34%, transparent);
+  transition: opacity .32s;
+}
+#header.pinned::before { opacity: 1 }
 .navbar, .navbar nav, .utilities, .brand, .external { display: flex; align-items: center }
-.navbar { height: var(--header); gap: 44px }
-.brand { gap: 7px; color: var(--paper); font-size: 26px }
-.brand img:first-child { width: 31px; height: 31px }
+.navbar {
+  position: relative; pointer-events: auto; height: 58px; gap: 18px;
+  width: min(1056px, 100% - 44px); justify-content: space-between;
+  padding: 0 10px 0 22px; border-radius: 40px;
+  background: #141416ea; border: 1px solid #ffffff1b;
+  box-shadow: inset 0 1px #ffffff06, 0 4px 14px #00000017;
+  transition: width .52s var(--ease), height .4s var(--ease), border-radius .36s var(--ease),
+    background-color .35s, border-color .25s, box-shadow .4s, transform .45s var(--ease);
+}
+#header.pinned .navbar {
+  height: 54px; width: min(916px,100% - 32px); transform: translateY(-5px);
+  border-color: #ffffff21; background-color: #151518df;
+  box-shadow: inset 0 1px #ffffff06, 0 4px 10px #0002, 0 16px 38px -8px #0007;
+}
+@supports (backdrop-filter: blur(1px)) {
+  .navbar { background-color: #171719bd; backdrop-filter: blur(22px) saturate(135%) }
+  #header.pinned .navbar { background-color: #111114de }
+}
+.brand { gap: 7px; color: var(--paper); font-size: 24px }
+.brand img:first-child { width: 28px; height: 28px }
 .brand .wordmark { height: .79em; width: auto }
-.navbar nav { gap: 29px; font-weight: 510; color: var(--secondary); font-size: 15px }
-.navbar nav a { display: flex; gap: 3px; align-items: center; min-height: 42px }
-.navbar nav a:hover, footer nav a:hover, .back-top:hover { color: #fff }
-.navbar nav a[aria-current] { color: var(--accent) }
-.external .icon { width: 15px; opacity: .7 }
-.utilities { margin-left: auto; gap: 24px }
-#open-palette { gap: 9px }
-#open-palette kbd { color: inherit; font: 520 12px/1.25 Geist, sans-serif; letter-spacing: 0; padding: 3px 6px; border: 1px solid #ffffff1f; border-radius: 6px; background: #ffffff08 }
-.nav-download { background: #f1f0f0; color: #100e0e; font-weight: 610; box-shadow: inset 0 1px 0 #fff }
+.navbar .brand { gap: 5px; font-size: 21px; flex-shrink: 0; outline-offset: 5px; border-radius: 2px }
+.navbar .brand img:first-child { width: 25px; height: 25px }
+.navbar nav {
+  position: relative; isolation: isolate; gap: 1px; color: #bdbdc4;
+  font-weight: 445; letter-spacing: -.012em; font-size: 14px;
+}
+@media (min-width: 841px) {
+  .navbar { display: grid; grid-template-columns: minmax(0,1fr) max-content minmax(0,1fr); gap: 8px }
+  .navbar .brand { justify-self: start }
+  .utilities { justify-self: end }
+  .navbar nav { margin-left: -12px }
+}
+.navbar nav a { display: flex; gap: 3px; align-items: center; padding-inline: 13px; min-height: 36px; border-radius: 40px }
+.navbar nav a:hover, .navbar nav a[aria-current], footer nav a:hover, .back-top:hover { color: #fff }
+.navbar nav a:focus-visible { outline-offset: -2px }
+.navbar nav::before {
+  content: ""; z-index: -1; position: absolute; top: 1px; bottom: 1px; left: 0;
+  pointer-events: none; transform: translateX(var(--nav-x,0)); width: var(--nav-w,0);
+  background-color: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff08;
+  border-radius: 40px; opacity: 0; transition: opacity .16s;
+}
+.navbar nav.tracking::before {
+  opacity: 1; transition: transform .33s var(--ease), width .32s var(--ease), opacity .16s;
+}
+.external .icon { width: 14px; opacity: .7 }
+.utilities { margin-left: 0; gap: 12px; flex-shrink: 0 }
+#open-palette { gap: 7px; color: #a7a7ae; border-radius: 24px; padding: 0 4px; font-weight: 430 }
+#open-palette:hover { color: white }
+#open-palette .icon { width: 17px; height: 17px }
+#open-palette kbd { color: inherit; font: 440 11.5px/1.3 Geist, sans-serif; letter-spacing: 0; padding: 3px 6px; border: 1px solid #ffffff1a; border-radius: 6px; background: #ffffff03 }
+.nav-download { min-height: 35px; border-radius: 99px; padding: 0 15px; font-size: 13.5px; gap: 7px; background: #f3f3f4; color: #131316; font-weight: 525; letter-spacing: -.015em; box-shadow: 0 1px 3px #0002 }
 .nav-download:hover { background-color: white }
 .nav-download:hover .icon { transform: translateY(1px) }
-.nav-download .icon { width: 16px; height: 16px; stroke-width: 1.95 }
-#hamburger { display: none }
+.nav-download .icon { width: 15px; height: 15px; stroke-width: 1.8 }
+#hamburger { display: none; border-radius: 50% }
 #hamburger[aria-expanded="false"] .icon:last-child,
 #hamburger[aria-expanded="true"] .icon:first-child { display: none }
 
@@ -105,63 +153,62 @@ a, button { transition: color .18s, background-color .18s, border-color .18s, bo
 .atlas img, .atlas canvas { display: block; position: absolute; width: 100%; height: 100%; inset: 0 }
 .atlas img { opacity: .072 }
 .intro { text-align: center; padding-top: clamp(35px,3vw,48px) }
-.release { display: inline-flex; align-items: center; gap: 9px; font: 530 13px/1.25 Geist,sans-serif; padding: 6px 11px 6px 12px; border-radius: 99px; letter-spacing: -.016em; color: #f3ece9; background: #1a1919; border: 1px solid #ffffff10; box-shadow: 0 3px 10px #0003 }
+.release { display: inline-flex; align-items: center; gap: 9px; font: 450 12.5px/1.25 Geist,sans-serif; padding: 6px 11px 6px 12px; border-radius: 99px; letter-spacing: -.016em; color: #f3ece9; background: #1a1919; border: 1px solid #ffffff10; box-shadow: 0 3px 10px #0003 }
 .release:hover { background: #25211f; border-color: #ffffff25 }
 .release .icon { width: 14px; color: var(--muted); margin-left: -3px }
 .release:hover .icon { color: var(--accent); transform: translateX(2px) }
 .pipe { background: #ffffff35; width: 1px; height: 12px; margin-inline: 1px }
 .live-dot { display: block; width: 7px; height: 7px; background: #ff8059; border-radius: 50%; box-shadow: 0 0 0 3px #ff77401a }
-h1 { margin-top: 21px; font-weight: 669; letter-spacing: -.055em; font-size: clamp(62px,5.25vw,80px); line-height: 1.01 }
+h1 { margin-top: 21px; font-weight: 615; letter-spacing: -.055em; font-size: clamp(62px,5.25vw,80px); line-height: 1.01 }
 h1 em { font-style: normal; color: var(--accent); background-image: linear-gradient(116deg,#ff9a68 2%,#ff7550 45%,#fc593b 100%); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent }
-.intro p { width: min(590px,100%); margin: 21px auto 0; font-size: clamp(17px,1.28vw,20px); line-height: 1.5; letter-spacing: -.017em; font-weight: 430; color: #b6b5ba; text-wrap: balance }
-.hero-actions { display: flex; align-items: stretch; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 27px }
-.hero-actions .button { min-height: 52px; border-radius: 13px; font-weight: 590; letter-spacing: -.025em }
+.intro p { width: min(590px,100%); margin: 21px auto 0; font-size: clamp(17px,1.28vw,20px); line-height: 1.5; letter-spacing: -.017em; font-weight: 400; color: #b6b5ba; text-wrap: balance }
+.hero-actions { display: flex; align-items: stretch; justify-content: center; flex-wrap: wrap; gap: 11px; margin-top: 28px }
+.hero-actions .button { min-height: 46px; border-radius: 99px; font-size: 15px; font-weight: 505; letter-spacing: -.016em }
 .split-download, .github {
-  position: relative; border-radius: 13px; isolation: isolate;
+  position: relative; border-radius: 99px; isolation: isolate;
   transition: transform .36s var(--ease), background-color .18s, box-shadow .24s;
 }
 .split-download {
-  z-index: 3; display: inline-flex; flex-shrink: 0; color: #1b0c06;
-  background: linear-gradient(175deg, #ff9162 0%, #ff774a 58%, #ff6738 100%);
-  box-shadow: inset 0 1px 0 #ffcea8ae, inset 0 0 0 1px #ffae814f, inset 0 -2px 0 #ab33144d,
-    0 2px 3px #10070366, 0 5px 25px -8px #f5542259;
+  z-index: 3; display: inline-flex; flex-shrink: 0; color: #141416;
+  background: #f5f4f2;
+  box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 #0001, 0 2px 6px #00000029;
 }
 .split-download::before, .github::before {
   content: ""; pointer-events: none; position: absolute; inset: 0; z-index: -1;
-  background: radial-gradient(140px 62px at var(--light-x,48%) var(--light-y,0%),#fff6,transparent);
+  background: radial-gradient(120px 54px at var(--light-x,48%) var(--light-y,0%),#fff,transparent);
   opacity: 0; border-radius: inherit; transition: opacity .32s;
 }
-.split-download .primary { color: inherit; background: none; font-weight: 625 }
+.split-download .primary { color: inherit; background: none; font-weight: 535 }
 .split-download .primary:active { transform: none }
-#primary-download { padding-inline: 20px; gap: 10px }
-.os-slot { width: 20px; height: 22px; display: inline-grid; place-items: center; overflow: hidden; position: relative; flex-shrink: 0 }
+#primary-download { padding-inline: 20px 17px; gap: 9px }
+.os-slot { width: 18px; height: 20px; display: inline-grid; place-items: center; overflow: hidden; position: relative; flex-shrink: 0 }
 .os-slot > * { grid-area: 1/1; transition: transform .4s var(--ease), opacity .26s }
-.os-slot .icon, .os-slot .os-icon { width: 20px; height: 20px; filter: none }
-.os-slot > :last-child { transform: translateY(-24px); opacity: 0; stroke-width: 2.2 }
-.ready #primary-download { border-radius: 13px 0 0 13px }
-#toggle-platforms { border-radius: 0 13px 13px 0; position: relative; min-width: 46px; padding-inline: 13px 15px }
-#toggle-platforms .icon { width: 18px; height: 18px; stroke-width: 2.35; transition: transform .34s cubic-bezier(.22,1.22,.36,1) }
-.split-download .button:focus-visible { outline-offset: -4px; outline: 2px solid #50200f }
-#toggle-platforms[aria-expanded="true"] { background-color: #290f0019 }
+.os-slot .icon, .os-slot .os-icon { width: 18px; height: 18px; filter: none }
+.os-slot > :last-child { transform: translateY(-24px); opacity: 0; stroke-width: 1.9 }
+.ready #primary-download { border-radius: 99px 0 0 99px }
+#toggle-platforms { border-radius: 0 99px 99px 0; position: relative; min-width: 42px; padding-inline: 11px 15px }
+#toggle-platforms .icon { width: 16px; height: 16px; stroke-width: 1.95; transition: transform .34s cubic-bezier(.22,1.22,.36,1) }
+.split-download .button:focus-visible { outline-offset: -4px; outline: 2px solid #444 }
+#toggle-platforms[aria-expanded="true"] { background-color: #1c1c2016 }
 #toggle-platforms[aria-expanded="true"] .icon { transform: rotate(180deg) }
-#toggle-platforms::before { content: ''; position: absolute; left: 0; height: 22px; width: 1px; background: #44160747; box-shadow: 1px 0 0 #ffb79b50 }
+#toggle-platforms::before { content: ''; position: absolute; left: 0; height: 18px; width: 1px; background: #0003 }
 .github {
-  color: #f9f8f8; padding-inline: 20px; gap: 10px; background: linear-gradient(#ffffff08,transparent) #222224;
-  box-shadow: inset 0 1px 0 #ffffff17, inset 0 0 0 1px #ffffff12, inset 0 -2px 0 #0002, 0 3px 8px #0003;
+  color: #f7f7f8; padding-inline: 18px; gap: 9px; background: #1b1b1d;
+  box-shadow: inset 0 0 0 1px #ffffff21, 0 2px 6px #0002;
 }
-.github::before { background: radial-gradient(130px 70px at var(--light-x,35%) var(--light-y,0%),#ffffff1d,transparent) }
-.github .os-icon { width: 21px; height: 21px; transition: transform .38s var(--ease) }
-.github .outbound { width: 18px; height: 18px; stroke-width: 2; overflow: hidden; color: #c1c1c5; transition: color .2s }
+.github::before { background: radial-gradient(130px 70px at var(--light-x,35%) var(--light-y,0%),#ffffff12,transparent) }
+.github .os-icon { width: 18px; height: 18px; transition: transform .38s var(--ease) }
+.github .outbound { width: 16px; height: 16px; stroke-width: 1.8; overflow: hidden; color: #acacb0; transition: color .2s }
 .github .outbound use { transition: transform .32s var(--ease) }
 @media (hover:hover) and (pointer:fine) {
-  .split-download:hover, .github:hover, .nav-download:hover { transform: translateY(-2px) }
-  .split-download:hover { box-shadow: inset 0 1px 0 #ffe4cbb8,inset 0 0 0 1px #ffbe9955,inset 0 -2px 0 #ab33144d,0 2px 4px #10070380,0 10px 32px -9px #fc552578 }
+  .split-download:hover, .github:hover, .nav-download:hover { transform: translateY(-1px) }
+  .split-download:hover { background-color: #fff; box-shadow: inset 0 1px 0 #fff, 0 5px 16px #0003 }
   .split-download:hover::before, .github:hover::before { opacity: 1 }
-  .github:hover { background-color: #2a2a2d }
+  .github:hover { background-color: #252528 }
   .github:hover .outbound { color: white }
   .github:hover .outbound use { transform: translate(22px,-22px) }
   .github:hover .os-icon { transform: rotate(-8deg) scale(1.05) }
-  #toggle-platforms:hover { background-color: #37180c12 }
+  #toggle-platforms:hover { background-color: #0001 }
 }
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
   #primary-download:hover .os-slot > :first-child { transform: translateY(24px); opacity: 0 }
@@ -190,19 +237,20 @@ h1 em { font-style: normal; color: var(--accent); background-image: linear-gradi
 .showcase { width: min(1120px,100% - var(--margin) * 2); margin: 28px auto 0; scroll-margin-top: -15px }
 .tab-scroll { position: relative; z-index: 1; margin: 0 auto 21px; overflow-x: auto; padding: 1px 0 3px; scrollbar-width: none }
 .tabs {
-  position: relative; isolation: isolate; display: flex; justify-content: center; gap: 4px;
-  padding: 5px; width: max-content; margin-inline: auto; border-radius: 15px;
-  background: #101011de; box-shadow: inset 0 0 0 1px #ffffff15, inset 0 1px 0 #ffffff08, 0 2px 3px #0002;
+  position: relative; isolation: isolate; display: flex; justify-content: center; gap: 3px;
+  padding: 5px; width: max-content; margin-inline: auto; border-radius: 40px;
+  background: #111113df; box-shadow: inset 0 0 0 1px #ffffff15;
 }
+#editor-tabs { background: transparent; box-shadow: none }
 .tabs::before {
   content: ""; pointer-events: none; position: absolute; z-index: -1; top: 5px; bottom: 5px; left: 0;
-  transform: translateX(var(--tab-left, 5px)); width: var(--tab-width, 0); border-radius: 10px;
-  background: linear-gradient(#ffffff09, #ffffff00) #282728;
-  box-shadow: inset 0 1px 0 #ffffff1a, inset 0 0 0 1px #ffffff12, 0 1px 4px #0006;
+  transform: translateX(var(--tab-left, 5px)); width: var(--tab-width, 0); border-radius: 36px;
+  background: #2a292c; box-shadow: inset 0 0 0 1px #ffffff14, 0 1px 3px #0001;
 }
+#editor-tabs::before { background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff1a }
 .tabs.measured::before { transition: transform .37s var(--ease), width .35s var(--ease) }
-.tabs button { scroll-margin-top: -15px; display: inline-flex; gap: 8px; align-items: center; justify-content: center; padding: 10px 15px; font-size: 14px; line-height: 20px; font-weight: 540; border-radius: 10px; color: #adadb2; position: relative; white-space: nowrap }
-.tabs button .icon { width: 18px; height: 18px; opacity: .94; stroke-width: 1.8; transition: transform .33s var(--ease),color .22s; overflow: visible }
+.tabs button { scroll-margin-top: -15px; display: inline-flex; gap: 7px; align-items: center; justify-content: center; padding: 8px 14px; font-size: 13.5px; line-height: 20px; letter-spacing: -.012em; font-weight: 450; border-radius: 36px; color: #b6b5ba; position: relative; white-space: nowrap }
+.tabs button .icon { width: 16px; height: 16px; opacity: .94; stroke-width: 1.65; transition: transform .33s var(--ease),color .22s; overflow: visible }
 .tabs button .light { opacity: .74 }
 .tabs button:is(:hover,:focus-visible) { color: #fff }
 .tabs button:hover:not([aria-selected="true"]) { background: #ffffff0c }
@@ -253,11 +301,18 @@ h1 em { font-style: normal; color: var(--accent); background-image: linear-gradi
 .demo-actions .copied .icon:first-child { display: none }
 .copied .icon:last-child { color: #6de6a1 }
 .demo-status { border-top: 1px solid #ffffff10; color: #b1b1b7; font-size: 13px; letter-spacing: -.012em; padding: 10px 20px; gap: 8px }
-#motion-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; font-size: inherit; color: #e0dfe0; font-weight: 515 }
-.toggle { width: 31px; height: 18px; border-radius: 99px; display: inline-flex; padding: 3px; background: #545357; transition: background-color .18s }
-.toggle::before { content:""; display: block; height: 12px; width: 12px; border-radius: 50%; background: #fff; transition: transform .25s var(--ease) }
-[aria-checked="true"] .toggle { background: #f66137 }
-[aria-checked="true"] .toggle::before { transform: translateX(13px) }
+#motion-toggle { display: inline-flex; align-items: center; gap: 9px; min-height: 32px; font-size: inherit; color: #e0dfe0; font-weight: 440 }
+.toggle { position: relative; width: 32px; height: 19px; border-radius: 99px; display: inline-flex; align-items: center; background: #38383d; box-shadow: inset 0 0 0 1px #ffffff15; transition: background-color .22s }
+.toggle::before {
+  position: absolute; content:""; height: 13px; width: 13px; left: 3px; border-radius: 13px;
+  background: #e3e3e6; box-shadow: 0 1px 2px #0004;
+  transition: left .3s var(--ease), width .18s, background-color .22s;
+}
+#motion-toggle:active .toggle::before { width: 16px }
+[aria-checked="true"] .toggle { background: #f3f3f5 }
+[aria-checked="true"] .toggle::before { left: 16px; background: #17171b }
+#motion-toggle[aria-checked="true"]:active .toggle::before { left: 13px }
+
 .sample-surface {
   position: relative;
   height: 202px;
@@ -299,7 +354,7 @@ h1 em { font-style: normal; color: var(--accent); background-image: linear-gradi
 .quiet-link { font-size: 15px; color: var(--secondary) }
 .quiet-link:hover, .build-info a:hover { color: white }
 #download-tabs { margin: 30px 0 0; width: fit-content }
-#download-tabs button { font-size: 14px; padding: 9px 15px; flex-direction: row; gap: 8px; min-height: 40px }
+#download-tabs button { font-size: 13.5px; padding: 7px 15px; flex-direction: row; gap: 8px; min-height: 36px }
 .distribution { scroll-margin-top: 250px }
 .distribution > h3 { margin-top: 18px; font-size: 20px; letter-spacing: -.03em }
 .ready .distribution > h3 { display: none }
@@ -420,7 +475,7 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   .theme-options button:is(:hover,:focus-visible) .swatch i:first-child { transform: translateX(-2px) }
   .theme-options button:is(:hover,:focus-visible) .swatch i:last-child { transform: translateX(2px) }
   .icon-button:active, .theme-options button:active { transition-duration: .08s; transform: scale(.978) }
-  .navbar nav a[aria-current] { animation: activate-nav .25s var(--ease) }
+
   .expand .icon { transition: transform .26s var(--ease) }
   .expand:hover .icon { transform: scale(1.18) }
 }
@@ -448,16 +503,17 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   .atlas { height: 470px }
 }
 @media (max-width: 1170px) {
-  .navbar { gap: 34px }
-  .navbar nav { gap: 22px }
-  .utilities { gap: 20px }
+  .navbar { gap: 12px }
+  .navbar nav a { padding-inline: 11px }
+  .utilities { gap: 10px }
   .swatch i { width: 14px; height: 14px }
 }
 @media (max-width: 985px) {
   :root { --margin: 4vw }
-  .navbar { gap: 27px }
-  .navbar nav { gap: 17px; font-size: 14px }
-  .utilities { gap: 13px }
+  .navbar { gap: 8px }
+  .navbar nav { font-size: 13.5px }
+  .navbar nav a { padding-inline: 8px }
+  .utilities { gap: 6px }
   .atlas { width: 1130px; top: 0 }
   #open-palette kbd { display: none }
   .download-icon .icon { width: 17px }
@@ -465,18 +521,31 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   .sample-surface { --left: 44px }
 }
 @media (max-width: 840px) {
-  :root { --margin: 5vw; --header: 65px }
+  :root { --margin: 5vw; --header: 68px }
   h1 { font-size: clamp(52px,8.35vw,65px) }
   .brand { gap: 6px; font-size: 24px }
   .brand img:first-child { width: 28px; height: 28px }
-  .navbar { gap: 0 }
+  .navbar, #header.pinned .navbar { width: min(620px,100% - 24px); height: 54px; padding-inline: 17px 7px; gap: 2px; border-radius: 27px }
+  #header { padding-top: 12px }
+  #header.pinned .navbar { transform: translateY(-3px) }
   .navbar nav { display: none }
-  .navbar nav.open { display: grid; gap: 1px; position: absolute; inset: 100% 0 auto; padding: 9px var(--margin) 18px; border-block: 1px solid var(--line); background: #101011; box-shadow: 0 25px 55px #0006; animation: slide-in .26s var(--ease) }
-  .navbar nav a { min-height: 46px; font-size: 16px }
-  .utilities { gap: 13px }
-  .utilities .icon-button { min-height: 42px; min-width: 40px }
-  .utilities .icon-button .icon { width: 21px; height: 21px }
-  #hamburger { display: flex; margin-right: -6px }
+  .navbar nav::before { content: none }
+  .navbar nav.open {
+    display: grid; grid-template-columns: repeat(2,1fr); gap: 3px; position: absolute;
+    inset: calc(100% + 8px) 0 auto; border: 1px solid #ffffff1f; padding: 9px;
+    background: #161619; border-radius: 24px; box-shadow: 0 18px 35px #0007;
+    animation: unfold-nav .34s var(--ease); transform-origin: 92% top;
+    max-height: calc(100svh - var(--header) - 16px); overflow: auto;
+  }
+  .navbar nav a { min-height: 46px; font-size: 14.5px; border-radius: 15px; padding-inline: 16px }
+  .navbar nav a:is([aria-current],:hover,:focus-visible) { background: #ffffff0e; color: white }
+  .utilities { gap: 6px; margin-left: auto }
+  .utilities .icon-button { min-height: 40px; min-width: 38px }
+  .utilities .icon-button .icon { width: 19px; height: 19px }
+  #hamburger[aria-expanded="true"] { background: #ffffff10; color: white }
+  @keyframes unfold-nav { from { opacity: 0; transform: scale(.96) translateY(-6px) } }
+  #hamburger { display: flex }
+  #hamburger:focus-visible { outline-offset: -1px }
   #hamburger .icon { color: white; width: 23px; height: 23px }
   .intro { padding-top: 38px }
   .intro p { max-width: 530px }
@@ -491,7 +560,7 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   #typing, #highlight { font-size: 16px }
 }
 @media (max-width: 620px) {
-  :root { --margin: max(18px,5vw); --header: 62px }
+  :root { --margin: max(18px,5vw); --header: 66px }
   .intro { padding-top: 40px }
   h1 { font-size: clamp(41px,10.4vw,55px); line-height: 1.04; letter-spacing: -.05em; margin-top: 20px }
   .intro p { margin-top: 20px; font-size: 16px; text-wrap: pretty; max-width: 408px; line-height: 1.52 }
@@ -499,10 +568,11 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   .atlas { width: max(106%,480px); height: 224px; top: 14px; opacity: .84; mask-image: radial-gradient(ellipse 51% 64% at 50% 45%, #0001 10%, #0003 41%, #000 90%) }
   .atlas img { opacity: .115 }
   .hero-actions { margin-top: 25px; gap: 9px }
-  .hero-actions .button { min-height: 46px; font-size: 15px }
+  .hero-actions .button { min-height: 46px; font-size: 14px }
+  #editor-tabs::before, #editor-tabs button { border-radius: 16px }
   .github { padding-inline: 15px }
   .release { font-size: 12px }
-  .nav-download { padding-inline: 12px; min-height: 35px; border-radius: 9px; font-size: 13px; gap: 6px }
+  .nav-download { padding-inline: 12px; min-height: 34px; font-size: 13px; gap: 6px }
   .nav-download .icon { width: 15px; height: 15px }
   .utilities { gap: 7px }
   .opening { padding-bottom: 54px }
@@ -537,11 +607,11 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
 }
 @media (max-width: 536px) {
   .hero-actions .button:not(#toggle-platforms) { padding-inline: 15px; gap: 8px }
-  .hero-actions .github { width: 48px; gap: 0 }
+  .hero-actions .github { width: 46px; gap: 0 }
   .github span { display: none }
   .hero-actions .github[title] { padding-inline: 0 }
   .hero-actions #toggle-platforms { min-width: 44px }
-  .hero-actions .github .os-icon { width: 20px; height: 20px }
+  .hero-actions .github .os-icon { width: 18px; height: 18px }
   .github .icon { display: none }
   #platforms { min-width: min(306px,100vw - 34px); left: calc(50% + 28px); translate: -50% 0 }
   .tabs { width: 100%; padding-inline: 4px }
@@ -561,7 +631,11 @@ dialog::backdrop { background: #060607bd; backdrop-filter: blur(6px); animation:
   .tabs button { font-size: 11px; letter-spacing: -.025em }
 }
 @media (max-width: 369px) {
-  .brand { font-size: 21px; gap: 4px }
+  .brand, .navbar .brand { font-size: 19px; gap: 4px }
+  .navbar .brand img:first-child { width: 22px; height: 22px }
+  .navbar, #header.pinned .navbar { width: calc(100% - 14px); padding-inline: 13px 5px }
+  .utilities .icon-button { min-width: 34px }
+  .navbar .nav-download { padding-inline: 10px }
   .nav-download .icon { display: none }
   .utilities { gap: 2px }
   .hero-actions .button:not(#toggle-platforms) { padding-inline: 12px }
@@ -634,17 +708,17 @@ h2 em { background:var(--gradient); font-style:normal; color:var(--accent); back
 .title-caret { display:inline-block; width:.058em; height:.88em; border-radius:2px; margin:0 0 -.076em .085em; background:#ff7f55; box-shadow:0 0 27px #ff774069 }
 .studio-button, .peek-link {
   display:inline-flex; align-items:center; justify-content:center; gap:10px;
-  color:#fafafa; font-weight:570; font-size:15px; letter-spacing:-.02em;
-  border:1px solid #ffffff16; border-radius:12px; min-height:46px; padding:0 18px;
-  background:linear-gradient(180deg,#272729,#1c1c1f);
-  box-shadow:inset 0 1px #ffffff08, 0 3px 4px #0005;
+  color:#f1f1f3; font-weight:470; font-size:14px; letter-spacing:-.012em;
+  border:1px solid #ffffff1f; border-radius:99px; min-height:42px; padding:0 17px;
+  background:#1b1b1e;
+  box-shadow:0 2px 6px #0002;
   white-space:nowrap; position:relative;
 }
-.studio-button:hover,.peek-link:hover { transform:translateY(-2px); background:linear-gradient(180deg,#323235,#232326); border-color:#ffffff30; box-shadow:inset 0 1px #ffffff08,0 6px 16px #0006 }
+.studio-button:hover,.peek-link:hover { transform:translateY(-1px); background:#252529; border-color:#ffffff30; box-shadow:inset 0 1px #ffffff08,0 6px 16px #0006 }
 .studio-button:active,.peek-link:active { transform:translateY(0) scale(.978) }
 .studio-button .icon,.quiet-link .icon { width:17px; height:17px; transition:transform .32s var(--ease) }
 .studio-button:hover .icon { transform:translate(2px,-2px) }
-#try-typing .icon { color:#ff9168 }
+#try-typing .icon { color:#c3c3c8 }
 #try-typing:hover .icon { transform:translateX(4px) }
 .bench {
   position:relative; isolation:isolate; display:grid;
@@ -734,7 +808,7 @@ h2 em { background:var(--gradient); font-style:normal; color:var(--accent); back
 .theme-options button {
    display:flex; flex-direction:column; align-items:center; justify-content:center;
    width:clamp(94px,8.7vw,118px); gap:9px; font-size:13px;
-   font-weight:492; padding:13px 6px 10px; white-space:nowrap; letter-spacing:-.02em;
+   font-weight:440; padding:11px 6px 10px; white-space:nowrap; letter-spacing:-.01em;
    border-radius:12px; color:#afafb5; position:relative;
 }
 .theme-options .icon { display:none }
@@ -886,9 +960,9 @@ h2 em { background:var(--gradient); font-style:normal; color:var(--accent); back
 .build-info a:hover .icon { color:var(--accent) }
 .download-head p { max-width:550px; text-wrap:balance }
 .download-actions { margin-top:27px; display:flex; flex-wrap:wrap; justify-content:center; gap:12px }
-.download-actions .studio-button { min-height:50px; border-radius:13px; padding:0 19px; font-size:16px }
-.download-actions .source-main { color:#281308; background:linear-gradient(176deg,#ff996a,#ff6a3b); border-color:#ff9a74; box-shadow:inset 0 1px #ffc69e80,0 10px 29px -10px #ff602646 }
-.download-actions .source-main:hover { background:linear-gradient(176deg,#ffab7c,#ff7949) }
+.download-actions .studio-button { min-height:46px; padding:0 19px; font-size:15px }
+.download-actions .source-main { background:#f6f5f4; color:#161616; border-color:transparent; font-weight:535 }
+.download-actions .source-main:hover { background:white }
 .download-actions .source-main .icon,.download-actions .studio-button .os-icon { width:19px; height:19px }
 .source-info { margin:24px auto 0; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:17px }
 .source-info a { color:#bab7b7; font-size:14px; display:flex; gap:6px; align-items:center }

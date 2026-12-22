@@ -115,28 +115,84 @@
     expand(toggle, true);
     entries[moveIndex(event, at < 0 && event.key === 'ArrowUp' ? 0 : at, entries.length)].focus();
   });
+  // One highlight follows the pointer, keyboard focus or the current section.
+  // Read offsets only when the target or its metrics change.
   const links = all('#navigation a[href^="#"]');
   const sections = links.map(a => document.querySelector(a.hash));
+  const compact = matchMedia('(max-width: 840px)');
   let lastSection = -1;
-  function pinHeader() {
-    const y = innerHeight * .42;
-    let index = sections.findIndex(section => {
-      const rect = section.getBoundingClientRect();
-      return rect.top <= y && rect.bottom >= y;
-    });
-    if (location.hash === '#agents' && sections[index]?.id === 'extensions') {
-      const row = get('agents').getBoundingClientRect();
-      if (row.top <= y && row.bottom >= y) index = sections.indexOf(get('agents'));
+  let pointed;
+  let queued = 0;
+  let contracted = false;
+  function indicate() {
+    const focused = navigation.querySelector('a:focus-visible');
+    const target = pointed || focused || links[lastSection];
+    if (!target || compact.matches) {
+      navigation.classList.remove('tracking');
+      return;
     }
-    header.classList.toggle('pinned', window.scrollY > 10);
+    const x = target.offsetLeft;
+    const w = target.offsetWidth;
+    navigation.style.setProperty('--nav-x', x + 'px');
+    navigation.style.setProperty('--nav-w', w + 'px');
+    navigation.classList.add('tracking');
+  }
+  navigation.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    pointed = event.target.closest('a');
+    indicate();
+  });
+  navigation.addEventListener('pointerleave', () => { pointed = undefined; indicate(); });
+  navigation.addEventListener('focusin', indicate);
+  navigation.addEventListener('focusout', () => requestAnimationFrame(indicate));
+  navigation.addEventListener('keydown', event => {
+    if (!event.target.matches('a') || event.metaKey || event.ctrlKey || event.altKey) return;
+    const items = Array.from(navigation.querySelectorAll('a'));
+    const at = items.indexOf(event.target);
+    const vertical = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+    if (!compact.matches && vertical) return;
+    const next = vertical ? (at + (event.key === 'ArrowDown' ? 2 : -2) + items.length) % items.length :
+      moveIndex(event, at, items.length);
+    if (next === null) return;
+    event.preventDefault();
+    pointed = undefined;
+    items[next].focus({preventScroll:true});
+  });
+  compact.addEventListener('change', () => {
+    pointed = undefined;
+    expand(menu, false);
+    indicate();
+  });
+  if ('ResizeObserver' in window) {
+    const monitor = new ResizeObserver(indicate);
+    monitor.observe(navigation);
+    for (const link of navigation.querySelectorAll('a')) monitor.observe(link);
+  }
+  function pinHeader() {
+    queued = 0;
+    const y = innerHeight * .42;
+    let index = -1;
+    for (let i=0; i<sections.length; i++) {
+      const rect = sections[i].getBoundingClientRect();
+      if (rect.top <= y && rect.bottom >= y) {
+        if (index < 0 || location.hash === links[i].hash) index = i;
+      }
+    }
+    const small = scrollY > (contracted ? 18 : 54);
+    if (contracted !== small) {
+      contracted = small;
+      header.classList.toggle('pinned', small);
+    }
     if (lastSection === index) return;
     links[lastSection]?.removeAttribute('aria-current');
     links[index]?.setAttribute('aria-current', 'location');
     lastSection = index;
+    indicate();
   }
-  window.addEventListener('scroll', pinHeader, { passive: true });
-  window.addEventListener('resize', pinHeader);
-  window.addEventListener('hashchange',pinHeader);
+  function scheduleHeader() { if (!queued) queued = requestAnimationFrame(pinHeader); }
+  window.addEventListener('scroll', scheduleHeader, { passive: true });
+  window.addEventListener('resize', scheduleHeader);
+  window.addEventListener('hashchange', scheduleHeader);
   updatePlatform();
   pinHeader();
 
