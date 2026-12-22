@@ -27,6 +27,14 @@ The included [Aurora](examples/aurora) sample was opened in the native editor an
 
 The comparisons target familiar geometry and interactions. The renderers have different glyph rasterizers and accessibility implementations. High-refresh settings control the animation scheduler. Timing on one CPU does not measure display refresh, end-to-end keyboard latency or the GPU on another device.
 
+## Release 0.4.0
+
+See the [platform-specific build logs](https://github.com/huntiezz/oxide/actions/runs/51044603529) for the frozen release source. The Windows hosted runner tests the installed application without opening the GUI. A separate local Windows run opens the native editor and exercises typing. Linux and macOS runners exercise the desktop in the installer tests.
+
+The isolated Windows release check ran 432 Rust tests, then 19 additional tests against the packaged runtime. The Node suite passed 100 tests and skipped the optional language client fixture in that environment. Additional integration runs use external language clients, extensions and live tools. The secure storage tests use disposable test stores. No personal vault credentials are required.
+
+Windows executables are unsigned. The macOS application has an ad hoc signature and no Apple notarization. The separate macOS Workbench application is excluded from the downloadable packages because its hosted desktop checks did not complete.
+
 ## Interpreting results
 
 The tests use disposable files, local protocol peers and a small set of real tools. They cannot establish compatibility with every VS Code extension, user configuration, language server, OS font, display scale or hardware driver. Consult [PORT.md](PORT.md) for the division between the native editor and the optional desktop.

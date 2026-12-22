@@ -113,6 +113,12 @@ node --test tests/extension-host.cjs
 
 The minimal binary can use system tools. On Windows run `.\build.ps1`. On Linux or macOS run `bash build.sh`. To bundle the pinned runtime and exercise its integration tests, follow the [native release workflow](.github/workflows/build.yml). The [verification guide](VERIFICATION.md) describes the covered cases and the remaining limits.
 
+## Update the changelog
+
+Edit [docs/changelog.mdx](https://github.com/huntiezz/oxide/edit/main/docs/changelog.mdx). The desktop editor embeds the first paragraph of the newest update at build time. The website and Mintlify display the full guide.
+
+In a Python environment with `mistune==3.4.0`, run `python release/render_docs.py` from the repository root to regenerate the static pages and their search index. Review the changes in `site/` before deploying. Publish the contents of `docs/` separately to Mintlify.
+
 ## Source and credits
 
 The source is available under the [MIT license](LICENSE.txt). See [third-party notices](THIRD-PARTY-NOTICES.txt), [theme credits](assets/themes/NOTICE.md), the [implementation map](PORT.md), and the [research behind the editing workflows](RESEARCH.md). The [website](site) is static HTML, CSS, JavaScript and SVG, with screenshots from Oxide’s real renderer.
