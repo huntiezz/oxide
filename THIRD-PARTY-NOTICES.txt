@@ -1423,11 +1423,35 @@ winapi-util v0.1.11    Unlicense OR MIT    texts 7, 160, 9
     Andrew Gallant <jamslam@gmail.com>
     https://crates.io/crates/winapi-util/0.1.11
 
+windows v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows/0.101.0
+
+windows-collections v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-collections/0.101.0
+
+windows-core v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-core/0.101.0
+
+windows-future v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-future/0.101.0
+
 windows-link v0.101.0    MIT OR Apache-2.0    texts 220, 221
     https://crates.io/crates/windows-link/0.101.0
 
 windows-link v0.2.1    MIT OR Apache-2.0    texts 220, 221
     https://crates.io/crates/windows-link/0.2.1
+
+windows-numerics v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-numerics/0.101.0
+
+windows-reference v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-reference/0.101.0
+
+windows-result v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-result/0.101.0
+
+windows-strings v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-strings/0.101.0
 
 windows-sys v0.101.0    MIT OR Apache-2.0    texts 220, 221
     https://crates.io/crates/windows-sys/0.101.0
@@ -1446,6 +1470,9 @@ windows-sys v0.61.2    MIT OR Apache-2.0    texts 220, 221
 windows-targets v0.52.6    MIT OR Apache-2.0    texts 220, 221
     Microsoft
     https://crates.io/crates/windows-targets/0.52.6
+
+windows-time v0.101.0    MIT OR Apache-2.0    texts 220, 221
+    https://crates.io/crates/windows-time/0.101.0
 
 windows_x86_64_msvc v0.52.6    MIT OR Apache-2.0    texts 220, 221
     Microsoft

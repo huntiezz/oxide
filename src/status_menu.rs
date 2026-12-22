@@ -11,40 +11,78 @@ impl App {
         clear_focus(ctx);
         self.provider.indent_mode=None;
         self.suggest=Default::default();
-        self.palette=Some(PaletteState{mode:action,query:String::new(),index:0,focus:true,navigation:Default::default()});
+        self.palette=Some(PaletteState{mode:action,query:String::new(),index:0,focus:true,navigation:Default::default(),status:Page::Select});
     }
 }
 
 use document::Encoding;
 
-// Extension, VS Code language identifier and display name. Mapping the
-// extension also selects the matching syntax, snippets and language service.
-const LANGUAGES:&[(&str,&str,&str)]=&[
-    ("bat","bat","Batch"),("c","c","C"),("cpp","cpp","C++"),("cs","csharp","C#"),
-    ("css","css","CSS"),("csv","csv","CSV"),("dart","dart","Dart"),("diff","diff","Diff"),
-    ("dockerfile","dockerfile","Docker"),("go","go","Go"),("graphql","graphql","GraphQL"),
-    ("hbs","handlebars","Handlebars"),("html","html","HTML"),("ini","ini","Ini"),("java","java","Java"),
-    ("js","javascript","JavaScript"),("jsx","javascriptreact","JavaScript React"),
-    ("json","json","JSON"),("jsonc","jsonc","JSON with Comments"),("kt","kotlin","Kotlin"),
-    ("less","less","Less"),("lua","lua","Lua"),("luau","luau","Luau"),("md","markdown","Markdown"),
-    ("php","php","PHP"),("txt","plaintext","Plain Text"),("ps1","powershell","PowerShell"),
-    ("py","python","Python"),("r","r","R"),("rb","ruby","Ruby"),("rs","rust","Rust"),
-    ("scss","scss","SCSS"),("sh","shellscript","Shell Script"),("sql","sql","SQL"),
-    ("svelte","svelte","Svelte"),("swift","swift","Swift"),("toml","toml","TOML"),
-    ("ts","typescript","TypeScript"),("tsx","typescriptreact","TypeScript React"),
-    ("vue","vue","Vue"),("xml","xml","XML"),("yaml","yaml","YAML"),("zig","zig","Zig"),
-];
+#[derive(Default)]
+pub(crate) enum Page {
+    #[default] Select,
+    Association(String),
+    Options(String),
+    TabSize(String),
+}
+impl Page{
+    pub(crate) fn hint(&self)->String{
+        match self {
+            Self::Select=>"Select Language Mode".into(),
+            Self::Association(pattern)=>format!("Select Language Mode to Associate with '{pattern}'"),
+            Self::Options(id)=>format!("{} · Language Settings",languages::by_id(id).map_or(id.as_str(),|m|m.label())),
+            Self::TabSize(id)=>format!("Select Tab Size for {}",languages::by_id(id).map_or(id.as_str(),|m|m.label())),
+        }
+    }
+}
 
-impl App{
+pub(super) enum Rule{
+    Reset,Size(usize),Spaces(bool),Suggestions(bool),Minimap(bool),Sticky(bool),Lines(bool),
+}
+
+impl App {
+    fn status_page(&mut self,ctx:&Context,page:Page){
+        self.pick_status(ctx,Action::ChangeLanguage);
+        if let Some(pal)=&mut self.palette{pal.status=page;}
+    }
+
+    pub(super) fn apply_language_preferences(&mut self){
+        for ix in 0..self.docs.len(){
+            let d=&mut self.docs[ix];
+            if d.path.is_some() && !self.prefs.languages.associations.is_empty() {
+                self.set_document_language(ix,"");
+            }else{
+                self.prefs.languages.apply_indentation(d);
+            }
+        }
+        self.suggest=Default::default();
+    }
+
+    fn set_rule(&mut self,id:String,rule:Rule){
+        let settings=self.prefs.languages.overrides.entry(id.clone()).or_default();
+        match rule{
+            Rule::Reset=>{self.prefs.languages.overrides.remove(&id);}
+            Rule::Size(n)=>settings.tab_size=Some(n),
+            Rule::Spaces(on)=>settings.insert_spaces=Some(on),
+            Rule::Suggestions(on)=>settings.quick_suggestions=Some(on),
+            Rule::Minimap(on)=>settings.minimap=Some(on),
+            Rule::Sticky(on)=>settings.sticky_scroll=Some(on),
+            Rule::Lines(on)=>settings.line_numbers=Some(on),
+        }
+        for d in &mut self.docs{
+            if self.extensions.language(d)!=id{continue;}
+            if matches!(rule,Rule::Reset){
+                let b=&mut d.b;
+                let sample=b.rope.slice(..b.len().min(1024*1024)).to_string();
+                (b.spaces,b.tab_size)=buffer::guess_indentation(&sample,true,4);
+            }
+            self.prefs.languages.apply_indentation(d);
+        }
+        self.suggest=Default::default();
+    }
+
     pub(crate) fn set_document_language(&mut self,ix:usize,language_id:&str){
         let Some(doc)=self.docs.get_mut(ix) else{return;};
-        let reset=language_id.is_empty();
-        let ext=if reset{document::extension(&doc.title)}else{
-            LANGUAGES.iter().find(|(_,id,_)|*id==language_id)
-                .map_or_else(String::new,|(ext,_,_)|ext.to_string())
-        };
-        doc.language_id=(!reset).then(||language_id.to_string());
-        doc.ext=ext;
+        self.prefs.languages.configure(doc,language_id);
         doc.syntax=Default::default();
         doc.navigation=Default::default();
         if let Some(path)=&doc.path{
@@ -66,6 +104,10 @@ impl App{
 
 
 pub(super) enum Setting {
+    Page(Page),
+    Rule(String,Rule),
+    Associate(String,String),
+    Marketplace(String),
     Language(String),
     Eol(bool),
     Codec(Encoding,bool),
@@ -76,13 +118,17 @@ pub(super) enum Setting {
     Trim,
 }
 impl Setting{
-    pub(super) fn file(&self)->Option<String>{
-        if let Self::Language(id)=self{
-            LANGUAGES.iter().find(|(_,s,_)|s==id).map(|(ext,_,_)|format!("example.{ext}"))
-        }else{None}
+    pub(super) fn is_mode(&self)->bool{
+        matches!(self,Self::Language(id)|Self::Associate(_,id) if !id.is_empty())
+    }
+    pub(super) fn language_id(&self)->Option<&str>{
+        match self {
+            Self::Language(id)|Self::Associate(_,id) if !id.is_empty()=>Some(id),
+            _=>None,
+        }
     }
 }
-pub(super) fn choices(app:&App,mode:Action,q:&str)->Vec<(String,String,Setting)>{
+pub(super) fn choices(app:&App,mode:Action,q:&str,page:&Page)->Vec<(String,String,Setting)>{
     let doc=app.doc();
     let b=&doc.b;
     let mut list=Vec::new();
@@ -94,20 +140,79 @@ pub(super) fn choices(app:&App,mode:Action,q:&str)->Vec<(String,String,Setting)>
     match mode{
         Action::ChangeLanguage=>{
             let selected=app.extensions.language(doc);
-            let name=if doc.path.is_some() {"Auto Detect by File Name"}else{"Reset Language Mode"};
-            put(name,&doc.title,false,Setting::Language(String::new()));
-            let mut ids=HashSet::new();
-            for (_,id,label) in LANGUAGES{
-                put(label,id,selected==*id,Setting::Language(id.to_string()));
-                ids.insert(*id);
-            }
-            for package in app.extensions.packages.iter().filter(|p|p.enabled){
-                for id in &package.languages{
-                    if ids.insert(id) && !id.is_empty() && id.len()<=128{
-                        put(id,&package.name,selected==*id,Setting::Language(id.to_owned()));
+            let mode=languages::by_id(&selected);
+            let label=mode.map_or(selected.as_str(),|m|m.label());
+            match page{
+                Page::Options(id)=>{
+                    let rules=app.prefs.languages.overrides.get(id);
+                    let opts=[
+                        ("Insert Spaces",rules.and_then(|m|m.insert_spaces).unwrap_or(b.spaces),Rule::Spaces as fn(bool)->Rule),
+                        ("Quick Suggestions",rules.and_then(|m|m.quick_suggestions).unwrap_or(app.prefs.suggest),Rule::Suggestions),
+                        ("Minimap",rules.and_then(|m|m.minimap).unwrap_or(app.prefs.minimap),Rule::Minimap),
+                        ("Sticky Scroll",rules.and_then(|m|m.sticky_scroll).unwrap_or(app.prefs.sticky_scroll),Rule::Sticky),
+                        ("Line Numbers",rules.and_then(|m|m.line_numbers).unwrap_or(app.prefs.numbers),Rule::Lines),
+                    ];
+                    put("Tab Size",&b.tab_size.to_string(),false,Setting::Page(Page::TabSize(id.clone())));
+                    for (title,on,change) in opts{
+                        put(title,if on{"On"}else{"Off"},false,Setting::Rule(id.clone(),change(!on)));
+                    }
+                    if rules.is_some(){put("Reset Language Settings","",false,Setting::Rule(id.clone(),Rule::Reset));}
+                    return list;
+                }
+                Page::TabSize(id)=>{
+                    for n in 1..=16{
+                        put(&n.to_string(),"",n==b.tab_size,Setting::Rule(id.clone(),Rule::Size(n)));
+                    }
+                    return list;
+                }
+                Page::Select=>{
+                    put("Auto Detect","",false,Setting::Language(String::new()));
+                    if let Some(pattern)=languages::pattern_for(doc) {
+                        let suffix=pattern.trim_start_matches('*');
+                        put(&format!("Configure File Association for '{suffix}'..."),"",false,
+                            Setting::Page(Page::Association(pattern.clone())));
+                        if q.is_empty() || q.to_ascii_lowercase().starts_with("config") || q.to_ascii_lowercase().contains("settings"){
+                            put(&format!("Configure '{label}' language based settings..."),"",false,
+                                Setting::Page(Page::Options(selected.clone())));
+                        }
+                        let search=if mode.is_some(){label.to_owned()}else{suffix.trim_start_matches('.').to_owned()};
+                        put(&format!("Search Marketplace Extensions for '{suffix}'..."),"",false,Setting::Marketplace(search));
+                    }else{
+                        put(&format!("Configure '{label}' language based settings..."),"",false,
+                            Setting::Page(Page::Options(selected.clone())));
+                    }
+                }
+                Page::Association(pattern)=>{
+                    if let Some(id)=app.prefs.languages.associations.get(pattern){
+                        put("Remove File Association",id,false,Setting::Associate(pattern.clone(),String::new()));
                     }
                 }
             }
+            let mut ids=HashSet::new();
+            let mut modes=Vec::new();
+            let query=q.to_lowercase();
+            let mut push=|id:&str,name:&str,aliases:&[String]|{
+                if id.is_empty() || id.len()>128 || !ids.insert(id.to_owned()){return;}
+                let score=if q.is_empty(){0}else if id.eq_ignore_ascii_case(q) || name.eq_ignore_ascii_case(q){i32::MAX}
+                    else if let Some(s)=std::iter::once(id).chain(std::iter::once(name)).chain(aliases.iter().map(String::as_str))
+                        .filter_map(|s|project::fuzzy_score(&query,s)).max(){s}
+                    else{return;};
+                let active=if let Page::Association(pattern)=page{
+                    app.prefs.languages.associations.get(pattern).is_some_and(|p|p==id)
+                }else{selected==id};
+                let suffix=if active{" · Current"}else{""};
+                let value=if let Page::Association(pattern)=page{Setting::Associate(pattern.clone(),id.into())}else{Setting::Language(id.into())};
+                modes.push((std::cmp::Reverse(score),name.to_lowercase(),name.to_owned(),format!("({id}){suffix}"),value));
+            };
+            for mode in languages::all(){push(&mode.id,mode.label(),&mode.aliases);}
+            for package in app.extensions.packages.iter().filter(|p|p.enabled){
+                for id in &package.languages{push(id,id,&[]);}
+            }
+            modes.sort_by(|a,b|a.0.cmp(&b.0).then_with(||a.1.cmp(&b.1)));
+            if modes.first().is_some_and(|m|m.0.0==i32::MAX){
+                list.insert(0,{let (_,_,label,detail,value)=modes.remove(0);(label,detail,value)});
+            }
+            list.extend(modes.into_iter().map(|(_,_,label,detail,value)|(label,detail,value)));
         },
         Action::ChangeEncoding=>{
             for (mode,bom) in [(Encoding::Utf8,false),(Encoding::Utf8,true),(Encoding::Utf16Le,true),(Encoding::Utf16Be,true)]{
@@ -185,6 +290,26 @@ impl App{
         }
         match value{
             Setting::Language(id)=>self.set_document_language(ix,&id),
+            Setting::Page(page)=>self.status_page(ctx,page),
+            Setting::Marketplace(term)=>{
+                self.side(Side::Extensions);
+                self.extensions.query=term;
+                self.extensions.focus=true;
+                self.extensions.search_market(ctx,false);
+            }
+            Setting::Associate(pattern,id)=>{
+                if id.is_empty(){self.prefs.languages.associations.remove(&pattern);}
+                else{self.prefs.languages.associations.insert(pattern.clone(),id);}
+                for n in 0..self.docs.len(){
+                    if languages::pattern_for(&self.docs[n]).is_some_and(|p|p.eq_ignore_ascii_case(&pattern)){
+                        self.set_document_language(n,"");
+                    }
+                }
+            }
+            Setting::Rule(id,rule)=>{
+                self.set_rule(id.clone(),rule);
+                self.status_page(ctx,Page::Options(id));
+            }
             Setting::Codec(encoding,bom)=>{
                 let doc=&mut self.docs[ix];
                 doc.encoding=encoding;doc.b.bom=bom;

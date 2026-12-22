@@ -119,7 +119,9 @@ impl Client {
     dispatch!(sync(path: &Path, language: &str, text: &str));
     dispatch!(close(path: &Path));
     dispatch!(complete(path: &Path, line: usize, column: usize, revision: u64));
+    dispatch!(resolve(path: &Path, request: lsp::completion::Resolver));
     dispatch!(semantic(path: &Path, request: crate::semantic::Request));
+    dispatch!(annotations(path: &Path, request: crate::annotations::Request));
     dispatch!(highlights(path: &Path, request: crate::document_highlights::Request));
     dispatch!(signature(path: &Path, line: usize, column: usize, ticket: u64));
     dispatch!(hover(path: &Path, line: usize, column: usize));
@@ -352,7 +354,7 @@ impl App {
                             .is_some()
             })
     }
-    fn language_root(&self) -> &Path {
+    pub(crate) fn language_root(&self) -> &Path {
         // Multi-root scopes are chosen lexically only after trusted_file
         // validates the canonical path on activation.
         if self.project.folders().len() > 1

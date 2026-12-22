@@ -21,12 +21,14 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Changes", "Dark 2026"),
     ("Aurora-IntelliSense", "Dark 2026"),
     ("Aurora-Terminal", "Dark 2026"),
+    ("Aurora-Testing", "Dark 2026"),
     ("Aurora-Signature", "Dark 2026"),
     ("Aurora-Hover", "Dark 2026"),
     ("Aurora-Rename", "Dark 2026"),
     ("Aurora-References", "Dark 2026"),
     ("Aurora-QuickFix", "Dark 2026"),
     ("Aurora-Symbols", "Dark 2026"),
+    ("Aurora-InlayHints", "Dark 2026"),
     ("Aurora-Marketplace", "Dark 2026"),
     ("Aurora-ExtensionDetails", "Dark 2026"),
     ("Aurora-ExtensionFeatures", "Dark 2026"),
@@ -39,6 +41,7 @@ const SCENES: &[(&str, &str)] = &[
     ("Aurora-Ports","Dark 2026"),
     ("Aurora-Output","Dark 2026"),
     ("Aurora-Notes", "Dark 2026"),
+    ("Aurora-Notebook", "Dark 2026"),
 ];
 
 struct Suite {
@@ -57,6 +60,7 @@ impl Suite {
         app.sidebar = true;
         app.terminal_open=false;
         app.terminal=Default::default();
+        app.testing=Default::default();
         app.panel=Default::default();
         app.right_bar=false;app.agents=Default::default();
         app.extensions=Default::default();
@@ -68,6 +72,8 @@ impl Suite {
         app.provider = Default::default();
         app.language.dismiss_hints();
         app.language.hover = None;
+        app.prefs.annotations=Default::default();
+        app.doc_mut().view.annotations=Default::default();
         app.themes = Default::default();
         if app.doc().dirty() {
             let path=app.doc().path.clone().unwrap();
@@ -101,9 +107,16 @@ impl Suite {
                 b.replace_range(a,z,"    const progress = 1 - (1 - tClamped) ** 3;\n");
                 app.action(ctx, Action::Review);
             }
+            "Aurora-Testing" => app.prepare_testing_capture(ctx),
+            "Aurora-Notebook" => app.prepare_notebook_capture(ctx),
             "Aurora-Terminal" => {
                 app.terminal.prepare_capture(ctx,&app.project.root);
                 app.action(ctx,Action::Terminal);
+            }
+            "Aurora-InlayHints" => {
+                app.start_tools(ctx);
+                app.action(ctx, Action::ToggleTypeHints);
+                app.action(ctx, Action::ToggleReferenceLenses);
             }
             "Aurora-IntelliSense" => {
                 let b=&mut app.doc_mut().b;
@@ -172,7 +185,7 @@ impl eframe::App for Suite {
             let names=std::env::var("OXIDE_VISUAL_SCENES").ok();
             let live=std::env::var_os("OXIDE_VISUAL_LIVE").is_some();
             while SCENES.get(self.index).is_some_and(|s|{
-                let needs_live=matches!(s.0,"Aurora-Terminal" | "Aurora-IntelliSense" |
+                let needs_live=matches!(s.0,"Aurora-InlayHints" | "Aurora-Testing" | "Aurora-Notebook" | "Aurora-Terminal" | "Aurora-IntelliSense" |
                     "Aurora-Signature" | "Aurora-Hover" | "Aurora-Rename" | "Aurora-References" |
                     "Aurora-QuickFix" | "Aurora-Symbols" | "Aurora-Marketplace" | "Aurora-ExtensionDetails" |
                     "Aurora-ExtensionFeatures" | "Aurora-Agents" | "Aurora-MCP" | "Aurora-Skills");
@@ -206,7 +219,14 @@ impl eframe::App for Suite {
                 "Aurora-Rename" | "Aurora-QuickFix" => self.frames>20 && self.app.provider.modal(),
                 "Aurora-Symbols"=>self.frames>20 && self.app.palette.is_some() && self.started.elapsed()>Duration::from_secs(2),
 
+                "Aurora-Testing"=>self.app.testing_capture_ready() && self.frames>20,
+                "Aurora-Notebook"=>self.app.notebook_capture_ready() && self.frames>20,
                 "Aurora-Terminal"=>self.app.terminal.capture_ready() && self.frames>20,
+                "Aurora-InlayHints"=>{
+                    let doc=self.app.doc();
+                    let layers=doc.view.annotations.layers(doc.b.revision,false);
+                    layers.hints.is_some() && layers.lenses().iter().any(|l|l.title=="1 reference")
+                }
                 "Aurora-IntelliSense"=>self.app.suggest.items.iter().any(|c|c.label=="push")
                     && self.app.suggest.items.first().is_some_and(|c|c.detail.len()>10),
                 "Aurora-Marketplace"=>{
@@ -231,12 +251,12 @@ impl eframe::App for Suite {
             };
             // Avoid capturing a stale theme, the first gray frame of the
             // asynchronous syntax worker, or a mid-scroll reference peek.
-            let rendered=if matches!(scene.0,"Aurora-IntelliSense"|"Aurora-Signature"|"Aurora-Hover"|
-                "Aurora-References"|"Aurora-Rename"|"Aurora-QuickFix"|"Aurora-Terminal"){
+            let rendered=if matches!(scene.0,"Aurora-InlayHints"|"Aurora-IntelliSense"|"Aurora-Signature"|"Aurora-Hover"|
+                "Aurora-References"|"Aurora-Rename"|"Aurora-QuickFix"|"Aurora-Terminal"|"Aurora-Testing"){
                 let doc=self.app.doc();
                 let row=doc.b.row_col(doc.b.primary().head).0;
                 doc.view.settled() && doc.syntax.cached_line(row,doc.b.revision).is_some()
-                    && (scene.0=="Aurora-Terminal" || doc.syntax.semantic_ready(doc.b.revision))
+                    && (matches!(scene.0,"Aurora-Terminal"|"Aurora-Testing") || doc.syntax.semantic_ready(doc.b.revision))
             }else{true};
             if ready && rendered && self.frames >= 7 && self.started.elapsed()>=Duration::from_millis(if self.index==0 { 3500 } else { 580 })
                 && !self.pending && !self.app.project.indexing && !self.app.project.searching {

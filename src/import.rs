@@ -104,7 +104,7 @@ fn toggle(value: &Value) -> Option<bool> {
 }
 
 fn apply(obj: &Object, p: &mut Settings) -> usize {
-    let mut count = 0;
+    let mut count = p.languages.import(obj) + p.annotations.import(obj);
     if let Some(size) = obj
         .get("editor.fontSize")
         .and_then(Value::as_f64)
@@ -136,6 +136,18 @@ fn apply(obj: &Object, p: &mut Settings) -> usize {
         .get("editor.stickyScroll.enabled")
         .and_then(Value::as_bool)
         .or_else(|| obj.get("editor.stickyScroll")?.get("enabled")?.as_bool());
+    let occurrences=obj.get("editor.occurrencesHighlight").and_then(|v|match v.as_str() {
+        Some("off")=>Some(false),
+        Some("singleFile"|"multiFile")=>Some(true),
+        _=>v.as_bool(),
+    });
+    if occurrences.is_some() {
+        p.occurrences_multi_file=obj.get("editor.occurrencesHighlight").and_then(Value::as_str)==Some("multiFile");
+    }
+    if let Some(delay)=obj.get("editor.occurrencesHighlightDelay").and_then(Value::as_u64) {
+        p.occurrences_delay=delay.min(2000) as u16;
+        count+=1;
+    }
     let numbers = obj.get("editor.lineNumbers").and_then(toggle);
     if numbers.is_some() {
         p.relative = obj.get("editor.lineNumbers").and_then(Value::as_str) == Some("relative");
@@ -149,6 +161,8 @@ fn apply(obj: &Object, p: &mut Settings) -> usize {
         (&mut p.motion, motion),
         (&mut p.minimap, minimap),
         (&mut p.sticky_scroll, sticky),
+        (&mut p.occurrences_highlight,occurrences),
+        (&mut p.selection_highlight,obj.get("editor.selectionHighlight").and_then(Value::as_bool)),
         (&mut p.numbers, numbers),
         (&mut p.suggest, suggest),
         (&mut p.vim, vim),
@@ -186,7 +200,7 @@ pub(crate) fn language(ext: &str) -> &str {
         "ps1" => "powershell",
         "sh" | "bash" => "shellscript",
         "txt" | "" => "plaintext",
-        other => other,
+        other => crate::languages::by_extension(other).map_or(other,|mode|mode.id.as_str()),
     }
 }
 
@@ -332,6 +346,21 @@ mod tests {
         assert_eq!(p.color_theme, "Abyss");
         assert_eq!(p.preferred_dark_theme, "Default Dark");
         assert_eq!(p.preferred_light_theme, "Quiet Light");
+    }
+
+    #[test]
+    fn occurrence_and_selection_flags_are_independent() {
+        let mut p = Settings::default();
+        let data=jsonc::<Object>(r#"{"editor.occurrencesHighlight":"off","editor.occurrencesHighlightDelay":4000,"editor.selectionHighlight":true}"#).unwrap();
+        assert_eq!(apply(&data,&mut p),3);
+        assert!(!p.occurrences_highlight && p.selection_highlight);
+        assert_eq!(p.occurrences_delay,2000);
+        let data=jsonc::<Object>(r#"{"editor.occurrencesHighlight":"multiFile"}"#).unwrap();
+        assert_eq!(apply(&data,&mut p),1);
+        assert!(p.occurrences_highlight && p.occurrences_multi_file);
+        let data=jsonc::<Object>(r#"{"editor.occurrencesHighlight":"singleFile"}"#).unwrap();
+        assert_eq!(apply(&data,&mut p),1);
+        assert!(p.occurrences_highlight && !p.occurrences_multi_file);
     }
 
     #[test]

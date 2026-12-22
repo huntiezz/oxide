@@ -815,6 +815,7 @@ module.exports = function createTaskService(host, window, workspace, builtins) {
     return {
         tasks,
         tests: testing.api,
+        testControl: testing.receive,
         types: { Task, TaskGroup, ShellExecution, CustomExecution, ProcessExecution },
         enable,
         terminalClosed,

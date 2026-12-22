@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomInt } = require('node:crypto');
+const { randomInt,randomUUID } = require('node:crypto');
 const {
     Uri,
     Range,
@@ -223,21 +223,29 @@ function createProviders(host, documents) {
             return new Disposable(() => set.delete(entry));
         };
     }
-    let tokenRefresh;
-    function registerTokens(method) {
-        return (selector, provider, legend) => {
-            const registration = register(method)(selector, provider, legend);
-            if (!host.supports('semanticTokens')) return registration;
+    const refreshing = new Map(),
+        lensCommands = new Map();
+    function observe(method, feature, event, op) {
+        return (selector, provider, ...options) => {
+            const registration = register(method)(selector, provider, ...options);
+            if (!host.supports(feature)) return registration;
             const refresh = () => {
                 const doc = documents.editor?.document;
-                if (!doc || !match(selector, doc) || tokenRefresh) return;
-                tokenRefresh = setTimeout(() => {
-                    tokenRefresh = undefined;
+                if (!doc || !match(selector, doc)) return;
+                // Discard stale callbacks as soon as the provider announces a
+                // change. Coalesce repeated notifications per active document.
+                if (feature === 'codeLenses') lensCommands.clear();
+                const scheduled = refreshing.get(op);
+                if (scheduled?.doc === doc) return;
+                if (scheduled) clearTimeout(scheduled.timer);
+                const timer = setTimeout(() => {
+                    refreshing.delete(op);
                     if (doc === documents.editor?.document)
-                        send('refreshSemanticTokens', { ...identity(doc), language: doc.languageId });
+                        send(op, { ...identity(doc), language: doc.languageId });
                 }, 70).unref();
+                refreshing.set(op, { doc, timer });
             };
-            const changes = provider.onDidChangeSemanticTokens?.(refresh);
+            const changes = provider[event]?.(refresh);
             refresh();
             return new Disposable(() => {
                 changes?.dispose();
@@ -246,6 +254,8 @@ function createProviders(host, documents) {
             });
         };
     }
+    const registerTokens = method =>
+        observe(method, 'semanticTokens', 'onDidChangeSemanticTokens', 'refreshSemanticTokens');
 
     async function semanticTokens(doc, request, token) {
         const size = doc.getText().length;
@@ -344,7 +354,26 @@ function createProviders(host, documents) {
         createDiagnosticCollection: name => new Diagnostics(name),
         registerWorkspaceSymbolProvider: provider => register('provideWorkspaceSymbols')('*', provider),
         registerCompletionItemProvider: register('provideCompletionItems'),
-        registerInlineCompletionItemProvider: register('provideInlineCompletionItems'),
+        registerInlineCompletionItemProvider(selector,provider,metadata){
+            const registration=register('provideInlineCompletionItems')(selector,provider,metadata);
+            if(!inlineProposal(host.owner()))return registration;
+            let timer;
+            const event=provider.onDidChange?.(()=>{
+                const editor=documents.editor;
+                if(!editor || !match(selector,editor.document))return;
+                clearTimeout(timer);
+                timer=setTimeout(()=>{
+                    if(editor!==documents.editor)return;
+                    const doc=editor.document;
+                    send('requestInlineCompletions',{...identity(doc),language:doc.languageId,offset:doc.offsetAt(editor.selection.active),automatic:true});
+                },60).unref();
+            });
+            return new Disposable(()=>{
+                clearTimeout(timer);
+                event?.dispose();
+                registration.dispose();
+            });
+        },
         registerHoverProvider: register('provideHover'),
         registerSignatureHelpProvider: register('provideSignatureHelp'),
         registerDefinitionProvider: register('provideDefinition'),
@@ -353,18 +382,34 @@ function createProviders(host, documents) {
         registerImplementationProvider: register('provideImplementation'),
         registerReferenceProvider: register('provideReferences'),
         registerDocumentHighlightProvider: register('provideDocumentHighlights'),
+        registerMultiDocumentHighlightProvider(selector, provider) {
+            const proposals = host.registry.get(host.owner())?.packageJSON.enabledApiProposals;
+            if (!Array.isArray(proposals) || !proposals.includes('multiDocumentHighlightProvider'))
+                throw new Error('Declare the multiDocumentHighlightProvider proposal before registering.');
+            return register('provideMultiDocumentHighlights')(selector, provider);
+        },
         registerDocumentSymbolProvider: register('provideDocumentSymbols'),
         registerDocumentFormattingEditProvider: register('provideDocumentFormattingEdits'),
         registerDocumentRangeFormattingEditProvider: register('provideDocumentRangeFormattingEdits'),
         registerOnTypeFormattingEditProvider: register('provideOnTypeFormattingEdits'),
         registerRenameProvider: register('provideRenameEdits'),
         registerCodeActionsProvider: register('provideCodeActions'),
-        registerCodeLensProvider: register('provideCodeLenses'),
+        registerCodeLensProvider: observe(
+            'provideCodeLenses',
+            'codeLenses',
+            'onDidChangeCodeLenses',
+            'refreshCodeLenses'
+        ),
         registerColorProvider: register('provideDocumentColors'),
         registerDocumentLinkProvider: register('provideDocumentLinks'),
         registerFoldingRangeProvider: register('provideFoldingRanges'),
         registerSelectionRangeProvider: register('provideSelectionRanges'),
-        registerInlayHintsProvider: register('provideInlayHints'),
+        registerInlayHintsProvider: observe(
+            'provideInlayHints',
+            'inlayHints',
+            'onDidChangeInlayHints',
+            'refreshInlayHints'
+        ),
         registerInlineValuesProvider: register('provideInlineValues'),
         registerEvaluatableExpressionProvider: register('provideEvaluatableExpression'),
         registerLinkedEditingRangeProvider: register('provideLinkedEditingRanges'),
@@ -699,27 +744,97 @@ function createProviders(host, documents) {
         }
         return item;
     }
+    function inlineProposal(owner){
+        const flags=host.registry.get(owner)?.packageJSON.enabledApiProposals;
+        return host.supports('inlineFeedback') && Array.isArray(flags) && flags.includes('inlineCompletionsAdditions');
+    }
+    function callback(record,method,...args){
+        if(!record?.notify)return;
+        try {
+            const result=record.provider[method]?.(...args);
+            if(result?.then)Promise.resolve(result).catch(error=>failure(error,method));
+        }catch(error){failure(error,method);}
+    }
+    function retireInline(batch,primary,kind=2){
+        const lists=new Map();
+        for(const [key,r] of acceptances){
+            if(!r.inline || (batch && r.batch!==batch))continue;
+            acceptances.delete(key);
+            if(!r.notify)continue;
+            const reason=primary===r?kind:2;
+            if(reason===1)callback(r,'handleDidRejectCompletionItem',r.item);
+            callback(r,'handleEndOfLifetime',r.item,reason===2?{kind:2,userTypingDisagreed:false}:{kind:reason});
+            if(r.list)lists.set(r.list,r);
+        }
+        for(const [list,r] of lists) callback(r,'handleListEndOfLifetime',list,{kind:0});
+    }
+    function inlineFeedback(req){
+        const r=acceptances.get(req.key);
+        if(!r?.inline || r.doc!==documents.editor?.document || r.expires<Date.now())return;
+        if(req.op==='inlineRejected'){
+            retireInline(r.batch,r,1);return;
+        }
+        if(!r.notify)return;
+        if(req.op==='inlineShown' && !r.shown){
+            r.shown=true;
+            callback(r,'handleDidShowCompletionItem',r.item,r.text);
+        }
+        if(req.op==='inlinePartial' && Number.isSafeInteger(req.acceptedLength) && req.acceptedLength>(r.accepted || 0) && req.acceptedLength<=r.text.length) {
+            const acceptedLength=r.accepted=req.acceptedLength;
+            const kind=[1,2,3].includes(req.kind)?req.kind:0;
+            // Code OSS delivers the deprecated numeric overload first, then
+            // the current structured event, to the same registered handler.
+            callback(r,'handleDidPartiallyAcceptCompletionItem',r.item,acceptedLength);
+            callback(r,'handleDidPartiallyAcceptCompletionItem',r.item,{acceptedLength,kind});
+        }
+    }
     async function completionAccepted(key) {
         const record = acceptances.get(key);
         if (!record) return;
-        for (const [k, v] of acceptances) if (v.batch === record.batch) acceptances.delete(k);
-        if (record.expires < Date.now() || record.doc !== documents.editor?.document) return;
+        const valid = record.expires>=Date.now() && record.doc === documents.editor?.document;
+        if(record.inline)retireInline(record.batch,record,valid?0:2);
+        else for (const [k, v] of acceptances) if (v.batch === record.batch) acceptances.delete(k);
         const { command, owner } = record;
+        if (!valid || !command?.command) return;
         await host.runAs(owner, () => host.invoke(command.command, ...(command.arguments || [])));
     }
+    function subsequence(value, prefix) {
+        let next = 0;
+        for (const letter of prefix) {
+            const at = value.indexOf(letter, next);
+            if (at < 0) return false;
+            next = at + letter.length;
+        }
+        return true;
+    }
     async function completionItems(list, doc, offset, prefix, token) {
-        const candidates = [];
+        const starts = [],
+            initials = [],
+            contains = [],
+            fuzzy = [];
         for (const item of list) {
             const label = typeof item.label === 'string' ? item.label : item.label?.label;
-            if (
-                !prefix ||
-                String(item.filterText || label)
-                    .toLowerCase()
-                    .includes(prefix)
-            )
-                candidates.push(item);
-            if (candidates.length >= 100) break;
+            if (!label) continue;
+            const value = String(item.filterText || label).slice(0, 512);
+            const lower = value.toLowerCase();
+            if (!prefix || lower.startsWith(prefix)) {
+                starts.push(item);
+                if (starts.length === 100) break;
+                continue;
+            }
+            if (starts.length + initials.length >= 100 || !subsequence(lower, prefix)) continue;
+            // Preserve word-boundary matches (gcp -> getComputedProperty)
+            // when a large provider emits hundreds of weak matches first.
+            const caps = value
+                .match(/(?:^|[^\p{L}\d])[\p{L}\d]|\p{Lu}/gu)
+                ?.join('')
+                .toLowerCase();
+            if (caps && subsequence(caps, prefix)) initials.push(item);
+            else if (lower.includes(prefix)) {
+                if (contains.length < 100) contains.push(item);
+            } else if (fuzzy.length < 100) fuzzy.push(item);
         }
+        const candidates = starts.concat(initials, contains, fuzzy).slice(0, 100);
         // Resolve only the first visible candidates and bound the wait so a
         // slow documentation provider cannot stall the suggestions list.
         const initial = candidates.slice(0, 8).filter(c => owners.get(c)?.resolveCompletionItem);
@@ -777,11 +892,73 @@ function createProviders(host, documents) {
             return false;
         }
     }
-    async function jump(results, info, token, op) {
-        const targets = results
-            .map(navigationTarget)
-            .filter(t => t && (trustedTarget(t.uri) || (t.uri.scheme !== 'file' && host.supports('document'))));
-        if (!targets.length) return false;
+    function localReferences(targets,info,mode){
+        let size=0;
+        const items=[];
+        for(const target of targets){
+            if(target.uri.scheme!=='file')return false;
+            const {start,end}=target.range;
+            if(![start?.line,start?.character,end?.line,end?.character].every(v=>Number.isSafeInteger(v)&&v>=0))continue;
+            if(end.line<start.line || (end.line===start.line && end.character<start.character))continue;
+            const item={path:target.uri.fsPath,line:start.line,column:start.character,endLine:end.line,endColumn:end.character};
+            size+=Buffer.byteLength(JSON.stringify(item))+1;
+            if(size>2*1024*1024-8192)break;
+            items.push(item);
+            if(items.length>=2048)break;
+        }
+        if(!items.length)return false;
+        send('showReferences',{...info,items,mode});
+        return true;
+    }
+    function targetsFor(results){
+        const valid=new Map(),targets=[];
+        for(const value of results) {
+            if(!value)continue;
+            const target=navigationTarget(value);
+            if(!target)continue;
+            const {uri}=target;
+            if(uri.scheme!=='file'){
+                if(host.supports('document'))targets.push(target);
+            }else{
+                if(!valid.has(uri.fsPath))valid.set(uri.fsPath,trustedTarget(uri));
+                if(valid.get(uri.fsPath))targets.push(target);
+            }
+            if(targets.length>=2048 || valid.size>=4096)break;
+        }
+        return targets;
+    }
+    async function locations(uri,position,references,multiple,noResults,peek=false){
+        if(!uri?.scheme || !position)throw new TypeError('Expected a URI and position');
+        if(uri.scheme==='file' && !trustedTarget(uri))return;
+        if(!documents.editor || idOf(documents.editor.document.uri)!==idOf(uri)){
+            await documents.window.showTextDocument(uri,{selection:new Selection(position,position)});
+        }
+        const doc=documents.editor?.document;
+        if(!doc || idOf(doc.uri)!==idOf(uri))return;
+        const offset=exactOffset(doc,position);
+        if(offset===undefined)return;
+        const info={...identity(doc),offset,language:doc.languageId};
+        const source=new CancellationTokenSource();
+        try {
+            const values=references ?? await commands.executeReferenceProvider(doc,source.token,position);
+            if(!Array.isArray(values))throw new TypeError('Expected a list of locations');
+            if(doc!==documents.editor?.document || doc.version!==info.version)return;
+            if(!values.length){
+                if(noResults)message('info',smallLabel(noResults));
+                return;
+            }
+            const mode=!peek && (values.length===1 || multiple==='goto') ? 'goto':'peek';
+            await jump(mode==='goto'?values.slice(0,1):values,info,source.token,'references',mode);
+        }finally{source.dispose();}
+    }
+    builtins.set('editor.action.goToLocations',locations);
+    builtins.set('editor.action.peekLocations',(uri,p,refs,multiple)=>locations(uri,p,refs,multiple,undefined,true));
+    builtins.set('editor.action.showReferences',builtins.get('editor.action.peekLocations'));
+    builtins.set('editor.action.findReferences',(uri,p)=>locations(uri,p,undefined,undefined,undefined,true));
+    async function jump(results, info, token, op,mode='peek') {
+        const targets=targetsFor(results);
+        if (!targets.length || token.isCancellationRequested) return false;
+        if(host.supports('showReferences') && (targets.length>1 || op==='references') && localReferences(targets,info,mode))return true;
         let target = targets[0];
         if (targets.length > 1 || op === 'references') {
             const candidates = targets.map(t => {
@@ -819,6 +996,327 @@ function createProviders(host, documents) {
         for (const source of pending.values()) source.cancel();
         pending.clear();
     }
+    function highlightItems(doc, result, limit = 4096) {
+        const items = [];
+        if (!Array.isArray(result)) return items;
+        for (const item of result.slice(0, limit)) {
+            const range = item?.range;
+            if (!range?.start || !range?.end) continue;
+            const start = doc.offsetAt(range.start),
+                end = doc.offsetAt(range.end);
+            if (
+                !(start < end) ||
+                !doc.positionAt(start).isEqual(range.start) ||
+                !doc.positionAt(end).isEqual(range.end)
+            )
+                continue;
+            items.push({ start, end, kind: item.kind === 1 || item.kind === 2 ? item.kind : 0 });
+        }
+        return items;
+    }
+    async function splitHighlights(doc, pos, token) {
+        const visible = new Set(documents.window.visibleTextEditors.map(editor => editor.document));
+        visible.delete(doc);
+        if (!visible.size) return;
+        for (const entry of entries('provideMultiDocumentHighlights', doc)) {
+            const others = [...visible].filter(d => !d.isClosed && match(entry.selector, d)).slice(0, 8);
+            if (!others.length || token.isCancellationRequested) continue;
+            const versions = new Map(others.map(d => [d, d.version]));
+            try {
+                const result = await entry.provider.provideMultiDocumentHighlights(doc, pos, others, token);
+                if (token.isCancellationRequested) return;
+                if (!Array.isArray(result)) continue;
+                const items = [],
+                    otherDocuments = [];
+                let remaining = 4096;
+                for (const row of result.slice(0, 9)) {
+                    const target = row?.uri && documents.docFor(row.uri);
+                    if (!target || target.isClosed) continue;
+                    if (target === doc) {
+                        items.push(...highlightItems(doc, row.highlights, 4096 - items.length));
+                    } else if (
+                        versions.get(target) === target.version &&
+                        remaining &&
+                        documents.window.visibleTextEditors.some(view => view.document === target)
+                    ) {
+                        versions.delete(target);
+                        const extra = highlightItems(target, row.highlights, remaining);
+                        remaining -= extra.length;
+                        otherDocuments.push({ ...identity(target), language: target.languageId, items: extra });
+                    }
+                }
+                return { handled: true, items, otherDocuments };
+            } catch (e) {
+                if (!token.isCancellationRequested && e?.name !== 'Canceled')
+                    failure(e, 'provideMultiDocumentHighlights');
+            }
+        }
+    }
+    const previousHovers = new WeakMap();
+    async function editorHover(doc, pos, token, requestedLevel) {
+        const level = Number.isInteger(requestedLevel) ? Math.max(0, Math.min(32, requestedLevel)) : 0;
+        const hovers = [];
+        const version = doc.version;
+        const offset = doc.offsetAt(pos);
+        let more = false,
+            less = false,
+            verbose = false;
+        let cache = previousHovers.get(doc);
+        if (!cache) previousHovers.set(doc, (cache = new WeakMap()));
+        for (const { provider } of entries('provideHover', doc)) {
+            if (token.isCancellationRequested) break;
+            const previous = cache.get(provider);
+            const matches = previous?.version === version && previous.offset === offset;
+            const context = {
+                previousHover: matches ? previous.hover : undefined,
+                verbosityDelta: level - (matches ? previous.level : 0)
+            };
+            try {
+                const hover = await provider.provideHover(doc, pos, token, context);
+                if (token.isCancellationRequested || version !== doc.version) break;
+                if (!hover) {
+                    cache.delete(provider);
+                    continue;
+                }
+                hovers.push(hover);
+                if (
+                    typeof hover.canIncreaseVerbosity === 'boolean' ||
+                    typeof hover.canDecreaseVerbosity === 'boolean'
+                ) {
+                    verbose = true;
+                    more ||= level < 32 && !!hover.canIncreaseVerbosity;
+                    less ||= level > 0 && !!hover.canDecreaseVerbosity;
+                    cache.set(provider, { version, offset, level, hover });
+                } else cache.delete(provider);
+            } catch (e) {
+                if (!token.isCancellationRequested && !['Canceled', 'CancellationError'].includes(e?.name))
+                    failure(e, 'provideHover');
+            }
+        }
+        const text = hovers
+            .map(h => textOf(h.contents))
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 8192);
+        return { text, verbosity: verbose ? { level, more, less } : undefined };
+    }
+    const decorationsForEditor = {
+        inlayHints: ['provideInlayHints', 2048],
+        codeLenses: ['provideCodeLenses', 512],
+        inlineCompletions: ['provideInlineCompletionItems', 20]
+    };
+    function smallLabel(value) {
+        const bytes = Buffer.from(textOf(value).slice(0, 4096));
+        let n = 4096;
+        while (n < bytes.length && (bytes[n] & 0xc0) === 0x80) n--;
+        return bytes.subarray(0, n).toString('utf8');
+    }
+    function exactOffset(doc, p) {
+        if (!p || !Number.isSafeInteger(p.line) || !Number.isSafeInteger(p.character)) return;
+        const offset = doc.offsetAt(p);
+        if (doc.positionAt(offset).isEqual(p)) return offset;
+    }
+    function isText(value) {
+        return (
+            typeof value === 'string' &&
+            value.length <= 65536 &&
+            Buffer.byteLength(value) <= 65536 &&
+            (value.isWellFormed ? value.isWellFormed() : !/[\ud800-\udfff]/u.test(value))
+        );
+    }
+    function hintData(doc, offset, hint) {
+        const parts = Array.isArray(hint.label) ? hint.label.slice(0, 256) : [];
+        const label = smallLabel(
+            parts.length
+                ? parts.map(p => (typeof p.value === 'string' ? p.value.slice(0, 4096) : '')).join('')
+                : hint.label
+        );
+        if (!label) return;
+        const tooltip = smallLabel(hint.tooltip || parts.find(p => p.tooltip)?.tooltip) || undefined;
+        const data = {
+            offset,
+            label,
+            tooltip,
+            paddingLeft: !!hint.paddingLeft,
+            paddingRight: !!hint.paddingRight
+        };
+        if (hint.kind === 1 || hint.kind === 2) data.kind = hint.kind;
+        // A malformed edit invalidates the batch, never the displayed hint.
+        const edits = hint.textEdits;
+        if (
+            Array.isArray(edits) &&
+            edits.length &&
+            edits.length <= 128 &&
+            edits.every(
+                e =>
+                    isText(e?.newText) &&
+                    !e.newEol &&
+                    exactOffset(doc, e.range?.start) !== undefined &&
+                    exactOffset(doc, e.range?.end) !== undefined
+            )
+        ) {
+            try {
+                const normalized = documents.normalizeEdits(doc, edits);
+                if (Buffer.byteLength(JSON.stringify(normalized)) <= 131072) data.edits = normalized;
+            } catch {
+                /* Invalid/overlapping ranges. */
+            }
+        }
+        return data;
+    }
+    function inlineData(doc, pos, item) {
+        const range = item.range;
+        const begin = range?.start ?? doc.getWordRangeAtPosition(pos)?.start ?? pos;
+        const finish = range?.end ?? doc.lineAt(pos).range.end;
+        if (
+            begin.line !== pos.line ||
+            finish.line !== pos.line ||
+            begin.character > pos.character ||
+            finish.character < pos.character
+        )
+            return;
+        const start = exactOffset(doc, begin),
+            end = exactOffset(doc, finish);
+        if (start === undefined || end === undefined) return;
+        const snippet = item.insertText instanceof SnippetString;
+        const text = snippet ? item.insertText.value : item.insertText;
+        if (!isText(text) || !text) return;
+        return { start, end, text, snippet, filter: (isText(item.filterText) && item.filterText) || undefined };
+    }
+    async function invokeLens(req) {
+        const record = lensCommands.get(req.key);
+        const doc = documents.editor?.document;
+        if (
+            !record ||
+            record.doc !== doc ||
+            record.version !== doc.version ||
+            req.path !== identity(doc).path ||
+            req.version !== doc.version ||
+            !record.command.command
+        )
+            return;
+        const { command, owner } = record;
+        await host.runAs(owner, () => host.invoke(command.command, ...(command.arguments || [])));
+    }
+    async function editorDecorations(doc, req, info, token, valid) {
+        const { op } = req,
+            [method, limit] = decorationsForEditor[op];
+        const inline = op === 'inlineCompletions',
+            lens = op === 'codeLenses';
+        const start = info.offset,
+            end = inline ? start : (req.end ?? doc.getText().length);
+        if (!inline) info.end = end;
+        const items = [],
+            result = { handled: false, items };
+        if (
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            start > end ||
+            end > doc.getText().length
+        )
+            return result;
+        const p = doc.positionAt(start),
+            range = new Range(p, doc.positionAt(end));
+        const args = inline
+            ? [
+                  doc,
+                  p,
+                  {
+                      triggerKind:
+                          req.triggerKind === 0
+                              ? InlineCompletionTriggerKind.Invoke
+                              : InlineCompletionTriggerKind.Automatic
+                  }
+              ]
+            : lens
+              ? [doc]
+              : [doc, range];
+        const rows = [];
+        for (const { provider } of entries(method, doc)) {
+            if (!valid()) return result;
+            try {
+                const callargs=inline && inlineProposal(providerIds.get(provider)) ?
+                    [doc,p,{...args[2],requestUuid:randomUUID(),requestIssuedDateTime:Date.now(),earliestShownDateTime:Date.now()}]:args;
+                const value = await provider[method](...callargs, token);
+                const values = inline ? (value?.items ?? value) : value;
+                if (!Array.isArray(values)) continue;
+                result.handled = true;
+                for (const item of values) {
+                    if (!item) continue;
+                    const offset = inline ? start : exactOffset(doc, lens ? item.range?.start : item.position);
+                    if (offset === undefined || offset < start || offset > end) continue;
+                    const prepared = inline ? inlineData(doc, p, item) : undefined;
+                    if (inline && !prepared) continue;
+                    rows.push({ offset, item: remember(item, provider), provider, prepared,list:inline?value:undefined });
+                    if (rows.length >= limit) break;
+                }
+            } catch (e) {
+                if (valid() && e.name !== 'Canceled' && e.name !== 'CancellationError') failure(e, method);
+            }
+            if (rows.length >= limit) break;
+        }
+        if (!valid()) return result;
+        if (!inline) {
+            rows.sort((a, b) => a.offset - b.offset);
+            // Resolve lazy commands for visible lenses only. Bound concurrent
+            // language-server requests and resolve the first visible hint
+            // tooltips opportunistically before sending a single snapshot.
+            let index = 0;
+            const resolveRows = async () => {
+                while (index < rows.length && valid()) {
+                    const i = index++,
+                        row = rows[i];
+                    if (lens && !row.item.command) row.item = await resolve(row.item, 'resolveCodeLens', token);
+                    if (!lens && i < 32 && !row.item.tooltip && !row.item.textEdits)
+                        row.item = await resolve(row.item, 'resolveInlayHint', token);
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(8, rows.length) }, resolveRows));
+        }
+        if (!valid()) return result;
+        if (lens) lensCommands.clear();
+        if(inline) retireInline();
+        if (inline)
+            for (const [k, v] of acceptances)
+                if (v.inline || v.expires < Date.now() || v.doc.isClosed) acceptances.delete(k);
+        const batch = {},
+            current = new Set([...(registered.get(method) || [])].map(entry => entry.provider));
+        let remaining = 2 * 1024 * 1024 - 8192;
+        for (const { offset, item, provider, prepared, list } of rows) {
+            if (!current.has(provider)) continue;
+            const command = item.command;
+            const entry = inline
+                ? prepared
+                : lens
+                  ? {
+                        offset,
+                        title: smallLabel(command?.title),
+                        tooltip: smallLabel(command?.tooltip) || undefined
+                    }
+                  : hintData(doc, offset, item);
+            if (!entry || (lens && !entry.title)) continue;
+            remaining -= Buffer.byteLength(JSON.stringify(entry)) + 48;
+            if (remaining < 0) break;
+            const notify=inline && inlineProposal(providerIds.get(provider)) && [
+                'handleDidShowCompletionItem','handleDidPartiallyAcceptCompletionItem','handleEndOfLifetime',
+                'handleListEndOfLifetime','handleDidRejectCompletionItem'
+            ].some(key=>typeof provider[key]==='function');
+            if (notify || ((inline || lens) && typeof command?.command === 'string' && command.command)) {
+                const key = randomInt(1, 2 ** 46);
+                const record = { doc, version: doc.version, command, owner: providerIds.get(provider) };
+                if (lens) {
+                    entry.key = key;
+                    lensCommands.set(key, record);
+                } else {
+                    entry.acceptKey = key;
+                    acceptances.set(key, { ...record, batch, inline: true, notify,provider,item,list,text:entry.text,expires: Date.now() + 90000 });
+                }
+            }
+            items.push(entry);
+        }
+        return result;
+    }
     async function query(req) {
         const editor = documents.editor;
         if (!editor) return;
@@ -829,7 +1327,8 @@ function createProviders(host, documents) {
             ...identity(doc),
             language: doc.languageId,
             offset: req.offset ?? doc.offsetAt(editor.selection.active),
-            ...(['signature', 'semanticTokens', 'documentHighlights'].includes(op) &&
+            ...((Object.hasOwn(decorationsForEditor, op) ||
+                ['signature', 'semanticTokens', 'documentHighlights', 'hover'].includes(op)) &&
             Number.isSafeInteger(req.ticket)
                 ? { ticket: req.ticket }
                 : {})
@@ -856,27 +1355,28 @@ function createProviders(host, documents) {
                 if (items.length && valid()) send('complete', { ...info, items });
                 return;
             }
+            if (Object.hasOwn(decorationsForEditor, op) && host.supports(op)) {
+                const result = await editorDecorations(doc, req, info, t, valid);
+                if (valid()) send(op, { ...info, ...result });
+                return;
+            }
             if (op === 'documentHighlights' && host.supports('documentHighlights')) {
+                const multiple = req.multiFile !== false && (await splitHighlights(doc, pos, t));
+                if (!valid()) return;
+                if (multiple) {
+                    send(op, { ...info, ...multiple });
+                    return;
+                }
                 // A provider returning [] explicitly requests no highlights.
                 // Fall through to the next provider only on a missing result.
                 const result = await collect('provideDocumentHighlights', doc, [doc, pos], t, single);
-                if (!valid()) return;
-                const items = [];
-                if (Array.isArray(result))
-                    for (const item of result.slice(0, 4096)) {
-                        const range = item?.range;
-                        if (!range?.start || !range?.end) continue;
-                        const start = doc.offsetAt(range.start),
-                            end = doc.offsetAt(range.end);
-                        if (
-                            !(start < end) ||
-                            !doc.positionAt(start).isEqual(range.start) ||
-                            !doc.positionAt(end).isEqual(range.end)
-                        )
-                            continue;
-                        items.push({ start, end, kind: item.kind === 1 || item.kind === 2 ? item.kind : 0 });
-                    }
-                send(op, { ...info, handled: Array.isArray(result), items });
+                if (valid())
+                    send(op, {
+                        ...info,
+                        handled: Array.isArray(result),
+                        items: highlightItems(doc, result),
+                        otherDocuments: []
+                    });
                 return;
             }
             if (op === 'semanticTokens' && host.supports('semanticTokens')) {
@@ -908,12 +1408,13 @@ function createProviders(host, documents) {
                 return;
             }
             if (op === 'hover') {
-                const hovers = await commands.executeHoverProvider(doc, t, pos);
-                const text = hovers
-                    .map(h => textOf(h.contents))
-                    .filter(Boolean)
-                    .join('\n\n');
-                if (text && valid()) send('hover', { ...info, text: text.slice(0, 8192) });
+                const result = await editorHover(doc, pos, t, req.verbosityLevel);
+                if (valid() && (result.text || info.ticket !== undefined))
+                    send('hover', {
+                        ...info,
+                        ...result,
+                        ...(info.ticket !== undefined ? { handled: !!result.text } : {})
+                    });
                 return;
             }
             if (op === 'format' || op === 'formatSelection') {
@@ -1000,10 +1501,18 @@ function createProviders(host, documents) {
                 await jump(targets, info, t, op);
             }
         } catch (error) {
+            if (Object.hasOwn(decorationsForEditor, op) && host.supports(op)) {
+                if (!valid()) return;
+                send(op, { ...info, handled: false, items: [] });
+                if (error?.name === 'Canceled' || error?.name === 'CancellationError') return;
+            }
             if ((op === 'documentHighlights' || op === 'semanticTokens') && host.supports(op)) {
                 if (!valid()) return;
-                const empty = op === 'documentHighlights' ? {items:[]} : {legend:{tokenTypes:[],tokenModifiers:[]},data:[]};
-                send(op, {...info,handled:false,...empty});
+                const empty =
+                    op === 'documentHighlights'
+                        ? { items: [], otherDocuments: [] }
+                        : { legend: { tokenTypes: [], tokenModifiers: [] }, data: [] };
+                send(op, { ...info, handled: false, ...empty });
                 if (error?.name === 'Canceled' || error?.name === 'CancellationError') return;
             }
             if (op === 'signature' && host.supports('signatureHelp')) {
@@ -1019,6 +1528,7 @@ function createProviders(host, documents) {
     }
     for (const [command, op] of Object.entries({
         'editor.action.triggerSuggest': 'complete',
+        'editor.action.inlineSuggest.trigger': 'inlineCompletions',
         'editor.action.showHover': 'hover',
         'editor.action.triggerParameterHints': 'signature',
         'editor.action.formatDocument': 'format',
@@ -1033,11 +1543,14 @@ function createProviders(host, documents) {
         'workbench.action.gotoSymbol': 'symbols'
     }))
         builtins.set(command, () => {
-            if (op === 'signature' && host.supports('signatureHelp')) {
+            if (
+                (op === 'signature' && host.supports('signatureHelp')) ||
+                (op === 'inlineCompletions' && host.supports(op))
+            ) {
                 const editor = documents.editor;
                 if (editor) {
                     const doc = editor.document;
-                    send('requestSignature', {
+                    send(op === 'inlineCompletions' ? 'requestInlineCompletions' : 'requestSignature', {
                         ...identity(doc),
                         language: doc.languageId,
                         offset: doc.offsetAt(editor.selection.active)
@@ -1235,7 +1748,9 @@ function createProviders(host, documents) {
     }
     function dispose() {
         if (scheduled) clearTimeout(scheduled);
-        if (tokenRefresh) clearTimeout(tokenRefresh);
+        for (const { timer } of refreshing.values()) clearTimeout(timer);
+        lensCommands.clear();
+        retireInline();
         explorerSource?.cancel();
     }
     return {
@@ -1243,6 +1758,8 @@ function createProviders(host, documents) {
         query,
         cancelQueries,
         completionAccepted,
+        inlineFeedback,
+        invokeLens,
         builtins,
         wordPattern,
         enable,

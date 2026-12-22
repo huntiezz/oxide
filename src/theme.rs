@@ -134,9 +134,15 @@ pub(crate) struct LanguageColors {
     pub selected_icon: Option<Color32>,
     pub outline: Color32,
     pub highlight: Color32,
+    pub focus_highlight: Color32,
     pub symbol_background: [Color32; 3],
     pub symbol_marker: [Color32; 3],
     pub symbol_mini: Color32,
+    pub inlay_fg: [Color32; 3],
+    pub inlay_bg: [Color32; 3],
+    pub lens_fg: Color32,
+    pub ghost_fg: Color32,
+    pub ghost_bg: Color32,
     pub peek_bg: Color32,
     pub peek_title: Color32,
     pub peek_border: Color32,
@@ -517,6 +523,7 @@ impl Data {
                 .blend(self.get(&["surface.border", "editorGroupHeader.tabsBorder"], line)),
             input_edge: input_bg.blend(self.get(&["input.border", "dropdown.border"], line)),
             list_selected: panel.blend(get("list.inactiveSelectionBackground", active)),
+            inactive_selection_fg: self.colors.get("list.inactiveSelectionForeground").copied(),
             cmd_border: title_bg.blend(get("commandCenter.border", line)),
             button_hover: {
                 let hover = blue.blend(get(
@@ -639,6 +646,8 @@ impl Data {
             p.list_selected,
         ));
         let peek_bg = p.panel.blend(get("peekViewEditor.background", p.panel));
+        let inlay_fg=get("editorInlayHint.foreground",Color32::from_gray(150));
+        let inlay_bg=get("editorInlayHint.background", get("badge.background",Color32::from_gray(120)).gamma_multiply(0.1));
         LanguageColors {
             bg,
             fg,
@@ -671,6 +680,10 @@ impl Data {
                 list_bg,
                 get("editorSuggestWidget.highlightForeground", p.link),
             ),
+            focus_highlight: readable(
+                selected,
+                get("editorSuggestWidget.focusHighlightForeground", p.strong),
+            ),
             symbol_background: [
                 get("editor.wordHighlightTextBackground", p.word_highlight),
                 p.word_highlight,
@@ -698,6 +711,11 @@ impl Data {
                 ),
             ],
             symbol_mini: get("minimap.selectionOccurrenceHighlight", p.word_highlight),
+            inlay_fg:[inlay_fg,get("editorInlayHint.typeForeground",inlay_fg),get("editorInlayHint.parameterForeground",inlay_fg)],
+            inlay_bg:[inlay_bg,get("editorInlayHint.typeBackground",inlay_bg),get("editorInlayHint.parameterBackground",inlay_bg)],
+            lens_fg:get("editorCodeLens.foreground",Color32::from_gray(if p.dark {153}else{145})),
+            ghost_fg:get("editorGhostText.foreground",if p.dark{Color32::from_white_alpha(86)}else{Color32::from_black_alpha(119)}),
+            ghost_bg:get("editorGhostText.background",Color32::TRANSPARENT),
             peek_bg,
             peek_title: get("peekViewTitle.background", p.current_line),
             peek_border: get("peekView.border", border),

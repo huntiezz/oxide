@@ -175,7 +175,8 @@ async function request(op, body) {
                 'messageAction',
                 'preview',
                 'external',
-                'workspaceFolders'
+                'workspaceFolders',
+                'notebook'
             ].includes(op)
                 ? 120000
                 : 15000
@@ -322,6 +323,8 @@ const bridge = {
     },
     wordPattern: lang => providers.wordPattern(lang),
     statusItem: (...args) => createStatusBarItem(...args),
+    scmDocument: uri => documents.scmInput(uri),
+    icon: (owner, value) => nativeViews.icon(owner, value),
     input: (opts, token) => prompt('input', opts, [], token),
     renderActions: (editor, cell) => previews.cellActions(editor, cell),
     pick: (items, opts, token) => prompt('pick', opts, items, token),
@@ -666,27 +669,31 @@ const links = require('./extension-links.cjs')(bridge, window);
 const previews = require('./extension-webview.cjs')(bridge, window, workspace, builtins, documents.notebookApi);
 const debugging = require('./extension-debug.cjs')(bridge, window, workspace, builtins, documents.parseSettings);
 const chatService = require('./extension-chat.cjs')(bridge, window, builtins);
-// Tree providers use the native Quick Pick until an embedded tree widget is
-// negotiated. No element identity or command object is serialized to Rust.
+// Older workbenches receive the same provider through a Quick Pick.
 const viewDefinitions = new Map(),
     trees = new Map();
-function contributeViews(contributes, events) {
+const nativeViews = require('./extension-views.cjs')(bridge, viewDefinitions, trees);
+function contributeViews(contributes, events, owner) {
     for (const [container, views] of Object.entries(contributes?.views || {})) {
         const ids = [];
         for (const view of views) {
-            if (!view.id || view.type === 'webview') continue;
+            if (!view?.id || typeof view.id !== 'string') continue;
             const id = view.id;
+            viewDefinitions.set(id, { ...view, container, owner });
+            if (view.type === 'webview') continue;
             ids.push(id);
             events.add('onView:' + id);
-            viewDefinitions.set(id, view);
             builtins.set(id + '.focus', async () => {
                 if (!trees.has(id)) await activateFor('onView:' + id);
+                if (!trees.has(id) && nativeViews.show(id)) return;
                 if (!trees.has(id)) throw new Error('No tree data provider for ' + id);
                 trees.get(id).show();
             });
         }
         if (ids.length && !['explorer', 'debug', 'scm', 'test', 'remote'].includes(container)) {
             builtins.set('workbench.view.extension.' + container, async () => {
+                const first = nativeViews.first(container);
+                if (first && nativeViews.show(first)) return;
                 const id =
                     ids.length === 1
                         ? ids[0]
@@ -709,7 +716,8 @@ function createTreeView(id, options) {
     if (trees.has(id)) throw new Error('Tree view already registered: ' + id);
     if (!options?.treeDataProvider?.getChildren || !options.treeDataProvider.getTreeItem)
         throw new TypeError('Expected a tree data provider');
-    const provider = ownedProvider(options.treeDataProvider);
+    const provider = ownedProvider(options.treeDataProvider),
+        owner = bridge.owner();
     const expanded = new Map(),
         checked = new Map();
     const events = {},
@@ -724,11 +732,12 @@ function createTreeView(id, options) {
         visible = value;
         events.Visibility.fire({ visible: value });
     };
-    const select = element => {
-        if (selection.length === 1 && selection[0] === element) return;
-        selection = [element];
-        events.Selection.fire({ selection: [element] });
+    const setSelection = elements => {
+        if (elements.length === selection.length && elements.every((v, i) => selection[i] === v)) return;
+        selection = elements.slice();
+        events.Selection.fire({ selection: selection.slice() });
     };
+    const select = element => setSelection([element]);
     const keyOf = (element, item) => item.id ?? item.resourceUri?.toString() ?? element;
     function setExpanded(element, item, value) {
         const key = keyOf(element, item);
@@ -766,7 +775,11 @@ function createTreeView(id, options) {
             if (opts.expand) await expand(element, Math.min(3, Number(opts.expand)));
             if (opts.select !== false) select(element);
             generation++;
-            show();
+            if (supports('treeViews')) {
+                page = 0;
+                const item = await provider.getTreeItem(element);
+                if (!disposed) nativeViews.show(id, element, keyOf(element, item), !!opts.focus);
+            } else show();
         },
         dispose() {
             if (disposed) return;
@@ -777,6 +790,7 @@ function createTreeView(id, options) {
             listener?.dispose();
             for (const event of Object.values(events)) event.dispose();
             trees.delete(id);
+            nativeViews.remove(id);
             if (!viewDefinitions.has(id)) builtins.delete(id + '.focus');
             if (!stopping) scheduledCommands();
         }
@@ -785,23 +799,39 @@ function createTreeView(id, options) {
         const emitter = (events[name] = new EventEmitter());
         view['onDid' + (name.endsWith('Element') ? name : 'Change' + name)] = emitter.event;
     }
+    if (supports('treeViews')) {
+        for (const name of ['title', 'description', 'message', 'badge']) {
+            let current = view[name];
+            Object.defineProperty(view, name, {
+                enumerable: true,
+                get: () => current,
+                set(value) {
+                    if (current === value || disposed) return;
+                    current = value;
+                    scheduledCommands();
+                }
+            });
+        }
+    }
     const listener = provider.onDidChangeTreeData?.(() => {
         generation++;
         checked.clear();
+        nativeViews.changed(id);
     });
-    async function rows() {
+    async function rows(native = false, current = () => true) {
         const rows = [],
             parents = new Set();
         const limit = 450,
             offset = page * limit;
         let count = 0;
         async function append(parent, depth) {
-            if (depth > 40 || disposed) return;
+            if (depth > 40 || disposed || !current()) return;
             const children = await provider.getChildren(parent);
             for (const node of children || []) {
-                if (disposed || rows.length >= limit + 1) return;
+                if (disposed || rows.length >= limit + 1 || !current()) return;
                 if (node == null || parents.has(node)) continue;
                 const item = await provider.getTreeItem(node);
+                if (!item || !current()) continue;
                 const key = keyOf(node, item),
                     branch = !!item.collapsibleState;
                 const open = expanded.get(key) ?? item.collapsibleState === 2;
@@ -822,6 +852,8 @@ function createTreeView(id, options) {
                               ? workspace.asRelativePath(item.resourceUri)
                               : '';
                     rows.push({
+                        depth,
+                        title,
                         label: '  '.repeat(depth) + marker + checkbox + icon + title,
                         description,
                         detail: item.tooltip?.value ?? item.tooltip ?? '',
@@ -843,7 +875,7 @@ function createTreeView(id, options) {
         await append(undefined, 0);
         if (rows.length > limit) rows.splice(limit, 1, { label: 'Next page', move: 1 });
         if (page) rows.unshift({ label: 'Previous page', move: -1 });
-        if (options.showCollapseAll && rows.some(r => r.branch && r.open))
+        if (!native && options.showCollapseAll && rows.some(r => r.branch && r.open))
             rows.push({ label: 'Collapse All', collapse: true });
         return rows;
     }
@@ -897,7 +929,7 @@ function createTreeView(id, options) {
         }
     }
     function show() {
-        if (visible || disposed) return;
+        if (disposed || nativeViews.show(id) || visible) return;
         changeVisibility(true);
         // Give the caller a turn to populate a newly focused view.
         setImmediate(() =>
@@ -906,7 +938,69 @@ function createTreeView(id, options) {
                 .finally(() => changeVisibility(false))
         );
     }
-    trees.set(id, { show, view });
+    const update = () => nativeViews.changed(id);
+    trees.set(id, {
+        show,
+        view,
+        owner,
+        rows,
+        visible: changeVisibility,
+        select: setSelection,
+        multiple: !!options.canSelectMany,
+        collapse: !!options.showCollapseAll,
+        expand(row, value) {
+            setExpanded(row.node, row.item, value);
+            update();
+        },
+        collapseAll(items) {
+            for (const row of items) if (row.branch && row.open) setExpanded(row.node, row.item, false);
+            page = 0;
+            update();
+        },
+        move(delta) {
+            page = Math.max(0, page + delta);
+            update();
+        },
+        checkbox(row, items) {
+            const next = row.state ? 0 : 1,
+                changes = [];
+            const change = (item, state) => {
+                const previous = checked.get(item.key) ?? item.state;
+                if (previous === undefined || previous === state) return;
+                checked.set(item.key, state);
+                changes.push([item.node, state]);
+            };
+            change(row, next);
+            if (!options.manageCheckboxStateManually) {
+                const index = items.indexOf(row);
+                for (let i = index + 1; i < items.length && items[i].depth > row.depth; i++)
+                    change(items[i], next);
+                let depth = row.depth;
+                for (let i = index - 1; i >= 0 && depth > 0; i--) {
+                    const parent = items[i];
+                    if (parent.depth !== depth - 1) continue;
+                    let all = true;
+                    for (let j = i + 1; j < items.length && items[j].depth > parent.depth; j++) {
+                        const item = items[j];
+                        if (item.depth === depth && (checked.get(item.key) ?? item.state) === 0) all = false;
+                    }
+                    change(parent, all ? 1 : 0);
+                    depth--;
+                }
+            }
+            if (changes.length) events.CheckboxState.fire({ items: changes });
+            update();
+        },
+        async resolve(row) {
+            if (row.resolved) return row.resolved;
+            if ((row.item?.command && row.item.tooltip) || !provider.resolveTreeItem) return row.item;
+            row.resolved = Promise.resolve(provider.resolveTreeItem(row.item, row.node, source.token)).then(
+                value => value || row.item
+            );
+            return row.resolved;
+        }
+    });
+    nativeViews.changed(id);
     if (!viewDefinitions.has(id)) builtins.set(id + '.focus', show);
     scheduledCommands();
     return view;
@@ -951,6 +1045,8 @@ function advertisedCommands() {
     const serialized = JSON.stringify(commands);
     if (lastCommands !== serialized) send('commands', { commands });
     lastCommands = serialized;
+    nativeViews.catalog();
+    debugging.refreshScm();
 }
 function registerCommand(id, handler, self) {
     if (commandTable.has(id)) throw new Error('Command already registered: ' + id);
@@ -1491,6 +1587,14 @@ const api = {
         get all() {
             return [...registry.values()];
         },
+        get allAcrossExtensionHosts() {
+            const proposals = registry.get(bridge.owner())?.packageJSON.enabledApiProposals;
+            if (!Array.isArray(proposals) || !proposals.includes('extensionsAny'))
+                throw new Error('Declare the extensionsAny proposal to inspect all extension hosts.');
+            // This process owns the enabled desktop and manifest-only entries.
+            // Never scan or enable other installed packages to satisfy a query.
+            return [...registry.values()];
+        },
         getExtension: id => registry.get(id.toLowerCase()),
         onDidChange: never
     },
@@ -1629,7 +1733,7 @@ function loadManifest({ id, dir, version, manifestOnly = false }) {
     )
         throw new Error('The enabled extension no longer matches its manifest.');
     const events = new Set(manifest.activationEvents || []);
-    if (!manifestOnly) contributeViews(manifest.contributes, events);
+    if (!manifestOnly) contributeViews(manifest.contributes, events, id);
     for (const { type } of manifest.contributes?.taskDefinitions || []) events.add('onTaskType:' + type);
     for (const { type } of manifest.contributes?.notebooks || []) events.add('onNotebook:' + type);
     for (const { id } of manifest.contributes?.authentication || []) events.add('onAuthenticationRequest:' + id);
@@ -1641,6 +1745,7 @@ function loadManifest({ id, dir, version, manifestOnly = false }) {
         for (const [name, def] of Object.entries(cfg.properties || {}))
             if (!defaults.has(name)) defaults.set(name, def.default);
     for (const [name, value] of Object.entries(manifest.contributes?.configurationDefaults || {})) {
+        if (name === 'telemetry' || name.startsWith('telemetry.')) continue;
         const old = defaults.get(name);
         defaults.set(
             name,
@@ -1655,6 +1760,7 @@ function loadManifest({ id, dir, version, manifestOnly = false }) {
         extensionPath: dir,
         extensionUri: Uri.file(dir),
         extensionKind: 2,
+        isFromDifferentExtensionHost: false,
         manifestOnly,
         isActive: !!manifestOnly,
         exports: undefined,
@@ -1783,6 +1889,9 @@ const queries = new Set([
     'complete',
     'signature',
     'semanticTokens',
+    'inlayHints',
+    'inlineCompletions',
+    'codeLenses',
     'documentHighlights',
     'hover',
     'definition',
@@ -1852,6 +1961,10 @@ async function dispatch(req) {
     if (lifecycle.has(req.op)) {
         update(req);
         if (req.op === 'sync') await activateLanguage();
+    } else if (req.op === 'invokeLens' && supports('codeLenses')) {
+        await providers.invokeLens(req);
+    } else if (['inlineShown','inlinePartial','inlineRejected'].includes(req.op) && supports('inlineFeedback')) {
+        providers.inlineFeedback(req);
     } else if (req.op === 'completionAccepted') {
         await providers.completionAccepted(req.key);
     } else if (req.op === 'statusCommand' && supports('statusBar')) {
@@ -1869,6 +1982,7 @@ function cancelRequests() {
 }
 async function stop() {
     stopping = true;
+    nativeViews.dispose();
     links.dispose();
     previews.dispose();
     debugging.dispose();
@@ -1910,6 +2024,22 @@ lines.on('line', line => {
     }
     if (req.op === 'outputControl' && supports('output')) {
         output.receive(req).catch(err => failure(err, 'Output'));
+        return;
+    }
+    if (req.op === 'scmControl' && supports('scm')) {
+        debugging.scmControl(req).catch(err => failure(err, 'Source Control'));
+        return;
+    }
+    if (req.op === 'notebookControl' && supports('notebooks')) {
+        documents.notebookControl(req);
+        return;
+    }
+    if (req.op === 'treeControl' && supports('treeViews')) {
+        nativeViews.receive(req).catch(err => failure(err, 'Extension view'));
+        return;
+    }
+    if (req.op === 'testControl' && supports('testing')) {
+        taskService.testControl(req);
         return;
     }
     // A provider or command may await an editor operation. Its resulting sync

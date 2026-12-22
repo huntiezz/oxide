@@ -5,6 +5,109 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const features = ['tabs', 'document', 'workspaceEdits', 'editAck', 'dialogs'];
 module.exports = createFixture => {
+    test('native file watches share a trusted root and include missing RelativePattern leaves', async t => {
+        const f = createFixture(t);
+        f.extension(async (v, assert, ctx, path) => {
+            const fs = require('node:fs');
+            const root = v.workspace.workspaceFolders[0].uri.fsPath;
+            const original = fs.watch;
+            const listeners = [],
+                events = [];
+            let closed = 0;
+            fs.watch = (folder, opts, notify) => {
+                assert.equal(folder, root);
+                assert.equal(opts.recursive, true);
+                listeners.push(notify);
+                return {
+                    on() {},
+                    close() {
+                        closed++;
+                    }
+                };
+            };
+            const subscribe = (base, glob) => {
+                const watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(v.Uri.file(base), glob));
+                watcher.onDidCreate(uri => events.push('add ' + path.basename(uri.fsPath)));
+                watcher.onDidChange(uri => events.push('change ' + path.basename(uri.fsPath)));
+                watcher.onDidDelete(uri => events.push('remove ' + path.basename(uri.fsPath)));
+                return watcher;
+            };
+            try {
+                const testFile = path.join(root, 'new.abc');
+                const leaf = subscribe(testFile, '*');
+                const pattern = subscribe(root, '*.abc');
+                const outside = subscribe(path.dirname(root), '*');
+                assert.equal(listeners.length, 1);
+                fs.writeFileSync(testFile, 'ok');
+                listeners[0]('rename', 'new.abc');
+                listeners[0]('change', 'new.abc');
+                listeners[0]('change', '../outside');
+                assert.deepEqual(events, ['add new.abc', 'add new.abc', 'change new.abc', 'change new.abc']);
+                leaf.dispose();
+                outside.dispose();
+                assert.equal(closed, 0);
+                fs.unlinkSync(testFile);
+                listeners[0]('rename', 'new.abc');
+                assert.equal(events.at(-1), 'remove new.abc');
+                pattern.dispose();
+                assert.equal(closed, 1);
+            } finally {
+                fs.watch = original;
+            }
+        });
+        f.start(f.doc, features);
+        await f.take('ready');
+    });
+    test('read-only workbench schema resources resolve enabled manifests without disclosing user values', async t => {
+        const f = createFixture(t);
+        fs.mkdirSync(path.join(f.root, '.vscode'));
+        fs.writeFileSync(
+            path.join(f.root, '.vscode', 'settings.json'),
+            JSON.stringify({
+                'sample.mode': 'local-user-setting',
+                'telemetry.telemetryLevel': 'all'
+            })
+        );
+        f.extension(
+            async (v, assert) => {
+                const api = v.workspace.fs;
+                const uri = path => v.Uri.parse('vscode://' + path);
+                const read = async path => JSON.parse(new TextDecoder().decode(await api.readFile(uri(path))));
+                assert.equal(api.isWritableFileSystem('vscode'), false);
+                const settings = uri('schemas/settings/folder');
+                const stat = await api.stat(settings);
+                assert.equal(stat.type, v.FileType.File);
+                assert.equal(stat.permissions, v.FilePermission.Readonly);
+                await assert.rejects(api.writeFile(settings, new Uint8Array()), e => e.code === 'NoPermissions');
+                const registry = await read('schemas-associations/schemas-associations.json');
+                assert.ok(registry.schemas.some(row => row.url === settings.toString()));
+                const schema = await read('schemas/settings/folder');
+                assert.equal(schema.properties['sample.mode'].default, 'enabled');
+                const defaults = await read('defaultsettings/settings.json');
+                assert.equal(defaults['sample.mode'], 'enabled');
+                assert.equal(defaults['telemetry.telemetryLevel'], 'off');
+                assert.equal(v.workspace.getConfiguration('sample').get('mode'), 'local-user-setting');
+                assert.equal(
+                    v.workspace.getConfiguration('telemetry').inspect('telemetryLevel').workspaceValue,
+                    undefined
+                );
+                assert.deepEqual(await read('schemas/not-yet-registered'), {});
+                assert.equal((await read('defaultsettings/keybindings.json'))[0].command, 'sample.run');
+                assert.deepEqual(v.extensions.allAcrossExtensionHosts, v.extensions.all);
+                assert.equal(v.extensions.getExtension('fixture.check', true).isFromDifferentExtensionHost, false);
+            },
+            {
+                enabledApiProposals: ['extensionsAny'],
+                contributes: {
+                    configuration: { properties: { 'sample.mode': { type: 'string', default: 'enabled' } } },
+                    configurationDefaults: { 'telemetry.telemetryLevel': 'all' },
+                    keybindings: [{ command: 'sample.run', key: 'ctrl+f8' }]
+                }
+            }
+        );
+        f.start(f.doc, features);
+        await f.take('ready');
+    });
     test('filesystem: create, copy, rename, delete, provider errors, and managed-buffer protection', async t => {
         const { extension, start, take } = createFixture(t);
         extension(async (v, assert) => {

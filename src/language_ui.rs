@@ -106,11 +106,11 @@ fn completion_row(
     ui: &mut Ui,
     resp: &Response,
     item: &lsp::Completion,
-    active: bool,
+    (active, details): (bool, bool),
     prefix: &str,
-    font: FontId,
+    fonts: &[FontId; 2],
     p: LanguageColors,
-) {
+) -> bool {
     let r = resp.rect;
     let paint = ui.painter_at(r);
     let fg = if active { p.selected_fg } else { p.list_fg };
@@ -139,29 +139,34 @@ fn completion_row(
         tint,
     );
     let mut label = LayoutJob::default();
-    let split = if item
-        .label
-        .get(..prefix.len())
-        .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
-    {
-        prefix.len()
-    } else {
-        0
-    };
-    for (s, color) in [
-        (&item.label[..split], if active { fg } else { p.highlight }),
-        (&item.label[split..], fg),
-    ] {
+    let mut append = |text: &str, matched: bool| {
+        if text.is_empty() {
+            return;
+        }
+        let color = if !matched {
+            fg
+        } else if active {
+            p.focus_highlight
+        } else {
+            p.highlight
+        };
         label.append(
-            s,
+            text,
             0.,
             TextFormat {
-                font_id: font.clone(),
+                font_id: fonts[usize::from(matched)].clone(),
                 color,
                 ..Default::default()
             },
         );
+    };
+    let mut pos = 0;
+    for range in lsp::completion::highlights(prefix, &item.label) {
+        append(&item.label[pos..range.start], false);
+        pos = range.end;
+        append(&item.label[range], true);
     }
+    append(&item.label[pos..], false);
     label.wrap.max_width = (r.width() - 36.).max(1.);
     label.wrap.max_rows = 1;
     let title = paint.layout_job(label);
@@ -169,22 +174,79 @@ fn completion_row(
     let left = point.x + title.rect.width() + 10.;
     paint.galley(point, title, fg);
     let info = detail(item);
-    if active && left < r.right() - 30. && !info.is_empty() {
+    let more = active
+        && !details
+        && resp.hovered()
+        && (!info.is_empty()
+            || !item.documentation.is_empty()
+            || item.edit.as_ref().is_some_and(|p| p.resolve.is_some()));
+    let padding = if more { r.height() + 16. } else { 14. };
+    if active && !details && left < r.right() - padding - 16. && !info.is_empty() {
         let mut job = LayoutJob::simple_singleline(
             info.replace(['\r', '\n'], ""),
-            FontId::monospace((font.size * 0.85).round()),
+            FontId::monospace((fonts[0].size * 0.85).round()),
             fg,
         );
-        job.wrap.max_width = (r.right() - left - 14.).min(r.width() * 0.64);
+        job.wrap.max_width = (r.right() - left - padding).min(r.width() * 0.64);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let g = paint.layout_job(job);
         paint.galley(
-            r.right_center() - vec2(g.size().x + 14., g.size().y * 0.5),
+            r.right_center() - vec2(g.size().x + padding, g.size().y * 0.5),
             g,
             fg,
         );
     }
+    if more {
+        let button = Rect::from_min_size(
+            r.right_top() - vec2(10. + r.height(), 0.),
+            Vec2::splat(r.height()),
+        );
+        let hit = resp.hover_pos().is_some_and(|pos| button.contains(pos));
+        if hit {
+            paint.rect_filled(button.shrink(1.), 3, colors().hover);
+            resp.clone()
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Read More");
+        }
+        paint.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            icons::CHEVRON_RIGHT,
+            FontId::proportional(16.),
+            fg,
+        );
+        return hit && resp.clicked();
+    }
+    false
+}
+
+fn details_rect(screen: Rect, list: Rect) -> Rect {
+    let right = screen.right() - list.right() - 2.;
+    let left = list.left() - screen.left() - 2.;
+    let h = list.height().clamp(74., 280.).min(screen.height());
+    let side = right.max(left);
+    if side >= 190. {
+        let w = side.min(350.);
+        let x = if right >= w {
+            list.right() + 2.
+        } else {
+            list.left() - w - 2.
+        };
+        let y = list.top().min(screen.bottom() - h);
+        return Rect::from_min_size(pos2(x, y), vec2(w, h));
+    }
+    // On a narrow editor there is no useful column to either side. Stack
+    // adjacent to the list, retaining the available scrollable space.
+    let below = screen.bottom() - list.bottom() - 2.;
+    let above = list.top() - screen.top() - 2.;
+    let height = h.min(above.max(below).max(1.));
+    let y = if below >= height {
+        list.bottom() + 2.
+    } else {
+        (list.top() - height - 2.).max(screen.top())
+    };
+    Rect::from_min_size(pos2(list.left(), y), vec2(list.width(), height))
 }
 
 impl App {
@@ -196,6 +258,8 @@ impl App {
         {
             return;
         }
+        self.inline_toolbar(ctx);
+        self.resolve_selection();
         let d = self.doc();
         let head = d.b.primary().head;
         if self.suggest.origin != Some((self.current(), d.b.revision, head)) {
@@ -262,7 +326,16 @@ impl App {
         let height = row * rows as f32;
         let rect = place(screen, anchor, vec2(width + 2., height + 2.), false);
         let selected = self.suggest.selected.min(self.suggest.items.len() - 1);
+        let mut fonts = [
+            FontId::monospace(self.prefs.size),
+            FontId::monospace(self.prefs.size),
+        ];
+        let family = FontFamily::Name("mono-bold".into());
+        if !prefix.is_empty() && ctx.fonts(|f| f.families().contains(&family)) {
+            fonts[1] = FontId::new(self.prefs.size, family);
+        }
         let mut picked = None;
+        let mut details = self.suggest.details;
         area(Id::new("completion"), rect).show(ctx, |ui| {
             surface(ui, p.list_bg, p.list_border).show(ui, |ui| {
                 ui.set_width(width);
@@ -285,16 +358,17 @@ impl App {
                     for n in range {
                         let item = &self.suggest.items[n];
                         let (_, resp) = ui.allocate_exact_size(vec2(width, row), Sense::click());
-                        completion_row(
+                        if completion_row(
                             ui,
                             &resp,
                             item,
-                            n == selected,
+                            (n == selected, details),
                             &prefix,
-                            FontId::monospace(self.prefs.size),
+                            &fonts,
                             p,
-                        );
-                        if resp.clicked() {
+                        ) {
+                            details = true;
+                        } else if resp.clicked() {
                             picked = Some(n);
                         }
                     }
@@ -303,50 +377,82 @@ impl App {
                 ctx.data_mut(|d| d.insert_temp(key, (id.0, id.1, id.2, selected, top)));
             });
         });
-        if self.suggest.details {
+        if details {
             let item = &self.suggest.items[selected];
             let docs = &item.documentation;
             let info = detail(item);
-            let room = (screen.right() - rect.right()).max(rect.left() - screen.left());
-            let w = (room - 3.).clamp(80., 350.);
-            let h = rect.height().clamp(74., 280.).min(screen.height());
-            let x = if screen.right() - rect.right() >= w {
-                rect.right() + 2.
-            } else {
-                (rect.left() - w - 2.).max(screen.left())
-            };
-            let y = rect.top().min(screen.bottom() - h);
-            area(
-                Id::new("suggest-details"),
-                Rect::from_min_size(pos2(x, y), vec2(w, h)),
-            )
-            .show(ctx, |ui| {
-                surface(ui, p.list_bg, p.list_border)
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        ui.set_width((w - 18.).max(1.));
-                        floating_scroll(ui);
-                        ScrollArea::vertical()
-                            .max_height((h - 18.).max(1.))
-                            .show(ui, |ui| {
-                                if !info.is_empty() {
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(info).monospace().color(p.list_fg),
-                                        )
-                                        .wrap(),
-                                    );
-                                }
-                                if !docs.is_empty() {
-                                    ui.add(Label::new(RichText::new(docs).color(p.list_fg)).wrap());
-                                }
-                                if info.is_empty() && docs.is_empty() {
-                                    ui.weak("No additional information");
-                                }
-                            });
-                    });
-            });
+            let pane = details_rect(screen, rect);
+            let loading = item
+                .edit
+                .as_ref()
+                .and_then(|p| p.resolve.as_ref())
+                .and_then(|r| {
+                    self.suggest
+                        .resolution
+                        .filter(|(ticket, _)| *ticket == r.ticket)
+                })
+                .is_some_and(|(_, start)| {
+                    let elapsed = start.elapsed();
+                    if elapsed < Duration::from_secs(3) {
+                        ctx.request_repaint_after(Duration::from_secs(3) - elapsed);
+                        true
+                    } else {
+                        false
+                    }
+                });
+            if pane.height() >= 38. && pane.width() >= 60. {
+                area(Id::new("suggest-details"), pane).show(ctx, |ui| {
+                    surface(ui, p.list_bg, p.list_border)
+                        .inner_margin(8)
+                        .show(ui, |ui| {
+                            let body = pane.size() - vec2(18., 18.);
+                            ui.set_width(body.x);
+                            ui.set_min_height(20.);
+                            let close = Rect::from_min_size(
+                                pane.right_top() + vec2(-26., 4.),
+                                Vec2::splat(18.),
+                            );
+                            if help_control(ui, close, icons::CLOSE, "Close Details", true) {
+                                details = false;
+                            }
+                            floating_scroll(ui);
+                            ScrollArea::vertical()
+                                .id_salt(("completion-documentation", selected, head))
+                                .max_height(body.y)
+                                .show(ui, |ui| {
+                                    ui.set_width((body.x - 20.).max(1.));
+                                    if !info.is_empty() {
+                                        let title = declaration(
+                                            ctx,
+                                            info,
+                                            &d.ext,
+                                            fonts[0].clone(),
+                                            p.list_fg,
+                                        );
+                                        ui.add(Label::new(title).wrap().selectable(false));
+                                    }
+                                    if !docs.is_empty() {
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(docs).size(13.).color(p.list_fg),
+                                            )
+                                            .wrap()
+                                            .selectable(false),
+                                        );
+                                    }
+                                    if info.is_empty() && docs.is_empty() {
+                                        ui.weak(if loading {
+                                            "Loading details…"
+                                        } else {
+                                            "No additional information"
+                                        });
+                                    }
+                                });
+                        });
+                });
+            }
         }
+        self.suggest.details = details;
         if let Some(n) = picked {
             self.suggest.selected = n;
             self.accept_suggestion(ctx, ctx.input(|i| i.modifiers.shift));
@@ -512,7 +618,7 @@ pub(super) fn help_popup(
                 .or_else(|| text.split_once('\n'))
                 .unwrap_or((text, ""));
             let label = &label[..label.floor_char_boundary(4096.min(label.len()))];
-            let rail = if verbosity.is_some_and(|v| v.more || v.level > 0) {
+            let rail = if verbosity.is_some_and(|v| v.more || v.less) {
                 23.
             } else {
                 0.
@@ -584,7 +690,8 @@ pub(super) fn help_popup(
                         ) {
                             reply.verbosity = Some(v.level + 1);
                         }
-                        if v.level > 0
+                        if v.less
+                            && v.level > 0
                             && help_control(
                                 ui,
                                 button(rail.bottom() - 36.),
@@ -707,6 +814,10 @@ impl App {
             self.language.cycle_hints(reply.cycle);
             ctx.request_repaint();
         } else if let Some(level) = reply.verbosity {
+            if self.language.verbosity.is_some_and(|v| v.extension) {
+                self.extension_hover(*head, false, level);
+                return;
+            }
             let (row, column) = b.row_col(*head);
             let path = d.path.clone();
             if let Some(intelligence::Client::TypeScript(client)) = &self.language.client
@@ -714,6 +825,133 @@ impl App {
             {
                 client.hover_at(&path, row, column, level);
             }
+        }
+    }
+}
+
+impl App {
+    fn inline_toolbar(&mut self, ctx: &Context) {
+        use Action::*;
+        let Some(ghost) = self.inline_ghost(ctx) else {
+            return;
+        };
+        if self.language.hover.is_some() || self.provider.modal() {
+            return;
+        }
+        let Some(anchor) = self.doc().view.text_rect(ghost.head, ghost.head) else {
+            return;
+        };
+        self.inline_shown();
+        let doc = self.doc();
+        let Some(pointer) = ctx.pointer_hover_pos() else {
+            return;
+        };
+        let id = Id::new("inline-toolbar");
+        let glyph = ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(self.prefs.size), 'M'));
+        let on_text = ghost.lines.iter().enumerate().any(|(i, line)| {
+            let x = if i == 0 {
+                anchor.left()
+            } else {
+                doc.view.code.map_or(anchor.left(), |r| r.left())
+            };
+            Rect::from_min_size(
+                pos2(x, anchor.top() + i as f32 * anchor.height()),
+                vec2(glyph * line.chars().count() as f32, anchor.height()),
+            )
+            .expand(1.)
+            .contains(pointer)
+        });
+        let screen = ctx.content_rect().shrink(4.);
+        let location = place(screen, anchor, vec2(230., 28.), true);
+        let retained = ctx
+            .memory(|m| m.area_rect(id))
+            .is_some_and(|rect| rect.expand(4.).contains(pointer) && rect.intersects(location));
+        if !on_text && !retained {
+            return;
+        }
+        let p = tokens();
+        let (index, len) = self.inline_index();
+        let mut action = None;
+        area(id, location).show(ctx, |ui| {
+            surface(ui, p.bg, p.border).show(ui, |ui| {
+                let (r, _) =
+                    ui.allocate_exact_size(location.size() - Vec2::splat(2.), Sense::hover());
+                let bounds =
+                    |x: f32, w: f32| Rect::from_min_size(r.min + vec2(x, 3.), vec2(w, 20.));
+                if help_control(
+                    ui,
+                    bounds(3., 20.),
+                    icons::CHEVRON_LEFT,
+                    "Show Previous Inline Suggestion (Alt+[)",
+                    len > 1,
+                ) {
+                    action = Some(InlinePrevious);
+                }
+                ui.painter_at(r).text(
+                    bounds(23., 38.).center(),
+                    Align2::CENTER_CENTER,
+                    format!("{}/{}", index + 1, len),
+                    FontId::proportional(11.),
+                    p.fg,
+                );
+                if help_control(
+                    ui,
+                    bounds(61., 20.),
+                    icons::CHEVRON_RIGHT,
+                    "Show Next Inline Suggestion (Alt+])",
+                    len > 1,
+                ) {
+                    action = Some(InlineNext);
+                }
+                ui.painter().vline(
+                    r.left() + 84.,
+                    bounds(0., 2.).y_range(),
+                    Stroke::new(1f32, p.border),
+                );
+                for (i, (caption, tip, key)) in [
+                    ("Accept", "Accept Inline Suggestion (Tab)", InlineAccept),
+                    ("Word", "Accept Next Word (Ctrl+Right)", InlineWord),
+                    ("Line", "Accept Next Line", InlineLine),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let rect = match i {
+                        0 => bounds(88., 45.),
+                        1 => bounds(134., 38.),
+                        _ => bounds(173., 29.),
+                    };
+                    let resp = ui
+                        .interact(rect, id.with(i), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(*tip);
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 3, colors().hover);
+                    }
+                    ui.painter_at(r).text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        *caption,
+                        FontId::proportional(12.),
+                        if i == 0 { colors().link } else { p.fg },
+                    );
+                    if resp.clicked() {
+                        action = Some(*key);
+                    }
+                }
+                if help_control(
+                    ui,
+                    bounds(204., 20.),
+                    icons::CLOSE,
+                    "Hide Inline Suggestion (Escape)",
+                    true,
+                ) {
+                    action = Some(InlineHide);
+                }
+            });
+        });
+        if let Some(action) = action {
+            self.inline_command(ctx, action);
         }
     }
 }

@@ -230,6 +230,12 @@ class Hover {
         this.range = range;
     }
 }
+class VerboseHover extends Hover {
+    constructor(contents, range, canIncreaseVerbosity, canDecreaseVerbosity) {
+        super(contents, range);
+        Object.assign(this, { canIncreaseVerbosity, canDecreaseVerbosity });
+    }
+}
 class CompletionItem {
     constructor(label, kind) {
         Object.assign(this, { label, kind });
@@ -397,8 +403,10 @@ const enums = {
     EndOfLine: { LF: 1, CRLF: 2 },
     QuickPickItemKind: { Separator: -1, Default: 0 },
     InputBoxValidationSeverity: { Info: 1, Warning: 2, Error: 3 },
+    SourceControlInputBoxValidationType: { Error: 0, Warning: 1, Information: 2 },
     CodeActionTriggerKind: { Invoke: 1, Automatic: 2 },
     DocumentHighlightKind: { Text: 0, Read: 1, Write: 2 },
+    HoverVerbosityAction: { Increase: 0, Decrease: 1 },
     SymbolKind: {
         File: 0,
         Module: 1,
@@ -461,6 +469,9 @@ const enums = {
     CompletionItemTag: { Deprecated: 1 },
     CompletionTriggerKind: { Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 },
     InlineCompletionTriggerKind: { Invoke: 0, Automatic: 1 },
+    PartialAcceptTriggerKind:{Unknown:0,Word:1,Line:2,Suggest:3},
+    InlineCompletionEndOfLifeReasonKind:{Accepted:0,Rejected:1,Ignored:2},
+    InlineCompletionsDisposeReasonKind:{Other:0,Empty:1,TokenCancellation:2,LostRace:3,NotTaken:4},
     InlayHintKind: { Type: 1, Parameter: 2 },
     FoldingRangeKind: { Comment: 1, Imports: 2, Region: 3 },
     DocumentPasteTriggerKind: { Automatic: 0, PasteAs: 1 },
@@ -551,7 +562,9 @@ class WorkspaceEdit {
         return this._entries.some(e => e.kind === 'text' && e.uri.toString() === uri.toString());
     }
     get(uri) {
-        return this._entries.filter(e => e.kind === 'text' && e.uri.toString() === uri.toString()).map(e => e.edit);
+        return this._entries
+            .filter(e => e.kind === 'text' && e.uri.toString() === uri.toString())
+            .map(e => e.edit);
     }
     set(uri, edits) {
         if (edits == null) {
@@ -698,6 +711,11 @@ class InlineValueEvaluatableExpression extends EvaluatableExpression {}
 class DocumentHighlight {
     constructor(range, kind = enums.DocumentHighlightKind.Text) {
         Object.assign(this, { range, kind });
+    }
+}
+class MultiDocumentHighlight {
+    constructor(uri, highlights) {
+        Object.assign(this, { uri, highlights });
     }
 }
 class DocumentSymbol {
@@ -1043,6 +1061,7 @@ module.exports = {
     SnippetString,
     Location,
     Hover,
+    VerboseHover,
     CompletionItem,
     CompletionList,
     Diagnostic,
@@ -1079,6 +1098,7 @@ module.exports = {
     InlineValueVariableLookup,
     InlineValueEvaluatableExpression,
     DocumentHighlight,
+    MultiDocumentHighlight,
     DocumentSymbol,
     InlineCompletionList,
     InlineCompletionItem,

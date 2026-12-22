@@ -10,6 +10,14 @@ function createTesting(host, window, builtins) {
         sources = new WeakMap(),
         records = new WeakMap();
     const history = [];
+    const native = require('./extension-test-bridge.cjs')(host, { controllers, jobs, records, discover, launch });
+    function releaseJob(job) {
+        if (!jobs.delete(job)) return;
+        // A run handler can return before its background task ends. Keep the
+        // cancellation token live until the last run using it has ended.
+        if (![...jobs].some(next => next.source === job.source)) job.source.dispose();
+        native.mark();
+    }
     function itemCollection(controller, parent) {
         const items = new Map();
         function check(item) {
@@ -37,6 +45,7 @@ function createTesting(host, window, builtins) {
                 items.set(item.id, item);
                 record.container = result;
                 record.parent = parent;
+                native.mark();
             },
             replace(next) {
                 for (const item of next) check(item);
@@ -49,6 +58,7 @@ function createTesting(host, window, builtins) {
                 items.delete(id);
                 const record = records.get(item);
                 record.parent = record.container = undefined;
+                native.mark();
             },
             [Symbol.iterator]() {
                 return items.entries();
@@ -81,6 +91,17 @@ function createTesting(host, window, builtins) {
                 };
                 item.children = itemCollection(controller, item);
                 records.set(item, state);
+                native.observe(
+                    item,
+                    'label',
+                    'description',
+                    'sortText',
+                    'range',
+                    'tags',
+                    'busy',
+                    'canResolveChildren',
+                    'error'
+                );
                 return item;
             },
             createRunProfile(label, kind, runHandler, isDefault = false, tag, supportsContinuousRun = false) {
@@ -99,15 +120,19 @@ function createTesting(host, window, builtins) {
                         if (value !== isDefault) {
                             isDefault = value;
                             event.fire(value);
+                            native.mark();
                         }
                     },
                     onDidChangeDefault: event.event,
                     dispose() {
                         profiles.delete(profile);
                         event.dispose();
+                        native.mark();
                     }
                 };
                 profiles.add(profile);
+                native.observe(profile, 'label', 'tag', 'supportsContinuousRun');
+                native.mark();
                 return profile;
             },
             createTestRun(request, name, persist = true) {
@@ -120,16 +145,17 @@ function createTesting(host, window, builtins) {
                     output = '';
                 function state(item, status, messages = [], duration) {
                     if (ended) throw new Error('This test run has already ended');
-                    if (records.get(item)?.controller !== controller) throw new Error('Unexpected test controller');
+                    if (records.get(item)?.controller !== controller)
+                        throw new Error('Unexpected test controller');
                     const result = { status, messages: [].concat(messages), duration };
                     states.set(item, result);
                     results.set(item, result);
+                    native.mark();
                 }
                 function release() {
-                    jobs.delete(job);
+                    releaseJob(job);
                     dispose.fire();
                     dispose.dispose();
-                    if (!sources.has(request)) source.dispose();
                 }
                 const run = {
                     name,
@@ -145,7 +171,9 @@ function createTesting(host, window, builtins) {
                     appendOutput(text, location, item) {
                         if (ended) throw new Error('This test run has already ended');
                         const label = item?.label ?? location?.uri?.path;
-                        output = (output + (label ? label + ': ' : '') + text).slice(-65536);
+                        const line = (label ? label + ': ' : '') + text;
+                        output = (output + line).slice(-65536);
+                        native.append(controller, line);
                     },
                     addCoverage(file) {
                         if (ended) throw new Error('This test run has already ended');
@@ -154,13 +182,32 @@ function createTesting(host, window, builtins) {
                     end() {
                         if (ended) return;
                         ended = true;
-                        jobs.delete(job);
+                        releaseJob(job);
+                        for (const [item, result] of states) {
+                            if (result.status === 'Queued' || result.status === 'Running') {
+                                const next = { status: 'Skipped', messages: [] };
+                                states.set(item, next);
+                                if (results.get(item) === result) results.set(item, next);
+                            }
+                        }
                         const counts = new Map();
                         for (const r of states.values()) counts.set(r.status, (counts.get(r.status) || 0) + 1);
                         const summary = [...counts].map(([label, n]) => n + ' ' + label.toLowerCase()).join(', ');
-                        host.message('info', (name || controller.label) + ' · ' + (summary || 'No tests reported'));
+                        host.message(
+                            'info',
+                            (name || controller.label) + ' · ' + (summary || 'No tests reported')
+                        );
                         if (persist) {
-                            history.unshift({ controller, owner, request, run, states, coverage, output, release });
+                            history.unshift({
+                                controller,
+                                owner,
+                                request,
+                                run,
+                                states,
+                                coverage,
+                                output,
+                                release
+                            });
                             if (history.length > 20) history.pop().release();
                         } else release();
                         changed();
@@ -168,6 +215,7 @@ function createTesting(host, window, builtins) {
                 };
                 const job = { controller, source, run };
                 jobs.add(job);
+                native.mark();
                 changed();
                 return run;
             },
@@ -180,10 +228,12 @@ function createTesting(host, window, builtins) {
                     }
                     for (const item of [].concat(items)) clear(item);
                 }
+                native.mark();
             },
             dispose() {
                 if (controllers.get(id)?.controller !== controller) return;
                 controllers.delete(id);
+                native.remove(controller);
                 for (const profile of profiles) profile.dispose();
                 for (const job of jobs)
                     if (job.controller === controller) {
@@ -198,6 +248,8 @@ function createTesting(host, window, builtins) {
         };
         controller.items = itemCollection(controller);
         controllers.set(id, { controller, owner, profiles, results });
+        native.observe(controller, 'label', 'resolveHandler', 'refreshHandler');
+        native.mark();
         changed();
         return controller;
     }
@@ -209,7 +261,11 @@ function createTesting(host, window, builtins) {
         const records = await discover();
         if (!records.length) return host.message('info', 'No enabled test controllers were found.');
         if (records.length === 1) return records[0];
-        const rows = records.map(record => ({ label: record.controller.label, description: record.owner, record }));
+        const rows = records.map(record => ({
+            label: record.controller.label,
+            description: record.owner,
+            record
+        }));
         return (await host.pick(rows, { title: 'Select Test Controller' }))?.record;
     }
     async function refresh() {
@@ -235,22 +291,33 @@ function createTesting(host, window, builtins) {
         const choice = await host.pick(rows, { title: 'Run ' + (item?.label || controller.label) + '?' });
         const profile = choice?.profile;
         if (!profile || !profiles.has(profile)) return;
-        const request = new TestRunRequest(item ? [item] : undefined, undefined, profile, false);
+        launch(record, item ? [item] : undefined, profile, false, false);
+    }
+    function launch(record, items, profile, continuous, fromPanel) {
+        const { controller, owner } = record;
+        const request = new TestRunRequest(items, undefined, profile, continuous);
         const source = new CancellationTokenSource(),
             job = { source, controller };
         sources.set(request, source);
         jobs.add(job);
+        native.mark();
         changed();
         // Keep the command pipe available for a cancellation while the run is active.
         setImmediate(async () => {
             try {
-                if (!source.token.isCancellationRequested)
+                if (
+                    !source.token.isCancellationRequested &&
+                    record.profiles.has(profile) &&
+                    controllers.get(controller.id) === record
+                )
                     await host.runAs(owner, () => profile.runHandler(request, source.token));
             } catch (e) {
-                if (!source.token.isCancellationRequested) host.failure(e, 'Run Tests');
+                if (!source.token.isCancellationRequested) {
+                    if (fromPanel) native.error(e, controller);
+                    else host.failure(e, 'Run Tests');
+                }
             } finally {
-                jobs.delete(job);
-                source.dispose();
+                releaseJob(job);
                 changed();
             }
         });
@@ -335,7 +402,9 @@ function createTesting(host, window, builtins) {
                 const item = await host.pick(details, { title: row.label });
                 if (item) {
                     const { Range } = require('./extension-types.cjs');
-                    const selection = item.location.start ? item.location : new Range(item.location, item.location);
+                    const selection = item.location.start
+                        ? item.location
+                        : new Range(item.location, item.location);
                     await window.showTextDocument(row.file.uri, { selection });
                 }
             } finally {
@@ -373,12 +442,14 @@ function createTesting(host, window, builtins) {
             );
         }
         if (jobs.size) result.push(['testing.cancelRun', 'Testing: Cancel Extension Tests']);
-        if (history.length) result.push(['testing.showMostRecentOutput', 'Testing: Show Latest Extension Results']);
+        if (history.length)
+            result.push(['testing.showMostRecentOutput', 'Testing: Show Latest Extension Results']);
         return result;
     }
     function dispose() {
+        native.dispose();
         for (const { controller } of controllers.values()) controller.dispose();
     }
-    return { api: { createTestController }, commands, dispose };
+    return { api: { createTestController }, commands, dispose, receive: native.receive };
 }
 module.exports = createTesting;

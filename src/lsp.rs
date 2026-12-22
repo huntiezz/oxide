@@ -337,6 +337,8 @@ impl SignatureHelp {
 pub struct Verbosity {
     pub level: u8,
     pub more: bool,
+    pub less: bool,
+    pub extension: bool,
 }
 
 #[derive(Debug)]
@@ -349,12 +351,22 @@ pub enum Event {
         Option<crate::semantic::Data>,
     ),
     RefreshTokens,
+    RefreshAnnotations(bool),
+    InlineReady,
+    Inline(PathBuf, crate::inline::Request, Vec<Completion>),
+    Annotations(
+        PathBuf,
+        crate::annotations::Request,
+        crate::annotations::Data,
+    ),
     Highlights(
         PathBuf,
         crate::document_highlights::Request,
         Option<Vec<crate::document_highlights::Mark>>,
+        Option<Vec<crate::document_highlights::Mark>>,
     ),
     Completions(Vec<Completion>),
+    Resolved(PathBuf, u64, Option<completion::Detail>),
     Definition(PathBuf, usize, usize),
     Provider(PathBuf, u64, ProviderResult),
     Formatted(PathBuf, String),
@@ -367,15 +379,20 @@ enum Action {
     Sync(PathBuf, String, String),
     Close(PathBuf),
     Query(Query, PathBuf),
+    LensReferences(PathBuf, ProviderRequest, Value),
     Message(Value),
     Failed(String),
     Stop,
 }
 
-#[derive(Clone, PartialEq, Eq)]
 enum Query {
+    Inline(crate::inline::Request),
+    Inlays(crate::annotations::Request),
+    Lenses(crate::annotations::Request),
+    LensDetail(Box<crate::annotations::Batch>),
     Provider(ProviderRequest),
     Complete(usize, usize, u64),
+    Resolve(completion::Resolver),
     Tokens(crate::semantic::Request),
     Highlights(crate::document_highlights::Request),
     Accepted(Value),
@@ -454,6 +471,12 @@ impl Client {
         let _ = self.tx.send(Action::Close(path.into()));
     }
 
+    pub fn lens_references(&mut self, path: &Path, request: ProviderRequest, params: Value) {
+        let _ = self
+            .tx
+            .send(Action::LensReferences(path.into(), request, params));
+    }
+
     pub fn execute_completion(&mut self, path: &Path, params: Value) {
         let _ = self
             .tx
@@ -479,6 +502,24 @@ impl Client {
             .send(Action::Query(Query::Hover(line, column), path.into()));
     }
 
+    pub fn inline(&mut self, path: &Path, request: crate::inline::Request) {
+        let _ = self
+            .tx
+            .send(Action::Query(Query::Inline(request), path.into()));
+    }
+    pub fn annotations(&mut self, path: &Path, request: crate::annotations::Request) {
+        use crate::annotations::Kind;
+        let query = match request.kind {
+            Kind::Hints(_) => Query::Inlays(request),
+            Kind::Lenses(_) => Query::Lenses(request),
+        };
+        let _ = self.tx.send(Action::Query(query, path.into()));
+    }
+    pub fn resolve(&mut self, path: &Path, request: completion::Resolver) {
+        let _ = self
+            .tx
+            .send(Action::Query(Query::Resolve(request), path.into()));
+    }
     pub fn highlights(&mut self, path: &Path, request: crate::document_highlights::Request) {
         let _ = self
             .tx
@@ -647,19 +688,27 @@ fn serve(
             "initializationOptions": options,
             "capabilities":{
                 "general":{"positionEncodings":["utf-16"]},
-                "workspace":{"semanticTokens":{"refreshSupport":true},"workspaceFolders":true,"configuration":true,"executeCommand":{"dynamicRegistration":false},
+                "experimental":if rust {
+                    json!({"commands":{"commands":["rust-analyzer.showReferences"]}})
+                } else {json!({})},
+                "workspace":{"codeLens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},
+                    "semanticTokens":{"refreshSupport":true},"workspaceFolders":true,"configuration":true,"executeCommand":{"dynamicRegistration":false},
                     "workspaceEdit":{"documentChanges":true}},
                 "textDocument":{
                     "semanticTokens":crate::semantic::capabilities(),
                     "documentHighlight":{"dynamicRegistration":false},
+                    "inlayHint":{"dynamicRegistration":false},
+                    "inlineCompletion":{"dynamicRegistration":false},
+                    "codeLens":{"dynamicRegistration":false},
                     "completion":{
                         "completionItem":{
                             "snippetSupport":true,"insertReplaceSupport":true,"preselectSupport":true,
                             "insertTextModeSupport":{"valueSet":[1,2]},
                             "documentationFormat":["plaintext","markdown"],
+                            "resolveSupport":{"properties":["detail","documentation"]},
                             "labelDetailsSupport":true
                         },
-                        "completionList":{"itemDefaults":["insertTextFormat","editRange","insertTextMode"]},
+                        "completionList":{"itemDefaults":["insertTextFormat","editRange","insertTextMode","data"]},
                         "completionItemKind":{"valueSet":(1..=25).collect::<Vec<_>>()}
                     },
                     "signatureHelp":{
@@ -697,6 +746,10 @@ fn serve(
         signature_help: false,
         semantic: None,
         highlights: false,
+        resolve: false,
+        inlays: false,
+        lenses: false,
+        resolve_lenses: false,
         completion_commands: Vec::new(),
         ready: false,
         early: Vec::new(),
@@ -763,6 +816,9 @@ fn serve(
             }
             Some(Action::Close(path)) => server.close(path),
             Some(Action::Query(q, path)) => server.query(q, path),
+            Some(Action::LensReferences(path, request, params)) => {
+                server.lens_references(path, request, &params)
+            }
         }
     };
     let _ = child.kill();
@@ -800,6 +856,10 @@ struct Server<'a> {
     signature_help: bool,
     semantic: Option<crate::semantic::Legend>,
     highlights: bool,
+    resolve: bool,
+    inlays: bool,
+    lenses: bool,
+    resolve_lenses: bool,
     completion_commands: Vec<String>,
     ready: bool,
     early: Vec<(Query, PathBuf, u64)>,
@@ -903,7 +963,7 @@ impl Server<'_> {
                     }
                 }
             }
-            Query::Highlights(request) if self.highlights => (
+            Query::Highlights(ref request) if self.highlights => (
                 "textDocument/documentHighlight",
                 json!({
                     "textDocument":{"uri":doc.uri},"position":{"line":request.row,"character":request.column},
@@ -921,7 +981,28 @@ impl Server<'_> {
                 };
                 query
             }
+            Query::Inline(request) => ("textDocument/inlineCompletion", request.lsp(&doc.uri)),
+            Query::Inlays(request) if self.inlays => (
+                "textDocument/inlayHint",
+                json!({
+                    "textDocument":{"uri":doc.uri},"range":request.lsp_range()
+                }),
+            ),
+            Query::Lenses(_) if self.lenses => (
+                "textDocument/codeLens",
+                json!({"textDocument":{"uri":doc.uri}}),
+            ),
+            Query::Inlays(_) | Query::Lenses(_) | Query::LensDetail(_) => return,
             Query::Complete(row, col, _) => ("textDocument/completion", at(row, col)),
+            Query::Resolve(ref request) => {
+                let completion::Target::LanguageServer(item) = &*request.target else {
+                    return;
+                };
+                if !self.resolve {
+                    return;
+                }
+                ("completionItem/resolve", item.clone())
+            }
             Query::Accepted(ref params) => {
                 if !self
                     .completion_commands
@@ -957,7 +1038,8 @@ impl Server<'_> {
         self.next += 1;
         self.pending.retain(|pending_id, (kind, _, _)| {
             if !matches!(q, Query::Accepted(_))
-                && std::mem::discriminant(kind) == std::mem::discriminant(&q)
+                && (std::mem::discriminant(kind) == std::mem::discriminant(&q)
+                    || matches!((&q, &*kind), (Query::Lenses(_), Query::LensDetail(_))))
             {
                 (self.send)(
                     json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":pending_id}}),
@@ -971,6 +1053,51 @@ impl Server<'_> {
         (self.send)(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
     }
 
+    // A client-side command can already contain exact result locations.
+    // Normalize them on this worker against the same open buffers, local URI
+    // policy and trusted root as ordinary language-server references.
+    fn lens_references(&self, path: PathBuf, request: ProviderRequest, params: &Value) {
+        let args = &params["arguments"];
+        if !request.trusted
+            || request.kind != Provider::References
+            || !self.docs.contains_key(&path)
+            || !matches!(
+                params["command"].as_str(),
+                Some("rust-analyzer.showReferences" | "editor.action.showReferences")
+            )
+            || !local_path(&args[0]).is_some_and(|p| providers::same_path(&p, &path))
+            || !args[2].is_array()
+        {
+            (self.emit)(Event::Provider(
+                path,
+                request.id,
+                ProviderResult::Locations(vec![]),
+            ));
+            return;
+        }
+        self.decode_provider(path, request, &args[2]);
+    }
+    fn decode_provider(&self, path: PathBuf, request: ProviderRequest, result: &Value) {
+        let root = local_path(&self.folders[0]["uri"]).unwrap_or_default();
+        let files = self
+            .docs
+            .iter()
+            .map(|(path, doc)| (path, doc.text.as_str(), Some(doc.version)));
+        let reply = providers::decode(providers::Wire::Lsp, &request, &path, &root, files, result);
+        (self.emit)(Event::Provider(path, request.id, reply));
+    }
+
+    fn next_lens(&mut self, path: PathBuf, version: u64, mut batch: crate::annotations::Batch) {
+        if let Some((method, params)) = batch.next_task() {
+            let id = self.next;
+            self.next += 1;
+            self.pending
+                .insert(id, (Query::LensDetail(Box::new(batch)), path, version));
+            (self.send)(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        } else {
+            (self.emit)(Event::Annotations(path, batch.request, batch.finish()));
+        }
+    }
     fn message(&mut self, v: Value) -> io::Result<()> {
         let params = &v["params"];
         if let Some(method) = v["method"].as_str() {
@@ -998,6 +1125,12 @@ impl Server<'_> {
                             .collect(),
                     ),
                     "workspace/workspaceFolders" => self.folders.clone(),
+                    "workspace/inlayHint/refresh" | "workspace/codeLens/refresh" => {
+                        (self.emit)(Event::RefreshAnnotations(
+                            method == "workspace/inlayHint/refresh",
+                        ));
+                        Value::Null
+                    }
                     "workspace/semanticTokens/refresh" => {
                         (self.emit)(Event::RefreshTokens);
                         Value::Null
@@ -1028,7 +1161,14 @@ impl Server<'_> {
                     .get(&path)
                     .is_some_and(|doc| doc.version == version)
             {
-                (self.emit)(if let Query::Tokens(request) = kind {
+                if let Query::LensDetail(mut batch) = kind {
+                    batch.resolve(&Value::Null);
+                    self.next_lens(path, version, *batch);
+                    return Ok(());
+                }
+                (self.emit)(if let Query::Resolve(request) = kind {
+                    Event::Resolved(path, request.ticket, None)
+                } else if let Query::Tokens(request) = kind {
                     Event::Semantic(path, request, None)
                 } else if let Query::Signature(_, _, ticket) = kind {
                     Event::Signature(path, ticket, None)
@@ -1051,6 +1191,16 @@ impl Server<'_> {
             self.signature_help = provider.is_object() || *provider == true;
             self.semantic =
                 crate::semantic::Legend::server(&result["capabilities"]["semanticTokensProvider"]);
+            let inline = &result["capabilities"]["inlineCompletionProvider"];
+            if inline.is_object() || *inline == true {
+                (self.emit)(Event::InlineReady);
+            }
+            let inlays = &result["capabilities"]["inlayHintProvider"];
+            self.inlays = inlays.is_object() || *inlays == true;
+            let lenses = &result["capabilities"]["codeLensProvider"];
+            self.lenses = lenses.is_object() || *lenses == true;
+            self.resolve_lenses = lenses["resolveProvider"] == true;
+            self.resolve = result["capabilities"]["completionProvider"]["resolveProvider"] == true;
             self.completion_commands = result["capabilities"]["executeCommandProvider"]["commands"]
                 .as_array()
                 .into_iter()
@@ -1086,26 +1236,46 @@ impl Server<'_> {
             && version == doc.version
         {
             match kind {
-                Query::Provider(request) => {
-                    let root = local_path(&self.folders[0]["uri"]).unwrap_or_default();
-                    let files = self
-                        .docs
-                        .iter()
-                        .map(|(path, doc)| (path, doc.text.as_str(), Some(doc.version)));
-                    let reply = providers::decode(
-                        providers::Wire::Lsp,
-                        &request,
-                        &path,
-                        &root,
-                        files,
-                        result,
-                    );
-                    (self.emit)(Event::Provider(path, request.id, reply));
-                }
+                Query::Provider(request) => self.decode_provider(path, request, result),
                 Query::Accepted(_) => {}
+                Query::Inline(request) => {
+                    let items = crate::inline::protocol(&path, &doc.text, request, result);
+                    (self.emit)(Event::Inline(path, request, items));
+                }
+                Query::Inlays(request) => {
+                    let data = crate::annotations::lsp_hints(&doc.text, request, result);
+                    (self.emit)(Event::Annotations(path, request, data));
+                }
+                Query::Lenses(request) => {
+                    let batch = crate::annotations::Batch::protocol(
+                        request,
+                        &doc.text,
+                        result,
+                        self.resolve_lenses,
+                    );
+                    self.next_lens(path, version, batch);
+                }
+                Query::LensDetail(mut batch) => {
+                    batch.resolve(result);
+                    self.next_lens(path, version, *batch);
+                }
+                Query::Resolve(request) => {
+                    let completion::Target::LanguageServer(item) = &*request.target else {
+                        return Ok(());
+                    };
+                    let detail = (result["label"] == item["label"]).then(|| completion::Detail {
+                        display: if result["detail"].as_str().is_some() {
+                            item_detail(result)
+                        } else {
+                            String::new()
+                        },
+                        documentation: brief(&hover_text(&result["documentation"]), 4096),
+                    });
+                    (self.emit)(Event::Resolved(path, request.ticket, detail));
+                }
                 Query::Highlights(request) => {
                     let marks = crate::document_highlights::protocol(&doc.text, result);
-                    (self.emit)(Event::Highlights(path, request, marks));
+                    (self.emit)(Event::Highlights(path, request, marks, None));
                 }
                 Query::Tokens(request) => {
                     let data = self
@@ -1126,7 +1296,10 @@ impl Server<'_> {
                         completion::Snapshot::native(&rope, &path, revision, row, col)
                     {
                         (self.emit)(Event::Completions(completions_at(
-                            result, prefix, &snapshot,
+                            result,
+                            prefix,
+                            &snapshot,
+                            self.resolve,
                         )));
                     }
                 }
@@ -1239,7 +1412,7 @@ impl Server<'_> {
     }
 }
 
-fn file_uri(path: &Path) -> io::Result<String> {
+pub(crate) fn file_uri(path: &Path) -> io::Result<String> {
     Url::from_file_path(std::path::absolute(path)?)
         .map(String::from)
         .map_err(|()| io::Error::other("Expected an absolute local path"))
@@ -1520,13 +1693,43 @@ fn completions(result: &Value, prefix: &str) -> Vec<Completion> {
     let rope = ropey::Rope::from_str(prefix);
     let at =
         completion::Snapshot::native(&rope, Path::new("test"), 1, 0, rope.len_chars()).unwrap();
-    completions_at(result, prefix, &at)
+    completions_at(result, prefix, &at, false)
 }
-fn completions_at(result: &Value, prefix: &str, at: &completion::Snapshot<'_>) -> Vec<Completion> {
+
+fn item_detail(entry: &Value) -> String {
+    let mut parts = [
+        &entry["labelDetails"]["detail"],
+        &entry["detail"],
+        &entry["labelDetails"]["description"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>();
+    parts.dedup();
+    brief(&parts.join("  "), 512)
+}
+
+fn completions_at(
+    result: &Value,
+    prefix: &str,
+    at: &completion::Snapshot<'_>,
+    resolve: bool,
+) -> Vec<Completion> {
     let Some(items) = result.as_array().or_else(|| result["items"].as_array()) else {
         return Vec::new();
     };
-    let format = &result["itemDefaults"]["insertTextFormat"];
+    let defaults = &result["itemDefaults"];
+    let format = &defaults["insertTextFormat"];
+    // Keep at most 2 MiB of wire data for lazy metadata. Avoid cloning a
+    // large shared data block for every returned completion.
+    let mut budget = if resolve { 2 * 1024 * 1024 } else { 0 };
+    let default_bytes = if resolve {
+        defaults.get("data").map_or(0, |v| v.to_string().len())
+    } else {
+        0
+    };
     // Some servers return every known member. Rank before truncating so that
     // even symbols near the end of the alphabet can reach the suggestion UI.
     let prefix = prefix.to_lowercase();
@@ -1535,25 +1738,9 @@ fn completions_at(result: &Value, prefix: &str, at: &completion::Snapshot<'_>) -
         .filter_map(|v| {
             let label = v["label"].as_str()?;
             let filter = v["filterText"].as_str().unwrap_or(label);
-            let score = if prefix.is_empty() {
-                0
-            } else {
-                let candidate = filter.to_lowercase();
-                if candidate == prefix {
-                    0
-                } else if candidate.starts_with(&prefix) {
-                    1
-                } else if candidate.contains(&prefix) {
-                    2
-                } else {
-                    let mut chars = candidate.chars();
-                    if prefix.chars().all(|c| chars.any(|ch| ch == c)) {
-                        3
-                    } else {
-                        4
-                    }
-                }
-            };
+            // The final edit range can be narrower than the lexical word.
+            // Keep lower-ranked replies until the workbench checks the range.
+            let score = completion::quality(&prefix, filter).unwrap_or((4, 0));
             Some(((score, v["sortText"].as_str().unwrap_or(label)), v))
         })
         .collect();
@@ -1578,25 +1765,34 @@ fn completions_at(result: &Value, prefix: &str, at: &completion::Snapshot<'_>) -
                 .as_u64()
                 .filter(|n| (1..=25).contains(n))
                 .unwrap_or(1);
-            let mut detail = [
-                &entry["labelDetails"]["detail"],
-                &entry["detail"],
-                &entry["labelDetails"]["description"],
-            ]
-            .into_iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>();
-            detail.dedup();
+            let mut plan = at.lsp(entry, defaults)?;
+            if budget > 0 && (!entry["detail"].is_string() || entry["documentation"].is_null()) {
+                let inherits_data = entry.get("data").is_none() && default_bytes != 0;
+                let bytes = entry.to_string().len() + if inherits_data { default_bytes } else { 0 };
+                if bytes <= budget.min(65536) {
+                    let mut raw = entry.clone();
+                    if inherits_data {
+                        raw["data"] = defaults["data"].clone();
+                    }
+                    for key in ["insertTextFormat", "insertTextMode"] {
+                        if raw.get(key).is_none() && defaults[key].is_u64() {
+                            raw[key] = defaults[key].clone();
+                        }
+                    }
+                    plan.resolve = Some(completion::Resolver::new(
+                        completion::Target::LanguageServer(raw),
+                    ));
+                    budget -= bytes;
+                }
+            }
             Some(Completion {
                 label: label.into(),
                 insert: completion::normalized(insert),
-                detail: brief(&detail.join("  "), 512),
+                detail: item_detail(entry),
                 kind: kind as u32,
                 documentation: brief(&hover_text(&entry["documentation"]), 4096),
                 snippet: entry.get("insertTextFormat").unwrap_or(format) == 2,
-                edit: Some(at.lsp(entry, &result["itemDefaults"])?),
+                edit: Some(plan),
             })
         })
         .take(512)
@@ -1806,10 +2002,152 @@ mod tests {
             signature_help: false,
             semantic: None,
             highlights: false,
+            resolve: false,
+            inlays: false,
+            lenses: false,
+            resolve_lenses: false,
             completion_commands: Vec::new(),
             ready: false,
             early: Vec::new(),
         }
+    }
+
+    #[test]
+    fn lens_reference_commands_only_peek_local_targets_of_the_synced_origin() {
+        let sent = RefCell::new(Vec::new());
+        let received = RefCell::new(Vec::new());
+        let send = |v| sent.borrow_mut().push(v);
+        let emit = |event| received.borrow_mut().push(event);
+        let mut server = test_server(&send, &emit);
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let path = root.path().join("sample.rs");
+        let external = other.path().join("outside.rs");
+        std::fs::write(&external, "must remain external").unwrap();
+        let uri = file_uri(&path).unwrap();
+        let outside = file_uri(&external).unwrap();
+        server.folders = json!([{"uri":file_uri(root.path()).unwrap()}]);
+        server
+            .message(json!({"id":1,"result":{"capabilities":{}}}))
+            .unwrap();
+        server
+            .sync(path.clone(), "Rust".into(), "🙂 xyz".into())
+            .unwrap();
+        let before = sent.borrow().len();
+        let range = json!({"start":{"line":0,"character":3},"end":{"line":0,"character":6}});
+        let make = |source: &str| {
+            json!({"command":"rust-analyzer.showReferences","arguments":[source,range["start"],[
+                {"uri":uri,"range":range},{"uri":outside,"range":range},{"uri":"https://invalid.invalid/","range":range}
+            ]]})
+        };
+        let mut req = ProviderRequest {
+            id: 25,
+            kind: Provider::References,
+            line: 0,
+            column: 2,
+            end_line: 0,
+            end_column: 2,
+            trusted: true,
+        };
+        server.lens_references(path.clone(), req.clone(), &make(&uri));
+        assert!(
+            matches!(received.borrow().last(),Some(Event::Provider(p,25,ProviderResult::Locations(v)))
+            if *p==path && v.len()==1 && v[0].column==2 && v[0].end_column==5 && v[0].label=="🙂 xyz")
+        );
+        server.lens_references(path.clone(), req.clone(), &make(&outside));
+        assert!(
+            matches!(received.borrow().last(),Some(Event::Provider(_,25,ProviderResult::Locations(v))) if v.is_empty())
+        );
+        req.trusted = false;
+        server.lens_references(path, req, &make(&uri));
+        assert!(
+            matches!(received.borrow().last(),Some(Event::Provider(_,25,ProviderResult::Locations(v))) if v.is_empty())
+        );
+        assert_eq!(sent.borrow().len(), before, "no server command executed");
+    }
+
+    #[test]
+    fn inlays_inline_and_lazy_lenses_are_concurrent_and_discard_superseded_edits() {
+        use crate::annotations::{Data, Kind, Request};
+        let sent = RefCell::new(Vec::new());
+        let received = RefCell::new(Vec::new());
+        let send = |v| sent.borrow_mut().push(v);
+        let emit = |event| received.borrow_mut().push(event);
+        let mut server = test_server(&send, &emit);
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sample.rs");
+        let text = "🙂 pri";
+        let mut doc = crate::Doc::new("sample.rs".into(), text, Some(path.clone()));
+        doc.b.set_cursor(5, false);
+        server
+            .message(json!({"id":1,"result":{"capabilities":{
+                "codeLensProvider":{"resolveProvider":true},
+                "inlineCompletionProvider":{}, "inlayHintProvider":true
+            }}}))
+            .unwrap();
+        assert!(
+            received
+                .borrow()
+                .iter()
+                .any(|e| matches!(e, Event::InlineReady))
+        );
+        server
+            .sync(path.clone(), "Rust".into(), text.into())
+            .unwrap();
+        let hints = Request::new(Kind::Hints(Default::default()), &doc, 0..1, true, None);
+        let lenses = Request::new(Kind::Lenses(Default::default()), &doc, 0..1, true, None);
+        let inline = crate::inline::Request::new(0, &doc, true, None);
+        server.query(Query::Inlays(hints), path.clone());
+        server.query(Query::Lenses(lenses), path.clone());
+        server.query(Query::Inline(inline), path.clone());
+        {
+            let sent = sent.borrow();
+            let last = &sent[sent.len() - 3..];
+            assert_eq!(last[0]["method"], "textDocument/inlayHint");
+            assert_eq!(last[0]["params"]["range"]["end"]["character"], 6);
+            assert_eq!(last[1]["method"], "textDocument/codeLens");
+            assert_eq!(last[2]["method"], "textDocument/inlineCompletion");
+            assert_eq!(last[2]["params"]["position"]["character"], 6);
+            assert_eq!(last[2]["params"]["context"]["triggerKind"], 1);
+        }
+        let range = json!({"start":{"line":0,"character":3},"end":{"line":0,"character":6}});
+        server
+            .message(json!({"id":3,"result":[
+                {"range":range,"data":0},{"range":range,"data":1}
+            ]}))
+            .unwrap();
+        server.message(json!({"id":2,"result":[
+            {"position":{"line":0,"character":3},"label":[{"value":"param:"}],"kind":2,"paddingRight":true}
+        ]})).unwrap();
+        server
+            .message(json!({"id":4,"result":{"items":[
+                {"insertText":"print!()", "range":range}
+            ]}}))
+            .unwrap();
+        assert!(received.borrow().iter().any(|e|matches!(e,Event::Annotations(_,r, Data::Hints(v)) if *r==hints && v.len()==1 && v[0].at==2 && v[0].text=="param:" && v[0].right)));
+        assert!(received.borrow().iter().any(|e|matches!(e,Event::Inline(_,r,v) if *r==inline && v[0].insert=="print!()" && v[0].edit.as_ref().unwrap().replace==Some(2..5))));
+        assert_eq!(sent.borrow().last().unwrap()["method"], "codeLens/resolve");
+        assert_eq!(sent.borrow().last().unwrap()["params"]["data"], 0);
+        server
+            .message(json!({"id":5,"error":{"code":-32001,"message":"not ready"}}))
+            .unwrap();
+        assert_eq!(sent.borrow().last().unwrap()["params"]["data"], 1);
+        server.message(json!({"id":6,"result":{"range":range, "command":{"title":"Find references","command":"references"}}})).unwrap();
+        assert!(received.borrow().iter().any(|e|matches!(e,Event::Annotations(_,r, Data::Lenses(v)) if *r==lenses && v.len()==1 && v[0].title=="Find references")));
+        server.query(Query::Lenses(lenses), path.clone());
+        server
+            .message(json!({"id":7,"result":[{"range":range, "data":2}]}))
+            .unwrap();
+        server.query(Query::Inline(inline), path.clone());
+        let count = received.borrow().len();
+        server.sync(path, "Rust".into(), "updated".into()).unwrap();
+        server
+            .message(json!({"id":8,"result":{"range":range, "command":{"title":"Old lens"}}}))
+            .unwrap();
+        server
+            .message(json!({"id":9,"result":[{"insertText":"stale"}]}))
+            .unwrap();
+        assert_eq!(received.borrow().len(), count);
     }
 
     #[test]
@@ -1854,6 +2192,86 @@ mod tests {
             "range":{"start":{"line":0,"character":6},"end":{"line":0,"character":11}}}]}))
             .unwrap();
         assert!(matches!(&received.borrow()[2], Event::Definition(p, 0, 6) if p == &path));
+    }
+
+    #[test]
+    fn resolve_uses_item_data_and_cancels_stale_selection_or_document() {
+        let sent = RefCell::new(Vec::new());
+        let received = RefCell::new(Vec::new());
+        let send = |v| sent.borrow_mut().push(v);
+        let emit = |event| received.borrow_mut().push(event);
+        let mut server = test_server(&send, &emit);
+        let path = std::env::current_dir().unwrap().join("metadata.rs");
+        server
+            .message(json!({"id":1,"result":{"capabilities":{
+                "completionProvider":{"resolveProvider":true}
+            }}}))
+            .unwrap();
+        server
+            .sync(path.clone(), "Rust".into(), "🙂 f".into())
+            .unwrap();
+        server.query(Query::Complete(0, 3, 42), path.clone());
+        server
+            .message(json!({"id":2,"result":{
+                "itemDefaults":{"data":{"n":1},"insertTextFormat":2},
+                "items":[{"label":"first","insertText":"first($1)"},{"label":"foo","data":{"n":2}}]
+            }}))
+            .unwrap();
+        let Event::Completions(items) = received.borrow_mut().pop().unwrap() else {
+            panic!("no completion list")
+        };
+        let request = |index: usize| {
+            items[index]
+                .edit
+                .as_ref()
+                .unwrap()
+                .resolve
+                .as_ref()
+                .unwrap()
+                .clone()
+        };
+        assert_ne!(request(0).ticket, request(1).ticket);
+        server.query(Query::Resolve(request(0)), path.clone());
+        assert_eq!(sent.borrow()[3]["method"], "completionItem/resolve");
+        assert_eq!(sent.borrow()[3]["params"]["data"]["n"], 1);
+        assert_eq!(sent.borrow()[3]["params"]["insertTextFormat"], 2);
+        server.query(Query::Resolve(request(1)), path.clone());
+        assert_eq!(sent.borrow()[4]["method"], "$/cancelRequest");
+        assert_eq!(sent.borrow()[5]["params"]["data"]["n"], 2);
+        received.borrow_mut().clear();
+        server
+            .message(json!({"id":3,"result":{"label":"first","detail":"stale"}}))
+            .unwrap();
+        assert!(received.borrow().is_empty());
+        server
+            .message(json!({"id":4,"result":{"label":"foo","detail":"fn foo()",
+            "documentation":{"kind":"plaintext","value":"Call foo."},"insertText":"unexpected",
+            "additionalTextEdits":[{"newText":"unexpected"}]}}))
+            .unwrap();
+        let Event::Resolved(file, key, Some(detail)) = received.borrow_mut().pop().unwrap() else {
+            panic!("no metadata")
+        };
+        assert_eq!(file, path);
+        assert_eq!(key, request(1).ticket);
+        assert_eq!(detail.display, "fn foo()");
+        assert_eq!(detail.documentation, "Call foo.");
+        assert_eq!(items[1].insert, "foo");
+        server.query(Query::Resolve(request(0)), path.clone());
+        server
+            .message(json!({"id":5,"result":{"label":"foo","detail":"wrong"}}))
+            .unwrap();
+        assert!(matches!(
+            received.borrow_mut().pop(),
+            Some(Event::Resolved(_, _, None))
+        ));
+        server.query(Query::Resolve(request(0)), path.clone());
+        server
+            .sync(path.clone(), "Rust".into(), "🙂 fo".into())
+            .unwrap();
+        server
+            .message(json!({"id":6,"result":{"label":"first","detail":"stale"}}))
+            .unwrap();
+        assert!(received.borrow().is_empty());
     }
 
     #[test]

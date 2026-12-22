@@ -8,14 +8,10 @@ fn installed() -> Option<PathBuf> {
         .filter(|p| p.is_absolute() && p.is_file()) {
         return Some(exe);
     }
+    if let Some(binary)=workbench_install::managed(){return Some(binary);}
     let exe=std::env::current_exe().ok()?;
     let base=exe.parent()?;
-    #[cfg(target_os = "windows")]
-    let rel="workbench/Oxide Workbench.exe";
-    #[cfg(target_os = "macos")]
-    let rel="workbench/Oxide Workbench.app/Contents/MacOS/Oxide Workbench";
-    #[cfg(not(any(target_os = "windows",target_os = "macos")))]
-    let rel="workbench/oxide-workbench";
+    let rel=workbench_install::PROGRAM;
     #[cfg(target_os = "macos")]
     if base.ends_with("Contents/MacOS") &&
         let Some(p)=base.ancestors().nth(3).and_then(|b| lsp::installed_file(b,rel)) {
@@ -26,13 +22,8 @@ fn installed() -> Option<PathBuf> {
 impl App {
     pub fn extension_workbench(&mut self,ctx:&Context) {
         let Some(binary)=installed() else {
-            let choice=rfd::MessageDialog::new()
-                .set_title("Oxide Workbench")
-                .set_description("The optional Code – OSS workbench supports extensions that require the full upstream API, webviews and debugging. It has a separate profile.\n\nExtract its workbench folder beside the Oxide executable, or set OXIDE_WORKBENCH_BINARY to its full path.")
-                .set_buttons(rfd::MessageButtons::OkCancelCustom("Get Workbench".into(),"Cancel".into())).show();
-            if matches!(choice,rfd::MessageDialogResult::Custom(ref s) if s=="Get Workbench") {
-                ctx.open_url(egui::OpenUrl::new_tab("https://github.com/huntiezz/oxide/releases/latest"));
-            }
+            clear_focus(ctx);
+            self.workbench.open=true;
             return;
         };
         if !self.welcome && self.doc().dirty() {

@@ -1,6 +1,8 @@
 //! Coordinate native language requests with the exact editor state they came from.
 use super::*;
 use lsp::{EditAction, Provider, ProviderRequest, ProviderResult, Target, providers::Refactor};
+#[path = "extension_locations.rs"]
+mod locations;
 #[path = "provider_ui.rs"]
 mod ui;
 
@@ -47,6 +49,7 @@ pub(super) struct State {
     index: usize,
     focus: bool,
     started: Option<Instant>,
+    extension_locations: Option<locations::Pending>,
 }
 impl State {
     #[cfg(feature = "visual-tests")]
@@ -97,6 +100,27 @@ fn operation(action: Action) -> Option<&'static str> {
 }
 impl App {
     pub(super) fn provider_command(&mut self, ctx: &Context, action: Action) {
+        self.start_provider(ctx, action, None);
+    }
+
+    pub(super) fn lens_references(&mut self, ctx: &Context, at: usize, params: serde_json::Value) {
+        let d = self.doc();
+        let Some(path) = d.path.as_deref() else {
+            return;
+        };
+        if !self.trusted_file() || self.language.synced.get(path) != Some(&d.b.revision) {
+            return;
+        }
+        self.doc_mut().b.set_cursor(at, false);
+        self.start_provider(ctx, Action::References, Some(params));
+    }
+
+    fn start_provider(
+        &mut self,
+        ctx: &Context,
+        action: Action,
+        locations: Option<serde_json::Value>,
+    ) {
         if self.welcome || self.multiple.is_some() {
             self.notice("Open a document to use language features.");
             return;
@@ -109,6 +133,17 @@ impl App {
             self.provider_fallback(ctx, action, None);
             return;
         }
+        self.provider_origin(action);
+        if action == Action::Rename {
+            let d = self.doc();
+            let query = d.b.rope.slice(language_ui::symbol(d)).to_string();
+            self.provider.open(Mode::Rename, query);
+        } else {
+            self.send_provider(ctx, None, locations);
+        }
+    }
+
+    fn provider_origin(&mut self, action: Action) {
         self.provider.close();
         self.provider.preview_requested = false;
         self.provider.resolve = None;
@@ -124,13 +159,6 @@ impl App {
             id: self.provider.serial,
             action,
         });
-        if action == Action::Rename {
-            let d = self.doc();
-            let query = d.b.rope.slice(language_ui::symbol(d)).to_string();
-            self.provider.open(Mode::Rename, query);
-        } else {
-            self.send_provider(ctx, None);
-        }
     }
     fn provider_fallback(&mut self, ctx: &Context, action: Action, error: Option<String>) {
         if let Some(op) = operation(action)
@@ -148,7 +176,12 @@ impl App {
             self.notice("This command needs a matching language tool or extension.");
         }
     }
-    fn send_provider(&mut self, ctx: &Context, new_name: Option<String>) {
+    fn send_provider(
+        &mut self,
+        ctx: &Context,
+        new_name: Option<String>,
+        locations: Option<serde_json::Value>,
+    ) {
         use Action::*;
         self.sync_language(ctx, true);
         let Some(origin) = self.provider.origin.as_ref().filter(|o| o.valid(self)) else {
@@ -192,7 +225,17 @@ impl App {
             trusted: self.trusted_file(),
         };
         if let Some(client) = &mut self.language.client {
-            client.provider(&origin.path, req);
+            if let Some(params) = locations {
+                let (intelligence::Client::Protocol(server)
+                | intelligence::Client::Web(server)
+                | intelligence::Client::Luau(server)) = client
+                else {
+                    return;
+                };
+                server.lens_references(&origin.path, req, params);
+            } else {
+                client.provider(&origin.path, req);
+            }
             self.provider.started = Some(Instant::now());
             ctx.request_repaint_after(Duration::from_secs(12));
         } else {
@@ -418,10 +461,11 @@ impl App {
         }
         self.provider.resolve = Some(refactor);
         self.provider.preview_requested = true;
-        self.send_provider(ctx, None);
+        self.send_provider(ctx, None, None);
     }
 
     pub(super) fn provider_picker(&mut self, ctx: &Context) {
+        self.poll_extension_locations(ctx);
         if self
             .provider
             .started
@@ -457,7 +501,7 @@ impl App {
                 clear_focus(ctx);
                 match mode {
                     Mode::Rename => {
-                        self.send_provider(ctx, Some(self.provider.query.trim().to_owned()))
+                        self.send_provider(ctx, Some(self.provider.query.trim().to_owned()), None)
                     }
                     Mode::Locations(targets) => {
                         if let Some(target) = targets.get(index) {

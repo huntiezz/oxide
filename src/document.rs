@@ -15,48 +15,73 @@ pub fn name(path: &Path) -> String {
         .into()
 }
 
-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Encoding {
-    #[default] Utf8,
+    #[default]
+    Utf8,
     Utf16Le,
     Utf16Be,
 }
-impl Encoding{
-    pub fn label(self,bom:bool)->&'static str{
+impl Encoding {
+    pub fn label(self, bom: bool) -> &'static str {
         match self {
-            Self::Utf8 if bom=>"UTF-8 with BOM",
-            Self::Utf8=>"UTF-8",
-            Self::Utf16Le=>"UTF-16 LE",
-            Self::Utf16Be=>"UTF-16 BE",
+            Self::Utf8 if bom => "UTF-8 with BOM",
+            Self::Utf8 => "UTF-8",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Utf16Be => "UTF-16 BE",
         }
     }
-    fn decode(bytes:Vec<u8>)->io::Result<(Self,String)>{
-        let mode=if bytes.starts_with(&[0xff,0xfe]) {Self::Utf16Le}
-            else if bytes.starts_with(&[0xfe,0xff]){Self::Utf16Be}
-            else {Self::Utf8};
-        let text=match mode{
-            Self::Utf8=>String::from_utf8(bytes).map_err(|_|io::Error::other("Choose a UTF-8 or BOM-marked UTF-16 text file."))?,
-            _=>{
-                if !bytes.len().is_multiple_of(2){return Err(io::Error::other("Incomplete UTF-16 code unit."));}
+    fn decode(bytes: Vec<u8>) -> io::Result<(Self, String)> {
+        let mode = if bytes.starts_with(&[0xff, 0xfe]) {
+            Self::Utf16Le
+        } else if bytes.starts_with(&[0xfe, 0xff]) {
+            Self::Utf16Be
+        } else {
+            Self::Utf8
+        };
+        let text = match mode {
+            Self::Utf8 => String::from_utf8(bytes)
+                .map_err(|_| io::Error::other("Choose a UTF-8 or BOM-marked UTF-16 text file."))?,
+            _ => {
+                if !bytes.len().is_multiple_of(2) {
+                    return Err(io::Error::other("Incomplete UTF-16 code unit."));
+                }
                 // Keep the decoded BOM. Buffer consumes it and records the
                 // original presence, just like UTF-8 with BOM.
-                let units=bytes.chunks_exact(2).map(|pair| {
-                    let bytes=[pair[0],pair[1]];
-                    if mode==Self::Utf16Le {u16::from_le_bytes(bytes)}else{u16::from_be_bytes(bytes)}
+                let units = bytes.as_chunks::<2>().0.iter().map(|pair| {
+                    let bytes = [pair[0], pair[1]];
+                    if mode == Self::Utf16Le {
+                        u16::from_le_bytes(bytes)
+                    } else {
+                        u16::from_be_bytes(bytes)
+                    }
                 });
-                char::decode_utf16(units).collect::<Result<String,_>>().map_err(|_|io::Error::other("Invalid UTF-16 sequence."))?
+                char::decode_utf16(units)
+                    .collect::<Result<String, _>>()
+                    .map_err(|_| io::Error::other("Invalid UTF-16 sequence."))?
             }
         };
-        if text.contains('\0'){return Err(io::Error::other("This file contains binary data."));}
-        Ok((mode,text))
+        if text.contains('\0') {
+            return Err(io::Error::other("This file contains binary data."));
+        }
+        Ok((mode, text))
     }
-    fn write(self,to:&mut impl Write,text:&str)->io::Result<()>{
-        if self==Self::Utf8{return to.write_all(text.as_bytes());}
-        let mut bytes=Vec::with_capacity(16*1024);
-        for unit in text.encode_utf16(){
-            let pair=if self==Self::Utf16Le {unit.to_le_bytes()}else{unit.to_be_bytes()};
+    fn write(self, to: &mut impl Write, text: &str) -> io::Result<()> {
+        if self == Self::Utf8 {
+            return to.write_all(text.as_bytes());
+        }
+        let mut bytes = Vec::with_capacity(16 * 1024);
+        for unit in text.encode_utf16() {
+            let pair = if self == Self::Utf16Le {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            };
             bytes.extend_from_slice(&pair);
-            if bytes.len()>=16*1024 {to.write_all(&bytes)?;bytes.clear();}
+            if bytes.len() >= 16 * 1024 {
+                to.write_all(&bytes)?;
+                bytes.clear();
+            }
         }
         to.write_all(&bytes)
     }
@@ -74,17 +99,19 @@ pub struct Doc {
     pub ext: String,
     pub b: Buffer,
     pub view: View,
-    pub(crate) group:crate::groups::Slot,
-    pub(crate) navigation:crate::breadcrumbs::Index,
+    pub(crate) group: crate::groups::Slot,
+    pub(crate) navigation: crate::breadcrumbs::Index,
     pub syntax: Syntax,
-    pub encoding:Encoding,
+    pub encoding: Encoding,
     saved: Option<(Rope, bool, bool, Encoding)>,
 }
 impl Doc {
     pub fn new(title: String, text: &str, path: Option<PathBuf>) -> Self {
         let b = Buffer::new(text);
         let ext = extension(&title);
-        let saved = path.as_ref().map(|_| (b.rope.clone(), b.bom, b.crlf, Encoding::Utf8));
+        let saved = path
+            .as_ref()
+            .map(|_| (b.rope.clone(), b.bom, b.crlf, Encoding::Utf8));
         Self {
             listed: true,
             title,
@@ -96,8 +123,8 @@ impl Doc {
             ext,
             b,
             view: View::default(),
-            group:Default::default(),
-            navigation:Default::default(),
+            group: Default::default(),
+            navigation: Default::default(),
             syntax: Syntax::default(),
             encoding: Encoding::Utf8,
             saved,
@@ -110,29 +137,30 @@ impl Doc {
         doc
     }
     pub fn host_path(&self) -> Option<&Path> {
-        self.path.as_deref().or_else(|| self.uri.as_deref().map(Path::new))
+        self.path
+            .as_deref()
+            .or_else(|| self.uri.as_deref().map(Path::new))
     }
     pub fn open(path: &Path) -> io::Result<Self> {
         let meta = path.metadata()?;
         if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
             return Err(io::Error::other("Choose a text file up to 128 MiB"));
         }
-        let (encoding,text)=Encoding::decode(fs::read(path)?)?;
-        let mut doc=Self::new(name(path), &text, Some(path.to_owned()));
-        doc.encoding=encoding;
+        let (encoding, text) = Encoding::decode(fs::read(path)?)?;
+        let mut doc = Self::new(name(path), &text, Some(path.to_owned()));
+        doc.encoding = encoding;
         doc.accept_saved();
         Ok(doc)
     }
     pub fn dirty(&self) -> bool {
         self.b.dirty()
-            || self
-                .saved
-                .as_ref()
-                .is_some_and(|(_, bom, crlf,encoding)| *bom != self.b.bom || *crlf != self.b.crlf || *encoding!=self.encoding)
+            || self.saved.as_ref().is_some_and(|(_, bom, crlf, encoding)| {
+                *bom != self.b.bom || *crlf != self.b.crlf || *encoding != self.encoding
+            })
     }
-    pub(crate) fn accept_saved(&mut self){
+    pub(crate) fn accept_saved(&mut self) {
         self.b.mark_saved();
-        self.saved=Some((self.b.rope.clone(),self.b.bom,self.b.crlf,self.encoding));
+        self.saved = Some((self.b.rope.clone(), self.b.bom, self.b.crlf, self.encoding));
     }
     pub fn write(&mut self, path: &Path, overwrite: bool) -> io::Result<()> {
         let same = self.path.as_deref() == Some(path);
@@ -140,9 +168,13 @@ impl Doc {
             && !overwrite
             && let Some((rope, bom, crlf, encoding)) = &self.saved
         {
-            let (actual,disk) = Encoding::decode(fs::read(path)?)?;
+            let (actual, disk) = Encoding::decode(fs::read(path)?)?;
             let baseline = Buffer::new(&disk);
-            if *encoding!=actual || baseline.rope != *rope || *bom != baseline.bom || *crlf != baseline.crlf {
+            if *encoding != actual
+                || baseline.rope != *rope
+                || *bom != baseline.bom
+                || *crlf != baseline.crlf
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "File changed on disk. Use Save As to keep a separate copy.",
@@ -151,17 +183,17 @@ impl Doc {
         }
         // A refactor can propose a new file without writing it. A file
         // created externally while the preview was open must win the race.
-        let new_document=same && self.saved.is_none() && !overwrite;
+        let new_document = same && self.saved.is_none() && !overwrite;
         let target = if !new_document && path.exists() {
             path.canonicalize()?
         } else {
             path.to_owned()
         };
         let mut tmp = tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
-        if self.encoding!=Encoding::Utf8 && !self.b.bom {
+        if self.encoding != Encoding::Utf8 && !self.b.bom {
             return Err(io::Error::other("UTF-16 requires a byte order mark."));
         }
-        self.encoding.write(&mut tmp,&self.b.encoded())?;
+        self.encoding.write(&mut tmp, &self.b.encoded())?;
         if let Ok(meta) = target.metadata() {
             let perm = meta.permissions();
             if perm.readonly() {
@@ -177,7 +209,10 @@ impl Doc {
         }
         self.accept_saved();
         self.uri = None;
-        if !same {self.language_id = None; self.navigation=Default::default();}
+        if !same {
+            self.language_id = None;
+            self.navigation = Default::default();
+        }
         self.b.read_only = false;
         self.path = Some(path.to_owned());
         self.title = name(path);
@@ -205,8 +240,11 @@ impl Doc {
         }
     }
     pub fn language(&self) -> &str {
-        if self.language_id.is_some() && self.ext.is_empty() {
-            return self.language_id.as_deref().unwrap_or("Plain Text");
+        if let Some(id) = &self.language_id {
+            return crate::languages::by_id(id).map_or(id.as_str(), |m| m.label());
+        }
+        if let Some(mode) = crate::languages::by_extension(&self.ext) {
+            return mode.label();
         }
         match self.ext.as_str() {
             "rs" => "Rust",
@@ -275,13 +313,19 @@ mod tests {
         doc.path = Some(p.clone());
         doc.b.insert("export class Timeline {}");
         fs::write(&p, "concurrent edit").unwrap();
-        assert_eq!(doc.write(&p, false).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            doc.write(&p, false).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
         assert!(doc.b.dirty());
         assert_eq!(fs::read_to_string(&p).unwrap(), "concurrent edit");
         let other = dir.path().join("NewTimeline.ts");
         doc.path = Some(other.clone());
         doc.write(&other, false).unwrap();
-        assert_eq!(fs::read_to_string(&other).unwrap(), "export class Timeline {}");
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            "export class Timeline {}"
+        );
         assert!(!doc.b.dirty());
     }
     #[test]
@@ -303,40 +347,50 @@ mod tests {
 mod codec_tests {
     use super::*;
     #[test]
-    fn utf16_preserves_order_crlf_astral_characters_and_detects_conflicts(){
-        let dir=tempfile::tempdir().unwrap();
-        let file=dir.path().join("Café.txt");
-        let text="λ 🖋\r\n文件\r\n";
-        let mut doc=Doc::new("x.txt".into(),text,None);
-        let mut expected=text.to_owned();
-        for mode in [Encoding::Utf16Le,Encoding::Utf16Be]{
-            doc.b.bom=true;doc.encoding=mode;
-            doc.write(&file,false).unwrap();
-            let raw=fs::read(&file).unwrap();
-            assert_eq!(raw.len(),2+2*expected.encode_utf16().count());
-            let mut other=Doc::open(&file).unwrap();
-            assert_eq!(other.encoding,mode);
+    fn utf16_preserves_order_crlf_astral_characters_and_detects_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Café.txt");
+        let text = "λ 🖋\r\n文件\r\n";
+        let mut doc = Doc::new("x.txt".into(), text, None);
+        let mut expected = text.to_owned();
+        for mode in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            doc.b.bom = true;
+            doc.encoding = mode;
+            doc.write(&file, false).unwrap();
+            let raw = fs::read(&file).unwrap();
+            assert_eq!(raw.len(), 2 + 2 * expected.encode_utf16().count());
+            let mut other = Doc::open(&file).unwrap();
+            assert_eq!(other.encoding, mode);
             assert!(other.b.bom && other.b.crlf && !other.dirty());
-            assert_eq!(other.b.text(),expected.replace("\r\n","\n"));
+            assert_eq!(other.b.text(), expected.replace("\r\n", "\n"));
             other.b.insert("😃");
-            expected.insert(0,'😃');
-            other.write(&file,false).unwrap();
-            assert_eq!(doc.write(&file,false).unwrap_err().kind(),io::ErrorKind::AlreadyExists);
-            let mut changed=raw;
+            expected.insert(0, '😃');
+            other.write(&file, false).unwrap();
+            assert_eq!(
+                doc.write(&file, false).unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            let mut changed = raw;
             changed.pop();
             assert!(Encoding::decode(changed).is_err());
-            doc=other;
+            doc = other;
         }
-        doc.b.bom=false;
-        doc.encoding=Encoding::Utf8;
+        doc.b.bom = false;
+        doc.encoding = Encoding::Utf8;
         assert!(doc.dirty());
-        doc.write(&file,false).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(),format!("😃😃{text}"));
+        doc.write(&file, false).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("😃😃{text}"));
         assert!(!doc.dirty());
     }
     #[test]
     fn malformed_surrogates_and_binary_data_do_not_turn_into_text() {
-        for invalid in [vec![0xff,0xfe,0,0xd8],vec![0xfe,0xff,0xdc,0],vec![0xff,0xfe,0,0],vec![0x0],vec![0x80]]{
+        for invalid in [
+            vec![0xff, 0xfe, 0, 0xd8],
+            vec![0xfe, 0xff, 0xdc, 0],
+            vec![0xff, 0xfe, 0, 0],
+            vec![0x0],
+            vec![0x80],
+        ] {
             assert!(Encoding::decode(invalid).is_err());
         }
     }

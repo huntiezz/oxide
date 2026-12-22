@@ -1084,9 +1084,11 @@ fn real_js_debug_compiled_typescript_source_map() {
 fn real_js_debug_workspace_close_reaps_launch() {
     // Drop the session without calling Stop or polling another UI frame.
     // The test program would write a marker and exit if it survived closing.
-    let tmp=tempfile::tempdir().unwrap();
-    let file=tmp.path().join("closing.cjs");
-    fs::write(&file,r#"const fs = require('node:fs');
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("closing.cjs");
+    fs::write(
+        &file,
+        r#"const fs = require('node:fs');
 console.log('running-fixture');
 const deadline = Date.now() + 12000;
 const timer = setInterval(() => {
@@ -1097,19 +1099,29 @@ const timer = setInterval(() => {
     clearInterval(timer);
   }
 }, 30);
-"#).unwrap();
-    let config=config::load(tmp.path(),Some(&file)).unwrap();
-    let ctx=Context::default();
-    let mut points=Breakpoints::new();
-    let mut session=Session::new(config[0].resolve(&[]).unwrap(),&ctx).unwrap();
-    wait_until(&ctx,&mut session,&mut points,|s|{
-        s.console.lines.iter().any(|r|r.text.contains("running-fixture"))
+"#,
+    )
+    .unwrap();
+    let config = config::load(tmp.path(), Some(&file)).unwrap();
+    let ctx = Context::default();
+    let mut points = Breakpoints::new();
+    let mut session = Session::new(config[0].resolve(&[]).unwrap(), &ctx).unwrap();
+    wait_until(&ctx, &mut session, &mut points, |s| {
+        s.console
+            .lines
+            .iter()
+            .any(|r| r.text.contains("running-fixture"))
     });
-    let started=Instant::now();
+    let started = Instant::now();
     drop(session);
-    assert!(started.elapsed()<Duration::from_secs(5),"Supervisor shutdown exceeded the bound");
-    fs::write(tmp.path().join("may-finish"),"ok").unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "Supervisor shutdown exceeded the bound"
+    );
+    fs::write(tmp.path().join("may-finish"), "ok").unwrap();
     thread::sleep(Duration::from_millis(450));
-    assert!(!tmp.path().join("escaped").exists(),"Workspace close left a launched Node process running");
+    assert!(
+        !tmp.path().join("escaped").exists(),
+        "Workspace close left a launched Node process running"
+    );
 }
-

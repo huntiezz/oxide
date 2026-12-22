@@ -243,12 +243,22 @@ impl Session {
         )
     }
 
-    pub(crate) fn insert_at(
-        b: &mut Buffer,
+    pub(crate) fn preview(
+        b: &Buffer,
         raw: &str,
         title: &str,
-        mut placement: Placement,
-    ) -> Option<Session> {
+        range: Range<usize>,
+    ) -> Option<String> {
+        let placement = Placement {
+            shifted: range.start,
+            range,
+            extra: Vec::new(),
+            indent: false,
+        };
+        Self::expand(b, raw, title, &placement).map(|result| result.text)
+    }
+
+    fn expand(b: &Buffer, raw: &str, title: &str, placement: &Placement) -> Option<Expansion> {
         let c = b.primary();
         let start = placement.range.start;
         if b.read_only || start > placement.range.end || placement.range.end > b.len() {
@@ -324,6 +334,16 @@ impl Session {
         if expansion.aborted {
             return None;
         }
+        Some(expansion)
+    }
+
+    pub(crate) fn insert_at(
+        b: &mut Buffer,
+        raw: &str,
+        title: &str,
+        mut placement: Placement,
+    ) -> Option<Session> {
+        let expansion = Self::expand(b, raw, title, &placement)?;
         let end = expansion.len;
         let mut stops = expansion.stops;
         let final_stop = stops

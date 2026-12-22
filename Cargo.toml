@@ -24,6 +24,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 regex = "1"
 ignore = "0.4"
+globset = "0.4"
 portable-pty = "0.9.0"
 vt100 = "0.16.2"
 rfd = "0.15"
@@ -43,6 +44,10 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no
 [target.'cfg(target_os = "linux")'.dependencies]
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.101.0", default-features = false, features = ["Win32_Graphics_DirectWrite", "Win32_Foundation"] }
+ab_glyph = "0.2.32"
 
 [profile.release]
 opt-level = 3

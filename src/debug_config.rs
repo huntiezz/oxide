@@ -624,3 +624,18 @@ impl Config {
         })
     }
 }
+
+/// Test Explorer launches use the standard JavaScript adapter and review.
+pub(super) fn node_test_launch(
+    root: &Path,
+    file: &Path,
+    flags: Vec<String>,
+    additional: &[PathBuf],
+) -> Result<Launch, String> {
+    Config{
+        name:"Debug Node.js Tests".into(),kind:"node".into(),request:"launch".into(),
+        root:root.to_owned(),file:Some(file.to_owned()),
+        values:json!({"name":"Debug Node.js Tests","type":"node","request":"launch","program":file,"cwd":root,
+            "runtimeArgs":flags,"args":additional,"console":"internalConsole","skipFiles":["<node_internals>/**"]})
+    }.resolve(&[])
+}

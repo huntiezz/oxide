@@ -130,7 +130,20 @@ fn paint(p: &Painter, center: Pos2, path: &Path, size: f32, folder: Option<bool>
     if !p.clip_rect().intersects(rect) {
         return;
     }
-    let id = resolve(path, folder, !p.ctx().style().visuals.dark_mode) as usize;
+    let id = resolve(path, folder, !p.ctx().style().visuals.dark_mode);
+    draw_icon(p,rect,id);
+}
+
+pub(crate) fn paint_language(p:&Painter,center:Pos2,id:&str,size:f32) {
+    let light=!p.ctx().style().visuals.dark_mode;
+    let index=if light{THEME.light.languages.get(id)}else{None}
+        .or_else(||THEME.dark.languages.get(id)).copied().unwrap_or(THEME.file);
+    let rect=Rect::from_center_size(center,vec2(size,size));
+    if size>0. && p.clip_rect().intersects(rect){draw_icon(p,rect,index);}
+}
+
+fn draw_icon(p:&Painter,rect:Rect,index:Index){
+    let id=index as usize;
     let x = id % COLS * TILE;
     let y = id / COLS * TILE;
     let uv = |n: usize| pos2((x + n) as f32 / SIDE as f32, (y + n) as f32 / SIDE as f32);

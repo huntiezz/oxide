@@ -1,0 +1,1436 @@
+[
+  {
+    "id": "chatagent",
+    "aliases": [
+      "Agent",
+      "chat agent"
+    ],
+    "extensions": [
+      ".agent.md",
+      ".chatmode.md"
+    ],
+    "filenames": [],
+    "patterns": [
+      "**/.github/agents/*.md",
+      "**/.claude/agents/*.md"
+    ],
+    "ext": "agent.md"
+  },
+  {
+    "id": "bat",
+    "aliases": [
+      "Batch",
+      "bat"
+    ],
+    "extensions": [
+      ".bat",
+      ".cmd"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "bat"
+  },
+  {
+    "id": "bibtex",
+    "aliases": [
+      "BibTeX",
+      "bibtex"
+    ],
+    "extensions": [
+      ".bib"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "bib"
+  },
+  {
+    "id": "code-text-binary",
+    "ext": "bin",
+    "aliases": [
+      "Binary"
+    ],
+    "extensions": [
+      ".bin"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "c",
+    "aliases": [
+      "C",
+      "c"
+    ],
+    "extensions": [
+      ".c",
+      ".i"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "c"
+  },
+  {
+    "id": "csharp",
+    "aliases": [
+      "C#",
+      "csharp"
+    ],
+    "extensions": [
+      ".cs",
+      ".csx",
+      ".cake"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "cs"
+  },
+  {
+    "id": "cpp",
+    "aliases": [
+      "C++",
+      "Cpp",
+      "cpp"
+    ],
+    "extensions": [
+      ".cpp",
+      ".cppm",
+      ".cc",
+      ".ccm",
+      ".cxx",
+      ".cxxm",
+      ".c++",
+      ".c++m",
+      ".hpp",
+      ".hh",
+      ".hxx",
+      ".h++",
+      ".h",
+      ".ii",
+      ".ino",
+      ".inl",
+      ".ipp",
+      ".ixx",
+      ".mpp",
+      ".mxx",
+      ".tpp",
+      ".txx",
+      ".hpp.in",
+      ".h.in"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "cpp"
+  },
+  {
+    "id": "clojure",
+    "aliases": [
+      "Clojure",
+      "clojure"
+    ],
+    "extensions": [
+      ".clj",
+      ".cljs",
+      ".cljc",
+      ".cljx",
+      ".clojure",
+      ".edn"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "clj"
+  },
+  {
+    "id": "snippets",
+    "aliases": [
+      "Code Snippets"
+    ],
+    "extensions": [
+      ".code-snippets"
+    ],
+    "filenames": [],
+    "patterns": [
+      "**/User/snippets/*.json",
+      "**/User/profiles/*/snippets/*.json",
+      "**/snippets*.json"
+    ],
+    "ext": "code-snippets"
+  },
+  {
+    "id": "coffeescript",
+    "aliases": [
+      "CoffeeScript",
+      "coffeescript",
+      "coffee"
+    ],
+    "extensions": [
+      ".coffee",
+      ".cson",
+      ".iced"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "coffee"
+  },
+  {
+    "id": "dockercompose",
+    "aliases": [
+      "Compose",
+      "compose"
+    ],
+    "extensions": [],
+    "filenames": [],
+    "patterns": [
+      "compose.yml",
+      "compose.yaml",
+      "compose.*.yml",
+      "compose.*.yaml",
+      "*docker*compose*.yml",
+      "*docker*compose*.yaml"
+    ],
+    "ext": "dockercompose"
+  },
+  {
+    "id": "css",
+    "aliases": [
+      "CSS",
+      "css"
+    ],
+    "extensions": [
+      ".css"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "css"
+  },
+  {
+    "id": "csv",
+    "ext": "csv",
+    "aliases": [
+      "CSV"
+    ],
+    "extensions": [
+      ".csv"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "cuda-cpp",
+    "aliases": [
+      "CUDA C++"
+    ],
+    "extensions": [
+      ".cu",
+      ".cuh"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "cu"
+  },
+  {
+    "id": "dart",
+    "aliases": [
+      "Dart"
+    ],
+    "extensions": [
+      ".dart"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "dart"
+  },
+  {
+    "id": "diff",
+    "aliases": [
+      "Diff",
+      "diff"
+    ],
+    "extensions": [
+      ".diff",
+      ".patch",
+      ".rej"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "diff"
+  },
+  {
+    "id": "dockerfile",
+    "aliases": [
+      "Docker",
+      "Dockerfile",
+      "Containerfile"
+    ],
+    "extensions": [
+      ".dockerfile",
+      ".containerfile"
+    ],
+    "filenames": [
+      "Dockerfile",
+      "Containerfile"
+    ],
+    "patterns": [
+      "Dockerfile.*",
+      "Containerfile.*"
+    ],
+    "ext": "dockerfile"
+  },
+  {
+    "id": "dotenv",
+    "aliases": [
+      "Dotenv"
+    ],
+    "extensions": [
+      ".env"
+    ],
+    "filenames": [
+      ".env",
+      ".flaskenv",
+      "user-dirs.dirs"
+    ],
+    "patterns": [
+      ".env.*"
+    ],
+    "ext": "env"
+  },
+  {
+    "id": "fsharp",
+    "aliases": [
+      "F#",
+      "FSharp",
+      "fsharp"
+    ],
+    "extensions": [
+      ".fs",
+      ".fsi",
+      ".fsx",
+      ".fsscript"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "fs"
+  },
+  {
+    "id": "git-commit",
+    "aliases": [
+      "Git Commit Message",
+      "git-commit"
+    ],
+    "extensions": [],
+    "filenames": [
+      "COMMIT_EDITMSG",
+      "MERGE_MSG"
+    ],
+    "patterns": [],
+    "ext": "git-commit"
+  },
+  {
+    "id": "git-rebase",
+    "aliases": [
+      "Git Rebase Message",
+      "git-rebase"
+    ],
+    "extensions": [],
+    "filenames": [
+      "git-rebase-todo"
+    ],
+    "patterns": [
+      "**/rebase-merge/done"
+    ],
+    "ext": "git-rebase"
+  },
+  {
+    "id": "go",
+    "aliases": [
+      "Go"
+    ],
+    "extensions": [
+      ".go"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "go"
+  },
+  {
+    "id": "graphql",
+    "ext": "graphql",
+    "aliases": [
+      "GraphQL"
+    ],
+    "extensions": [
+      ".graphql"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "groovy",
+    "aliases": [
+      "Groovy",
+      "groovy"
+    ],
+    "extensions": [
+      ".groovy",
+      ".gvy",
+      ".gradle",
+      ".jenkinsfile",
+      ".nf"
+    ],
+    "filenames": [
+      "Jenkinsfile"
+    ],
+    "patterns": [
+      "Jenkinsfile*"
+    ],
+    "ext": "groovy"
+  },
+  {
+    "id": "handlebars",
+    "aliases": [
+      "Handlebars",
+      "handlebars"
+    ],
+    "extensions": [
+      ".handlebars",
+      ".hbs",
+      ".hjs"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "hbs"
+  },
+  {
+    "id": "hlsl",
+    "aliases": [
+      "HLSL",
+      "hlsl"
+    ],
+    "extensions": [
+      ".hlsl",
+      ".hlsli",
+      ".fx",
+      ".fxh",
+      ".vsh",
+      ".psh",
+      ".cginc",
+      ".compute"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "hlsl"
+  },
+  {
+    "id": "html",
+    "aliases": [
+      "HTML",
+      "htm",
+      "html",
+      "xhtml"
+    ],
+    "extensions": [
+      ".html",
+      ".htm",
+      ".shtml",
+      ".xhtml",
+      ".xht",
+      ".mdoc",
+      ".jsp",
+      ".asp",
+      ".aspx",
+      ".jshtm",
+      ".volt",
+      ".ejs",
+      ".rhtml"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "html"
+  },
+  {
+    "id": "ignore",
+    "aliases": [
+      "Ignore",
+      "ignore"
+    ],
+    "extensions": [
+      ".gitignore_global",
+      ".gitignore",
+      ".git-blame-ignore-revs",
+      ".npmignore"
+    ],
+    "filenames": [
+      ".vscodeignore"
+    ],
+    "patterns": [
+      ".copilotignore"
+    ],
+    "ext": "gitignore_global"
+  },
+  {
+    "id": "ini",
+    "aliases": [
+      "Ini",
+      "ini"
+    ],
+    "extensions": [
+      ".ini"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "ini"
+  },
+  {
+    "id": "instructions",
+    "aliases": [
+      "Instructions",
+      "instructions"
+    ],
+    "extensions": [
+      ".instructions.md",
+      "copilot-instructions.md"
+    ],
+    "filenames": [],
+    "patterns": [
+      "**/.claude/rules/**/*.md"
+    ],
+    "ext": "instructions.md"
+  },
+  {
+    "id": "java",
+    "aliases": [
+      "Java",
+      "java"
+    ],
+    "extensions": [
+      ".java",
+      ".jav"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "java"
+  },
+  {
+    "id": "javascript",
+    "aliases": [
+      "JavaScript",
+      "javascript",
+      "js"
+    ],
+    "extensions": [
+      ".js",
+      ".es6",
+      ".mjs",
+      ".cjs",
+      ".pac"
+    ],
+    "filenames": [
+      "jakefile"
+    ],
+    "patterns": [],
+    "ext": "js"
+  },
+  {
+    "id": "javascriptreact",
+    "aliases": [
+      "JavaScript JSX",
+      "JavaScript React",
+      "jsx"
+    ],
+    "extensions": [
+      ".jsx"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "jsx"
+  },
+  {
+    "id": "json",
+    "aliases": [
+      "JSON",
+      "json"
+    ],
+    "extensions": [
+      ".code-profile",
+      ".json",
+      ".bowerrc",
+      ".jscsrc",
+      ".webmanifest",
+      ".js.map",
+      ".css.map",
+      ".ts.map",
+      ".har",
+      ".jslintrc",
+      ".jsonld",
+      ".geojson",
+      ".ipynb",
+      ".vuerc",
+      ".tsbuildinfo"
+    ],
+    "filenames": [
+      "composer.lock",
+      ".watchmanconfig"
+    ],
+    "patterns": [],
+    "ext": "json"
+  },
+  {
+    "id": "jsonl",
+    "aliases": [
+      "JSON Lines"
+    ],
+    "extensions": [
+      ".jsonl",
+      ".ndjson"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "jsonl"
+  },
+  {
+    "id": "jsonc",
+    "aliases": [
+      "JSON with Comments"
+    ],
+    "extensions": [
+      ".code-workspace",
+      "language-configuration.json",
+      "icon-theme.json",
+      "color-theme.json",
+      ".jsonc",
+      ".eslintrc",
+      ".eslintrc.json",
+      ".jsfmtrc",
+      ".jshintrc",
+      ".swcrc",
+      ".hintrc",
+      ".babelrc",
+      ".toolset.jsonc"
+    ],
+    "filenames": [
+      "settings.json",
+      "launch.json",
+      "tasks.json",
+      "mcp.json",
+      "keybindings.json",
+      "extensions.json",
+      "argv.json",
+      "profiles.json",
+      "devcontainer.json",
+      ".devcontainer.json",
+      "babel.config.json",
+      "bun.lock",
+      ".babelrc.json",
+      ".ember-cli",
+      "typedoc.json",
+      "tsconfig.json",
+      "jsconfig.json"
+    ],
+    "patterns": [
+      "**/.github/hooks/*.json",
+      "tsconfig.*.json",
+      "jsconfig.*.json",
+      "tsconfig-*.json",
+      "jsconfig-*.json"
+    ],
+    "ext": "jsonc"
+  },
+  {
+    "id": "julia",
+    "aliases": [
+      "Julia",
+      "julia"
+    ],
+    "extensions": [
+      ".jl"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "jl"
+  },
+  {
+    "id": "juliamarkdown",
+    "aliases": [
+      "Julia Markdown",
+      "juliamarkdown"
+    ],
+    "extensions": [
+      ".jmd"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "jmd"
+  },
+  {
+    "id": "kotlin",
+    "ext": "kt",
+    "aliases": [
+      "Kotlin"
+    ],
+    "extensions": [
+      ".kt"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "latex",
+    "aliases": [
+      "LaTeX",
+      "latex"
+    ],
+    "extensions": [
+      ".tex",
+      ".ltx",
+      ".ctx"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "tex"
+  },
+  {
+    "id": "less",
+    "aliases": [
+      "Less",
+      "less"
+    ],
+    "extensions": [
+      ".less"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "less"
+  },
+  {
+    "id": "log",
+    "aliases": [
+      "Log"
+    ],
+    "extensions": [
+      ".log",
+      "*.log.?"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "log"
+  },
+  {
+    "id": "lua",
+    "aliases": [
+      "Lua",
+      "lua"
+    ],
+    "extensions": [
+      ".lua"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "lua"
+  },
+  {
+    "id": "luau",
+    "ext": "luau",
+    "aliases": [
+      "Luau"
+    ],
+    "extensions": [
+      ".luau"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "makefile",
+    "aliases": [
+      "Makefile",
+      "makefile"
+    ],
+    "extensions": [
+      ".mak",
+      ".mk"
+    ],
+    "filenames": [
+      "Makefile",
+      "makefile",
+      "GNUmakefile",
+      "OCamlMakefile"
+    ],
+    "patterns": [],
+    "ext": "mak"
+  },
+  {
+    "id": "markdown",
+    "aliases": [
+      "Markdown",
+      "markdown"
+    ],
+    "extensions": [
+      ".copilotmd",
+      ".md",
+      ".mkd",
+      ".mkdn",
+      ".mdwn",
+      ".mdown",
+      ".markdown",
+      ".markdn",
+      ".mdtxt",
+      ".mdtext",
+      ".litcoffee",
+      ".ron",
+      ".ronn",
+      ".workbook"
+    ],
+    "filenames": [],
+    "patterns": [
+      "**/.cursor/**/*.mdc"
+    ],
+    "ext": "md"
+  },
+  {
+    "id": "sql",
+    "aliases": [
+      "MS SQL",
+      "T-SQL"
+    ],
+    "extensions": [
+      ".sql",
+      ".dsql"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "sql"
+  },
+  {
+    "id": "objective-c",
+    "aliases": [
+      "Objective-C"
+    ],
+    "extensions": [
+      ".m"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "m"
+  },
+  {
+    "id": "objective-cpp",
+    "aliases": [
+      "Objective-C++"
+    ],
+    "extensions": [
+      ".mm"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "mm"
+  },
+  {
+    "id": "perl",
+    "aliases": [
+      "Perl",
+      "perl"
+    ],
+    "extensions": [
+      ".pl",
+      ".pm",
+      ".pod",
+      ".t",
+      ".PL",
+      ".psgi"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "pl"
+  },
+  {
+    "id": "php",
+    "aliases": [
+      "PHP",
+      "php"
+    ],
+    "extensions": [
+      ".php",
+      ".php4",
+      ".php5",
+      ".phtml",
+      ".ctp"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "php"
+  },
+  {
+    "id": "plaintext",
+    "ext": "txt",
+    "aliases": [
+      "Plain Text"
+    ],
+    "extensions": [
+      ".txt"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "powershell",
+    "aliases": [
+      "PowerShell",
+      "powershell",
+      "ps",
+      "ps1",
+      "pwsh"
+    ],
+    "extensions": [
+      ".ps1",
+      ".psm1",
+      ".psd1",
+      ".pssc",
+      ".psrc"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "ps1"
+  },
+  {
+    "id": "prompt",
+    "aliases": [
+      "Prompt",
+      "prompt"
+    ],
+    "extensions": [
+      ".prompt.md"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "prompt.md"
+  },
+  {
+    "id": "properties",
+    "aliases": [
+      "Properties",
+      "properties"
+    ],
+    "extensions": [
+      ".conf",
+      ".properties",
+      ".cfg",
+      ".directory",
+      ".gitattributes",
+      ".gitconfig",
+      ".gitmodules",
+      ".editorconfig",
+      ".repo",
+      ".npmrc"
+    ],
+    "filenames": [
+      "gitconfig"
+    ],
+    "patterns": [
+      "**/.config/git/config",
+      "**/.git/config"
+    ],
+    "ext": "conf"
+  },
+  {
+    "id": "jade",
+    "aliases": [
+      "Pug",
+      "Jade",
+      "jade"
+    ],
+    "extensions": [
+      ".pug",
+      ".jade"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "pug"
+  },
+  {
+    "id": "python",
+    "aliases": [
+      "Python",
+      "py"
+    ],
+    "extensions": [
+      ".py",
+      ".rpy",
+      ".pyw",
+      ".cpy",
+      ".gyp",
+      ".gypi",
+      ".pyi",
+      ".ipy",
+      ".pyt"
+    ],
+    "filenames": [
+      "SConstruct",
+      "SConscript"
+    ],
+    "patterns": [],
+    "ext": "py"
+  },
+  {
+    "id": "r",
+    "aliases": [
+      "R",
+      "r"
+    ],
+    "extensions": [
+      ".R",
+      ".Rhistory",
+      ".Rprofile",
+      ".rt"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "r"
+  },
+  {
+    "id": "raku",
+    "aliases": [
+      "Raku",
+      "Perl6",
+      "perl6"
+    ],
+    "extensions": [
+      ".raku",
+      ".rakumod",
+      ".rakutest",
+      ".rakudoc",
+      ".nqp",
+      ".p6",
+      ".pl6",
+      ".pm6"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "raku"
+  },
+  {
+    "id": "razor",
+    "aliases": [
+      "Razor",
+      "razor"
+    ],
+    "extensions": [
+      ".cshtml",
+      ".razor"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "cshtml"
+  },
+  {
+    "id": "restructuredtext",
+    "aliases": [
+      "reStructuredText"
+    ],
+    "extensions": [
+      ".rst"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "rst"
+  },
+  {
+    "id": "ruby",
+    "aliases": [
+      "Ruby",
+      "rb"
+    ],
+    "extensions": [
+      ".rb",
+      ".rbx",
+      ".rjs",
+      ".gemspec",
+      ".rake",
+      ".ru",
+      ".erb",
+      ".podspec",
+      ".rbi"
+    ],
+    "filenames": [
+      "rakefile",
+      "gemfile",
+      "guardfile",
+      "podfile",
+      "capfile",
+      "cheffile",
+      "hobofile",
+      "vagrantfile",
+      "appraisals",
+      "rantfile",
+      "berksfile",
+      "berksfile.lock",
+      "thorfile",
+      "puppetfile",
+      "dangerfile",
+      "brewfile",
+      "fastfile",
+      "appfile",
+      "deliverfile",
+      "matchfile",
+      "scanfile",
+      "snapfile",
+      "gymfile"
+    ],
+    "patterns": [],
+    "ext": "rb"
+  },
+  {
+    "id": "rust",
+    "aliases": [
+      "Rust",
+      "rust"
+    ],
+    "extensions": [
+      ".rs"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "rs"
+  },
+  {
+    "id": "scss",
+    "aliases": [
+      "SCSS",
+      "scss"
+    ],
+    "extensions": [
+      ".scss"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "scss"
+  },
+  {
+    "id": "search-result",
+    "aliases": [
+      "Search Result"
+    ],
+    "extensions": [
+      ".code-search"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "code-search"
+  },
+  {
+    "id": "shaderlab",
+    "aliases": [
+      "ShaderLab",
+      "shaderlab"
+    ],
+    "extensions": [
+      ".shader"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "shader"
+  },
+  {
+    "id": "shellscript",
+    "aliases": [
+      "Shell Script",
+      "shellscript",
+      "bash",
+      "fish",
+      "sh",
+      "zsh",
+      "ksh",
+      "csh"
+    ],
+    "extensions": [
+      ".sh",
+      ".bash",
+      ".bashrc",
+      ".bash_aliases",
+      ".bash_profile",
+      ".bash_login",
+      ".ebuild",
+      ".eclass",
+      ".profile",
+      ".bash_logout",
+      ".xprofile",
+      ".xsession",
+      ".xsessionrc",
+      ".Xsession",
+      ".zsh",
+      ".zshrc",
+      ".zprofile",
+      ".zlogin",
+      ".zlogout",
+      ".zshenv",
+      ".zsh-theme",
+      ".fish",
+      ".ksh",
+      ".csh",
+      ".cshrc",
+      ".tcshrc",
+      ".yashrc",
+      ".yash_profile"
+    ],
+    "filenames": [
+      "APKBUILD",
+      "PKGBUILD",
+      ".envrc",
+      ".hushlogin",
+      "zshrc",
+      "zshenv",
+      "zlogin",
+      "zprofile",
+      "zlogout",
+      "bashrc_Apple_Terminal",
+      "zshrc_Apple_Terminal"
+    ],
+    "patterns": [],
+    "ext": "sh"
+  },
+  {
+    "id": "skill",
+    "aliases": [
+      "Skill",
+      "skill"
+    ],
+    "extensions": [],
+    "filenames": [
+      "SKILL.md"
+    ],
+    "patterns": [],
+    "ext": "skill"
+  },
+  {
+    "id": "svelte",
+    "ext": "svelte",
+    "aliases": [
+      "Svelte"
+    ],
+    "extensions": [
+      ".svelte"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "swift",
+    "aliases": [
+      "Swift",
+      "swift"
+    ],
+    "extensions": [
+      ".swift"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "swift"
+  },
+  {
+    "id": "tex",
+    "aliases": [
+      "TeX",
+      "tex"
+    ],
+    "extensions": [
+      ".sty",
+      ".cls",
+      ".bbx",
+      ".cbx"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "sty"
+  },
+  {
+    "id": "toml",
+    "ext": "toml",
+    "aliases": [
+      "TOML"
+    ],
+    "extensions": [
+      ".toml"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "typescript",
+    "aliases": [
+      "TypeScript",
+      "ts",
+      "typescript"
+    ],
+    "extensions": [
+      ".ts",
+      ".cts",
+      ".mts"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "ts"
+  },
+  {
+    "id": "typescriptreact",
+    "aliases": [
+      "TypeScript JSX",
+      "TypeScript React",
+      "tsx"
+    ],
+    "extensions": [
+      ".tsx"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "tsx"
+  },
+  {
+    "id": "vb",
+    "aliases": [
+      "Visual Basic",
+      "vb"
+    ],
+    "extensions": [
+      ".vb",
+      ".brs",
+      ".vbs",
+      ".bas",
+      ".vba"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "vb"
+  },
+  {
+    "id": "vue",
+    "ext": "vue",
+    "aliases": [
+      "Vue"
+    ],
+    "extensions": [
+      ".vue"
+    ],
+    "filenames": [],
+    "patterns": []
+  },
+  {
+    "id": "xml",
+    "aliases": [
+      "XML",
+      "xml"
+    ],
+    "extensions": [
+      ".xml",
+      ".xsd",
+      ".ascx",
+      ".atom",
+      ".axml",
+      ".axaml",
+      ".bpmn",
+      ".cpt",
+      ".csl",
+      ".csproj",
+      ".csproj.user",
+      ".dita",
+      ".ditamap",
+      ".dtd",
+      ".ent",
+      ".mod",
+      ".dtml",
+      ".fsproj",
+      ".fxml",
+      ".iml",
+      ".isml",
+      ".jmx",
+      ".launch",
+      ".menu",
+      ".mxml",
+      ".nuspec",
+      ".opml",
+      ".owl",
+      ".proj",
+      ".props",
+      ".pt",
+      ".publishsettings",
+      ".pubxml",
+      ".pubxml.user",
+      ".rbxlx",
+      ".rbxmx",
+      ".rdf",
+      ".rng",
+      ".rss",
+      ".shproj",
+      ".slnx",
+      ".storyboard",
+      ".svg",
+      ".targets",
+      ".tld",
+      ".tmx",
+      ".vbproj",
+      ".vbproj.user",
+      ".vcxproj",
+      ".vcxproj.filters",
+      ".wixproj",
+      ".wsdl",
+      ".wxi",
+      ".wxl",
+      ".wxs",
+      ".xaml",
+      ".xbl",
+      ".xib",
+      ".xlf",
+      ".xliff",
+      ".xpdl",
+      ".xul",
+      ".xoml"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "xml"
+  },
+  {
+    "id": "xsl",
+    "aliases": [
+      "XSL",
+      "xsl"
+    ],
+    "extensions": [
+      ".xsl",
+      ".xslt"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "xsl"
+  },
+  {
+    "id": "yaml",
+    "aliases": [
+      "YAML",
+      "yaml"
+    ],
+    "extensions": [
+      ".yaml",
+      ".yml",
+      ".eyaml",
+      ".eyml",
+      ".cff",
+      ".yaml-tmlanguage",
+      ".yaml-tmpreferences",
+      ".yaml-tmtheme",
+      ".winget"
+    ],
+    "filenames": [],
+    "patterns": [],
+    "ext": "yaml"
+  },
+  {
+    "id": "zig",
+    "ext": "zig",
+    "aliases": [
+      "Zig"
+    ],
+    "extensions": [
+      ".zig"
+    ],
+    "filenames": [],
+    "patterns": []
+  }
+]

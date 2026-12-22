@@ -1,0 +1,17 @@
+{
+  "Linux-arm64": {
+    "file": "Oxide-Workbench-Linux-arm64.zip",
+    "sha256": "b16d1a0cc3d4323486878cf4ea8dc24e6933d8fd59c93feaf60ea654853ddc13",
+    "size": 214882653
+  },
+  "Linux-x64": {
+    "file": "Oxide-Workbench-Linux-x64.zip",
+    "sha256": "0ee98eab41c6329fdeea7ad8819560811737c050bae960e6acd0abe902430550",
+    "size": 215951409
+  },
+  "Windows-x64": {
+    "file": "Oxide-Workbench-Windows-x64.zip",
+    "sha256": "e3391ad5cf5232cc473020c1da193de9038b40012aa83f524fcc5bc3aca0c932",
+    "size": 242577650
+  }
+}

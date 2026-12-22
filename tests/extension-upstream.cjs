@@ -62,6 +62,8 @@ function install(fixture, name) {
 }
 
 module.exports = createFixture => {
+    if (process.env.OXIDE_OSS_ESBUILD || process.env.OXIDE_WEBVIEW_ESBUILD)
+        require('./extension-language-clients.cjs')(createFixture);
     if (process.env.OXIDE_WEBVIEW_PLAYWRIGHT && process.env.OXIDE_WEBVIEW_ESBUILD) {
         require('./extension-browser.cjs').pdf(createFixture, install, features);
         require('./extension-browser.cjs').markdown(createFixture, features);
@@ -128,6 +130,46 @@ module.exports = createFixture => {
         assert.equal(destination.target, target);
         assert.equal(destination.line, 1);
         assert.equal(destination.column, 1);
+    });
+    test('upstream References View contributes a live native activity, title commands and contextual actions', async t => {
+        const f = createFixture(t);
+        install(f, 'references-view');
+        f.extension(async v => {
+            v.languages.registerReferenceProvider('abc', {
+                provideReferences(doc) {
+                    return [
+                        new v.Location(doc.uri, new v.Range(0, 2, 0, 5)),
+                        new v.Location(doc.uri, new v.Range(1, 0, 1, 3))
+                    ];
+                }
+            });
+        });
+        f.start({ ...f.doc, anchor: 3, head: 3 }, [...features, 'treeViews']);
+        await f.take('ready');
+        f.send({ op: 'command', id: 'references-view.findReferences' });
+        const id = 'references-view.tree';
+        const focus = await f.take('treeView', m => m.action === 'focus');
+        assert.equal(focus.id, id);
+        const catalog = await f.take(
+            'treeView',
+            m => m.action === 'catalog' && m.containers.some(c => c.id === 'references-view')
+        );
+        assert.equal(catalog.containers[0].icon.glyph, 'references');
+        f.send({ op: 'treeControl', action: 'watch', ids: [id] });
+        let data = await f.take('treeView', m => m.action === 'snapshot' && m.rows.length > 0);
+        if (!data.rows.some(r => r.label.includes('two'))) {
+            const file = data.rows.find(r => r.branch);
+            assert.ok(file, data.rows.map(r => r.label).join(', '));
+            f.send({ op: 'treeControl', action: 'expand', seq: data.seq, id, key: file.key, expanded: true });
+            data = await f.take('treeView', m => m.action === 'snapshot' && m.rows.length > 1);
+        }
+        const item = data.rows.find(r => r.label.includes('two'));
+        assert.ok(item);
+        assert.ok(item.actions.some(a => a.inline));
+        assert.ok(data.actions.some(a => a.title.includes('Refresh')));
+        f.send({ op: 'treeControl', id, action: 'invoke', seq: data.seq, key: item.key });
+        const selection = await f.take('select');
+        assert.equal(selection.anchor, 7);
     });
     test('upstream References View loads on demand and displays real language locations through the tree adapter', async t => {
         const f = createFixture(t);

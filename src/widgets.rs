@@ -8,6 +8,7 @@ enum Choice {
     Setting(crate::status_menu::Setting),
     Cmd(Action),
     Configure(Action),
+    Browser(String),
     OpenBeside(PathBuf),
     RemoveTab(usize),
     Extension(String),
@@ -55,7 +56,8 @@ impl App {
         let extension_title = self.extension_title();
         let note_title = format!("Release Notes: {}", env!("CARGO_PKG_VERSION"));
         let mut left = r;
-        left.max.x -= 54.;
+        let notebook = !self.welcome && self.notebook_enabled(selected);
+        left.max.x -= if notebook { 80. } else { 54. };
         let mut n = None;
         let mut close = None;
         ui.scope_builder(
@@ -82,8 +84,9 @@ impl App {
                                         + usize::from(self.page_open)
                                         + usize::from(utility);
                                 let doc = self.docs.get(j);
-                                if let Some(right)=group{
-                                    if doc.is_some_and(|d|!d.contains_group(right)) || right && doc.is_none(){continue;}
+                                if let Some(right)=group
+                                    && (doc.is_some_and(|d|!d.contains_group(right)) || right && doc.is_none()){
+                                    continue;
                                 }
                                 if self.welcome
                                     && self.docs.len() == 1
@@ -181,14 +184,14 @@ impl App {
                                 let mut label = r;
                                 label.max.x -= 25.;
                                 p.with_clip_rect(label).text(
-                                    r.left_center() + vec2(27., 0.),
+                                    r.left_center() + vec2(28., 0.),
                                     Align2::LEFT_CENTER,
                                     title,
                                     FontId::proportional(13.),
-                                    if active { colors().tab_fg } else { colors().tab_inactive_fg },
+                                    if active { colors().inactive_selection_fg.unwrap_or(colors().tab_fg) } else { colors().tab_inactive_fg },
                                 );
                                 let x = Rect::from_center_size(
-                                    r.right_center() - vec2(15., 0.),
+                                    r.right_center() - vec2(16., 0.),
                                     vec2(20., 20.),
                                 );
                                 let hover = resp.hovered()
@@ -202,11 +205,11 @@ impl App {
                                     p.circle_filled(x.center(), 4., colors().text);
                                 } else if resp.hovered() || active {
                                     p.text(
-                                        x.center(),
+                                        x.center()+vec2(0.,0.5),
                                         Align2::CENTER_CENTER,
                                         i::CLOSE,
-                                        FontId::proportional(16.),
-                                        colors().text,
+                                        FontId::proportional(14.),
+                                        if active{colors().inactive_selection_fg.unwrap_or(colors().tab_fg)}else{colors().text},
                                     );
                                 }
                                 if resp.middle_clicked() || (resp.clicked() && hover) {
@@ -261,6 +264,9 @@ impl App {
                 .max_rect(end)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
+                if notebook && btn(ui, i::SETTINGS_GEAR, "Notebook Settings") {
+                    self.action(ui.ctx(), Settings);
+                }
                 if btn(ui, i::SPLIT_HORIZONTAL, "Toggle Split Editor  Ctrl+\\") {
                     self.action(ui.ctx(), Split)
                 }
@@ -290,10 +296,13 @@ impl App {
         );
     }
     pub(super) fn editor_view(&mut self, ui: &mut Ui, ix: usize, active:bool) {
+        if self.notebook_view(ui,ix,active){return;}
         if !self.zen {
             self.breadcrumbs(ui,ix,active);
         }
         if active && self.find.visible {self.find_widget(ui);}
+        let linked=if active {None} else {self.linked_highlights(ix,ui.ctx())};
+        let ghost=if active {self.inline_ghost(ui.ctx())} else {None};
         let d = &mut self.docs[ix];
         let diagnostics = d
             .path
@@ -317,18 +326,19 @@ impl App {
         } else {
             diagnostics
         };
+        let rules=self.prefs.languages.rules(d);
         let opt = editor::Options {
             debug:d.path.as_deref().map(|path|self.debug.gutter(path)).unwrap_or_default(),
             size: self.prefs.size,
             motion: self.prefs.motion,
-            numbers: self.prefs.numbers,
+            numbers: rules.and_then(|m|m.line_numbers).unwrap_or(self.prefs.numbers),
             relative: self.prefs.relative,
             inline_diagnostics: self.prefs.inline_diagnostics,
-            minimap: self.prefs.minimap,
+            minimap: rules.and_then(|m|m.minimap).unwrap_or(self.prefs.minimap),
             overlay:active && self.provider.modal(),
             peek_preview:None,
             peek_height:self.provider.peek_height(ix,ui.available_height(),(self.prefs.size*1.38).round()),
-            active: active && self.palette.is_none() && !self.provider.modal() && !self.debug.modal() && !self.agents.modal() && !self.themes.is_open() && !self.extensions.modal() && !ui.ctx().wants_keyboard_input() && !Popup::is_any_open(ui.ctx()),
+            active: active && self.palette.is_none() && !self.provider.modal() && !self.debug.modal() && !self.agents.modal() && !self.workbench.open && !self.themes.is_open() && !self.extensions.modal() && !ui.ctx().wants_keyboard_input() && !Popup::is_any_open(ui.ctx()),
             block: self.prefs.vim && self.vim.label() != "INSERT",
             matches: if active && self.find.visible {
                 &self.find.results
@@ -339,12 +349,18 @@ impl App {
             },
             diagnostics,
         };
-        d.view.sticky=self.prefs.sticky_scroll;
+        d.view.sticky=rules.and_then(|m|m.sticky_scroll).unwrap_or(self.prefs.sticky_scroll);
+        d.view.highlights.configure(self.prefs.occurrences_highlight,self.prefs.selection_highlight,self.prefs.occurrences_delay);
+        d.view.highlights.linked_view=linked;
+        d.view.annotations.configure(self.prefs.annotations);
+        d.view.annotations.ghost=ghost;
         let response = editor::show(ui, d, opt);
+        let annotation=d.view.annotations.click.take();
         if let Some(row)=d.view.breakpoint.take()
             && let Some(path)=d.path.clone(){
             self.debug_toggle_breakpoint(ui.ctx(),&path,row);
         }
+        if let Some(target)=annotation {self.annotation_click(ui.ctx(),ix,target);}
         if response.clicked() || response.drag_started() || response.secondary_clicked() {
             if !active {
                 self.activate(ix);
@@ -437,7 +453,7 @@ fn choices(app: &mut App, pal: &PaletteState) -> Vec<(String, String, Choice)> {
     let mut results = vec![];
     match mode {
         ChangeLanguage|ChangeEncoding|ChangeEol|ChangeIndent=>{
-            results.extend(crate::status_menu::choices(app,mode,q).into_iter().map(|(label,hint,value)|(label,hint,Choice::Setting(value))));
+            results.extend(crate::status_menu::choices(app,mode,q,&pal.status).into_iter().map(|(label,hint,value)|(label,hint,Choice::Setting(value))));
         }
         Palette | Shortcuts => {
             let mut list: Vec<_> = Action::ALL
@@ -472,6 +488,12 @@ fn choices(app: &mut App, pal: &PaletteState) -> Vec<(String, String, Choice)> {
             results.extend(list.into_iter().map(|(_, entry)| entry));
         }
         Quick => {
+            if let Some(link)=quick_open::pasted(q) {
+                match link {
+                    quick_open::Link::Browser(url) => return vec![("Open in Browser".into(),url.clone(),Choice::Browser(url))],
+                    quick_open::Link::File(file,at) => return vec![(name(&file),file.display().to_string(),Choice::File(file,at))],
+                }
+            }
             let (query, at) = file_location(q);
             let exact = (!query.is_empty() && query.contains(['/', '\\']))
                 .then(||app.project.resolve(Path::new(query))).flatten().filter(|p|p.is_file());
@@ -494,10 +516,12 @@ fn choices(app: &mut App, pal: &PaletteState) -> Vec<(String, String, Choice)> {
                         include(&mut files, &mut seen, p);
                     }
                 }
-            } else if app.has_folder {
+            } else {
                 if let Some(path)=exact.as_deref(){include(&mut files,&mut seen,path);}
-                for p in app.project.pick(query, 80) {
-                    include(&mut files, &mut seen, &p);
+                if app.has_folder {
+                    for p in app.project.pick(query, 80) {
+                        include(&mut files, &mut seen, &p);
+                    }
                 }
             }
             for (ix, d) in app
@@ -606,8 +630,9 @@ impl App {
         let first = palette.focus;
         let mut chosen = None;
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
+        let subtitle=palette.status.hint();
         let hint = match palette.mode {
-            ChangeLanguage => "Select Language Mode",
+            ChangeLanguage => &subtitle,
             ChangeEncoding => "Select File Encoding",
             ChangeEol => "Select End of Line Sequence",
             ChangeIndent if self.provider.indent_mode.is_some() => "Select Tab Size for the Current File",
@@ -618,14 +643,15 @@ impl App {
             Line => "Line number, optionally followed by :column",
             Task => "Select a task or type a shell command",
             Recent => "Open a recent project in a new window",
-            _ => "Search files by name (append : to go to line or @ to go to symbol)",
+            _ => "Search files by name (append : to go to line or @ to go to symbol), or paste a link",
         };
         let res = Area::new(Id::new("omni"))
             .order(Order::Foreground)
             .fixed_pos(pos2(((screen.width()-width-14.)*0.5).round()+1.,6.))
             .show(ctx, |ui| {
                 Frame::popup(ui.style())
-                    .inner_margin(Margin{left:6,right:6,top:6,bottom:6})
+                    .inner_margin(Margin{left:6,right:6,top:6,bottom:0})
+                    .shadow(epaint::Shadow{offset:[0,5],blur:11,spread:0,color:Color32::from_black_alpha(95)})
                     .stroke(Stroke::new(1f32,colors().rule))
                     .corner_radius(8)
                     .fill(colors().quick_bg)
@@ -641,7 +667,7 @@ impl App {
                             .id_salt("palette-query")
                             .font(FontId::proportional(13.))
                             .text_color(colors().quick_fg)
-                            .hint_text(RichText::new(hint).color(colors().dim.gamma_multiply(0.7)))
+                            .hint_text(RichText::new(hint).color(colors().dim.gamma_multiply(0.58)))
                             .margin(Margin::ZERO).frame(false)
                             .vertical_align(Align::Center)
                             .desired_width(input_rect.width()));
@@ -691,6 +717,9 @@ impl App {
                                 sections.insert(0,format!("symbols ({len})"));
                             }
                         }
+                        if let Some(first)=list.iter().position(|(_,_,choice)|matches!(choice,Choice::Setting(value) if value.is_mode())){
+                            sections.insert(first,"languages (identifier)".into());
+                        }
                         palette.navigation.provider=with_provider;
                         ui.add_space(6.);
                         if list.is_empty() {
@@ -707,13 +736,8 @@ impl App {
                             return;
                         }
                         palette.index = palette.index.min(len - 1);
-                        let height=(screen.height()*0.398).clamp(44.,600.).round().min(len as f32 * 22.);
-                        ui.set_min_height(height);
+                        let height=(screen.height()*0.406).clamp(44.,606.).round().min(len as f32 * 22.);
                         ui.visuals_mut().clip_rect_margin=0.;
-                        let bar=&mut ui.spacing_mut().scroll;
-                        bar.floating_width=3.;
-                        bar.bar_width=8.;
-                        bar.dormant_handle_opacity=0.28;
                         let page=((height/22.).floor() as usize).saturating_sub(1).max(1);
                         let pressed=ctx.input(|i|[Key::ArrowDown,Key::ArrowUp,Key::PageDown,Key::PageUp].iter().any(|k|i.key_pressed(*k)));
                         if pressed{palette.navigation.manual=true;}
@@ -752,7 +776,7 @@ impl App {
                             let target=palette.index as f32 *22.;
                             scroll=scroll.vertical_scroll_offset(old.clamp((target+22.-height).max(0.),target));
                         }
-                        scroll.show_rows(ui,22.,len,|ui,range| {
+                        let rows=scroll.scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show_rows(ui,22.,len,|ui,range| {
                                 for (n, (label, detail, choice)) in list.into_iter().enumerate().skip(range.start).take(range.len()) {
                                     let (r, resp) = ui.allocate_exact_size(
                                         vec2(ui.available_width(), 22.),
@@ -785,6 +809,10 @@ impl App {
                                         hit.on_hover_text(label).clicked()
                                     };
                                     match &choice{
+                                        Choice::Browser(_)=>{
+                                            p.text(pos2(x+8.,r.center().y),Align2::CENTER_CENTER,i::LINK_EXTERNAL,FontId::proportional(16.),fg);
+                                            x+=22.;
+                                        }
                                         Choice::File(path,_)=>{
                                             paint_file(&p,pos2(x+8.,r.center().y),path,16.);
                                             x+=22.;
@@ -811,15 +839,15 @@ impl App {
                                             end=key_capture::paint(&p,pos2(end-1.,r.center().y),&detail,active)-8.;
                                         },
                                         Choice::Setting(value)=>{
-                                            if let Some(file)=value.file(){
-                                                paint_file(&p,pos2(x+8.,r.center().y),Path::new(&file),16.);
+                                            if let Some(id)=value.language_id(){
+                                                material::paint_language(&p,pos2(x+8.,r.center().y),id,16.);
                                                 x+=22.;
                                             }
                                         },
                                         _=>{},
                                     }
                                     let title=p.with_clip_rect(Rect::from_min_max(pos2(x,r.top()),pos2(end.max(x),r.bottom()))).text(
-                                        pos2(x,r.center().y),Align2::LEFT_CENTER,&label,FontId::proportional(13.),fg);
+                                        pos2(x,r.center().y-1.),Align2::LEFT_CENTER,&label,FontId::proportional(13.),fg);
                                     if !matches!(&choice,Choice::Cmd(_)) && title.right()+10.<end {
                                         p.with_clip_rect(Rect::from_min_max(pos2(title.right()+5.,r.top()),pos2(end,r.bottom()))).text(
                                             pos2(title.right()+6.,r.center().y),Align2::LEFT_CENTER,detail,FontId::proportional(12.),dim);
@@ -832,6 +860,8 @@ impl App {
                                     resp.on_hover_cursor(CursorIcon::PointingHand);
                                 }
                             });
+                        if rows.content_size.y<=rows.inner_rect.height(){ui.add_space(7.);}
+                        quick_open::scroll_thumb(ui,rows);
                     });
             });
         close |= !first && res.response.clicked_elsewhere();
@@ -844,6 +874,7 @@ impl App {
                 Choice::Setting(setting)=>self.apply_status(ctx,setting),
                 Choice::Cmd(a) if palette.mode==Shortcuts=>self.record_shortcut(ctx,a),
                 Choice::Configure(a)=>self.record_shortcut(ctx,a),
+                Choice::Browser(url)=>ctx.open_url(OpenUrl::new_tab(url)),
                 Choice::OpenBeside(path)=>self.open_file_beside(path),
                 Choice::RemoveTab(ix)=>{if ix<self.docs.len(){self.close(ix);}},
                 Choice::Cmd(a) => self.action(ctx, a),

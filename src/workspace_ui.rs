@@ -229,7 +229,7 @@ fn section_bar(
         colors().dim,
     );
     p.with_clip_rect(label).text(
-        r.left_center() + vec2(29., 0.),
+        r.left_center() + vec2(28., -1.),
         Align2::LEFT_CENTER,
         title,
         semibold(13.),
@@ -1037,6 +1037,7 @@ impl App {
                     Some('A' | '?') => colors().green,
                     Some('M') => colors().orange,
                     Some('D') => colors().red,
+                    _ if active=>colors().inactive_selection_fg.unwrap_or(colors().text),
                     _ => extra.and_then(|b| b.tint).unwrap_or(colors().text),
                 };
                 let mut end = r.right() - 12.;
@@ -1067,7 +1068,7 @@ impl App {
                     .unwrap_or_else(|| name(path));
                 p.with_clip_rect(Rect::from_min_max(r.min, pos2(end, r.bottom())))
                     .text(
-                        pos2(x + 33., y),
+                        pos2(x + 34., y-1.),
                         Align2::LEFT_CENTER,
                         label,
                         FontId::proportional(13.),

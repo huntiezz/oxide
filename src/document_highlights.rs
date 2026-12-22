@@ -9,14 +9,28 @@ use ropey::Rope;
 use serde_json::Value;
 use std::{
     ops::Range,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 const LIMIT: usize = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
+struct Linked {
+    path: PathBuf,
+    revision: u64,
+    native: bool,
+}
+impl Linked {
+    fn key(&self) -> (&Path, u64, bool) {
+        (&self.path, self.revision, self.native)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Request {
     pub ticket: u64,
     pub row: usize,
@@ -24,6 +38,15 @@ pub(crate) struct Request {
     head: usize,
     revision: u64,
     providers: (bool, bool),
+    linked: Option<Arc<Linked>>,
+}
+impl Request {
+    pub(crate) fn other_native(&self) -> Option<&Path> {
+        self.linked
+            .as_deref()
+            .filter(|file| file.native)
+            .map(|file| file.path.as_path())
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Access {
@@ -125,29 +148,218 @@ pub(crate) fn extension(rope: &Rope, items: &Value) -> Option<Vec<Mark>> {
 #[derive(Default)]
 pub(crate) struct State {
     pub request: Option<Request>,
-    marks: Option<std::sync::Arc<[Mark]>>,
+    forced: Option<(u64, usize)>,
+    disabled: bool,
+    no_selection: bool,
+    delay_ms: u16,
+    marks: Option<Arc<[Mark]>>,
+    linked: Option<Arc<[Mark]>>,
+    pub linked_view: Option<Arc<[Mark]>>,
     host_won: bool,
 }
 impl State {
+    pub(crate) fn configure(&mut self, occurrences: bool, selection: bool, delay_ms: u16) {
+        self.disabled = !occurrences;
+        self.no_selection = !selection;
+        self.delay_ms = delay_ms.min(2000);
+    }
+    pub(crate) fn enabled(
+        &mut self,
+        ctx: &Context,
+        revision: u64,
+        cursor: crate::buffer::Cursor,
+        elapsed: f64,
+    ) -> bool {
+        if self.forced == Some((revision, cursor.head)) && cursor.is_empty() {
+            return true;
+        }
+        self.forced = None;
+        if !cursor.is_empty() {
+            return !self.no_selection;
+        }
+        if self.disabled {
+            return false;
+        }
+        if self.delay_ms == 0 {
+            return true;
+        }
+        let remaining = self.delay_ms as f64 / 1000. - elapsed;
+        if remaining > 0. {
+            ctx.request_repaint_after(Duration::from_secs_f64(remaining.min(2.)));
+            return false;
+        }
+        true
+    }
     pub(crate) fn current(&self, revision: u64, head: usize) -> Option<std::sync::Arc<[Mark]>> {
-        let r = self.request?;
+        let r = self.request.as_ref()?;
         if (r.revision, r.head) != (revision, head) {
             return None;
         }
         self.marks.clone()
     }
-    pub(crate) fn receive(&mut self, request: Request, data: Option<Vec<Mark>>, extension: bool) {
+    pub(crate) fn receive(
+        &mut self,
+        request: Request,
+        data: Option<Vec<Mark>>,
+        linked: Option<Vec<Mark>>,
+        extension: bool,
+    ) {
         if self.request != Some(request) || self.host_won {
             return;
         }
         if let Some(marks) = data {
             self.host_won = extension;
             self.marks = Some(marks.into());
+            self.linked = linked.map(Into::into);
         }
     }
 }
 
 impl App {
+    pub(crate) fn symbol_highlight(&mut self, ctx: &Context, action: crate::Action) {
+        use crate::Action::*;
+        if action == ToggleHighlights {
+            self.prefs.occurrences_highlight = !self.prefs.occurrences_highlight;
+            self.doc_mut().view.highlights = State::default();
+            return;
+        }
+        let doc = self.doc();
+        let b = &doc.b;
+        if b.cursors.len() != 1 || !b.primary().is_empty() {
+            return;
+        }
+        let head = b.primary().head;
+        let revision = b.revision;
+        if action == TriggerHighlight {
+            self.doc_mut().view.highlights = State {
+                forced: Some((revision, head)),
+                ..Default::default()
+            };
+            self.sync_language(ctx, true);
+            self.query_highlights(ctx);
+            return;
+        }
+        let force = doc.view.highlights.forced == Some((revision, head));
+        if !self.prefs.occurrences_highlight && !force {
+            return;
+        }
+        let marks = doc.view.highlights.current(revision, head);
+        let backward = action == PreviousHighlight;
+        let target = if let Some(marks) = &marks {
+            let at = marks
+                .iter()
+                .position(|m| m.range.start <= head && head <= m.range.end);
+            let Some(at) = at else { return };
+            let index = if backward {
+                (at + marks.len() - 1) % marks.len()
+            } else {
+                (at + 1) % marks.len()
+            };
+            marks[index].range.start
+        } else {
+            // The same whole-word fallback used by the renderer when
+            // there is no semantic document highlight provider.
+            let Some(word) = crate::editor::highlight_word(b) else {
+                return;
+            };
+            let ranges = b.find_all(&word, true, true, false);
+            let Some(at) = ranges.iter().position(|m| m.start <= head && head <= m.end) else {
+                return;
+            };
+            let index = if backward {
+                (at + ranges.len() - 1) % ranges.len()
+            } else {
+                (at + 1) % ranges.len()
+            };
+            ranges[index].start
+        };
+        self.remember();
+        let d = self.doc_mut();
+        let row = d.b.rope.char_to_line(target);
+        d.b.set_cursor(target, false);
+        d.view.reveal_range(row, row, 2);
+        if marks.is_some()
+            && let Some(request) = &mut d.view.highlights.request
+        {
+            request.head = target;
+            request.row = row;
+            request.column = d.b.rope.char_to_utf16_cu(target)
+                - d.b.rope.char_to_utf16_cu(d.b.rope.line_to_char(row));
+        }
+        if force {
+            d.view.highlights.forced = Some((revision, target));
+        }
+    }
+
+    fn linked_document(&self) -> Option<&crate::Doc> {
+        if !self.prefs.occurrences_multi_file {
+            return None;
+        }
+        let other = self.second?;
+        let ix = if self.focus_right { self.active } else { other };
+        if ix == self.current() {
+            return None;
+        }
+        self.docs
+            .get(ix)
+            .filter(|doc| doc.b.rope.len_bytes() <= 2 * 1024 * 1024)
+    }
+
+    /// The non-focused view can show highlights from the active provider.
+    /// Use the focused group's cursor even when the groups share one rope.
+    pub(crate) fn linked_highlights(&self, ix: usize, ctx: &Context) -> Option<Arc<[Mark]>> {
+        let doc = self.doc();
+        let (cursor, view) = doc.group_cursor(self.focus_right)?;
+        let state = &view.highlights;
+        let req = state.request.as_ref()?;
+        if !cursor.is_empty()
+            || self.find.visible
+            || (req.revision, req.head) != (doc.b.revision, cursor.head)
+        {
+            return None;
+        }
+        let forced = state.forced == Some((doc.b.revision, cursor.head));
+        if !forced
+            && (!self.prefs.occurrences_highlight
+                || ctx.input(|i| i.time) - view.input_time
+                    < self.prefs.occurrences_delay as f64 / 1000.)
+        {
+            return None;
+        }
+        if ix == self.current() {
+            return state.marks.clone();
+        }
+        let target = self.linked_document()?;
+        let req = req.linked.as_ref()?;
+        if self.docs.get(ix)?.host_path() != Some(&req.path)
+            || target.host_path() != Some(&req.path)
+            || target.b.revision != req.revision
+        {
+            return None;
+        }
+        state.linked.clone()
+    }
+
+    pub(crate) fn extension_linked_highlights(
+        &self,
+        request: &Request,
+        groups: &Value,
+    ) -> Option<Vec<Mark>> {
+        let other = request.linked.as_deref()?;
+        let doc = self.linked_document()?;
+        if doc.host_path() != Some(&other.path) || doc.b.revision != other.revision {
+            return None;
+        }
+        let group = groups.as_array()?.iter().take(8).find(|group| {
+            group["path"].as_str().map(Path::new) == Some(&other.path)
+                && group["version"].as_u64() == Some(other.revision)
+                && group["language"]
+                    .as_str()
+                    .is_some_and(|id| id == self.extensions.language(doc))
+        })?;
+        extension(&doc.b.rope, &group["items"])
+    }
+
     pub(crate) fn query_highlights(&mut self, ctx: &Context) {
         if self.welcome
             || self.multiple.is_some()
@@ -164,13 +376,28 @@ impl App {
         let Some(path) = doc.host_path() else { return };
         let revision = b.revision;
         let head = b.primary().head;
+        let forced = doc.view.highlights.forced == Some((revision, head));
+        if !self.prefs.occurrences_highlight && !forced {
+            return;
+        }
         let native =
             self.language.supports(&doc.ext) && self.language.synced.get(path) == Some(&revision);
         let host = self.trusted && self.extensions.running();
         let providers = (native, host);
-        let pending = doc.view.highlights.request;
+        let pending = doc.view.highlights.request.as_ref();
+        // Never open a second file on a server to obtain highlights. Only
+        // ask for files already synchronized in the current language scope.
+        let linked = self.linked_document().and_then(|other| {
+            let path = other.host_path()?;
+            let native = native
+                && crate::intelligence::js(&doc.ext)
+                && crate::intelligence::js(&other.ext)
+                && self.language.synced.get(path) == Some(&other.b.revision);
+            (host || native).then_some((path, other.b.revision, native))
+        });
         if pending.is_some_and(|req| {
             (req.revision, req.head, req.providers) == (revision, head, providers)
+                && req.linked.as_deref().map(Linked::key) == linked
         }) {
             return;
         }
@@ -185,8 +412,11 @@ impl App {
             return;
         }
         let elapsed = ctx.input(|i| i.time) - doc.view.input_time;
-        if elapsed < 0.24 {
-            ctx.request_repaint_after(Duration::from_secs_f64((0.25 - elapsed).clamp(0.01, 0.25)));
+        let quiet = if doc.view.typed > 0 { 0.09 } else { 0.03 };
+        if !forced && elapsed < quiet {
+            ctx.request_repaint_after(Duration::from_secs_f64(
+                (quiet - elapsed).clamp(0.001, quiet),
+            ));
             return;
         }
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -200,10 +430,18 @@ impl App {
             head,
             revision,
             providers,
+            linked: linked.map(|(path, revision, native)| {
+                Arc::new(Linked {
+                    path: path.to_owned(),
+                    revision,
+                    native,
+                })
+            }),
         };
         let path = path.to_owned();
         self.doc_mut().view.highlights = State {
-            request: Some(request),
+            request: Some(request.clone()),
+            forced: forced.then_some((revision, head)),
             ..Default::default()
         };
         if native && let Some(client) = &mut self.language.client {
@@ -218,13 +456,16 @@ impl App {
         path: &Path,
         request: Request,
         marks: Option<Vec<Mark>>,
+        linked: Option<Vec<Mark>>,
         extension: bool,
     ) {
         let doc = self.doc_mut();
         if doc.host_path() == Some(path)
             && (request.head, request.revision) == (doc.b.primary().head, doc.b.revision)
         {
-            doc.view.highlights.receive(request, marks, extension);
+            doc.view
+                .highlights
+                .receive(request, marks, linked, extension);
         }
     }
 }

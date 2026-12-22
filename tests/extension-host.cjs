@@ -9,7 +9,7 @@ const { once } = require('node:events');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const host = path.resolve(__dirname, '../assets/extension-host.cjs');
 const demo = path.resolve(__dirname, '../examples/hello-oxide');
-function createFixture(t, useDemo = false) {
+function createFixture(t, useDemo = false, { offline = false } = {}) {
     const base = fs.realpathSync(require('node:os').tmpdir());
     const root = fs.mkdtempSync(path.join(base, 'oxide-host-test-'));
     const storage = path.join(root, 'storage');
@@ -43,9 +43,14 @@ function createFixture(t, useDemo = false) {
         'quick-input',
         'types',
         'workspace',
+        'schemas',
         'providers',
         'tasks',
         'testing',
+        'test-bridge',
+        'views',
+        'notebooks',
+        'scm',
         'webview',
         'debug',
         'chat'
@@ -64,8 +69,56 @@ function createFixture(t, useDemo = false) {
             enableTelemetry: false
         })
     );
+    const noNetwork = path.join(root, '.network-attempt');
+    let env = process.env;
+    if (offline) {
+        const preload = path.join(runtime, 'fixture-offline.cjs');
+
+        fs.writeFileSync(
+            preload,
+            [
+                "'use strict';",
+                "const fs=require('node:fs');",
+                "require('node:net').Socket.prototype.connect=function(){",
+                '  fs.writeFileSync(' + JSON.stringify(noNetwork) + ",'attempted');",
+                "  throw new Error('These upstream tests require offline operation');",
+                '};'
+            ].join('\n')
+        );
+        env = Object.fromEntries(
+            [
+                'SystemRoot',
+                'windir',
+                'ComSpec',
+                'PATH',
+                'PATHEXT',
+                'TEMP',
+                'TMP',
+                'TMPDIR',
+                'LANG',
+                'LC_ALL',
+                'SHELL',
+                'TERM'
+            ]
+                .filter(k => process.env[k])
+                .map(k => [k, process.env[k]])
+        );
+        Object.assign(env, {
+            HOME: root,
+            USERPROFILE: root,
+            APPDATA: root,
+            LOCALAPPDATA: root,
+            XDG_CONFIG_HOME: root,
+            XDG_DATA_HOME: root,
+            NODE_OPTIONS: '--require=' + JSON.stringify(preload.replaceAll('\\', '/')),
+            OTEL_SDK_DISABLED: 'true',
+            NO_TELEMETRY: '1',
+            DISABLE_TELEMETRY: '1'
+        });
+    }
     const child = cp.spawn(process.execPath, [path.join(runtime, path.basename(host))], {
         windowsHide: true,
+        env,
         cwd: root
     });
     const output = [],
@@ -99,9 +152,11 @@ function createFixture(t, useDemo = false) {
             'Host must never save editor transactions to disk'
         );
         assert.equal(child.exitCode, 0, errors.join(''));
+        const attempted = offline && fs.existsSync(noNetwork);
         // Clean up this fixture's disposable workspace only.
         if (path.dirname(root) === base && path.basename(root).startsWith('oxide-host-test-'))
-            fs.rmSync(root, { recursive: true, force: true });
+            fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 90 });
+        assert.equal(attempted, false, 'The offline fixture attempted a network connection');
         assert.deepEqual(
             output.filter(o => o.op === 'message' && o.level === 'error'),
             []
@@ -368,6 +423,118 @@ test('selection-only sync, document lifecycle, stale async provider cancellation
     assert.ok(!output.some(m => m.op === 'hover'));
 });
 
+test('native multi-document highlights include only selected visible splits and honor single-file mode', async t => {
+    const f = createFixture(t);
+    f.extension(
+        async (v, assert) => {
+            const hit = new v.DocumentHighlight(new v.Range(0, 2, 0, 5), v.DocumentHighlightKind.Write);
+            v.languages.registerDocumentHighlightProvider('abc', { provideDocumentHighlights: () => [] });
+            v.languages.registerMultiDocumentHighlightProvider('abc', {
+                provideMultiDocumentHighlights(doc, p, others, token) {
+                    assert.equal(others.length, 1);
+                    assert.equal(p.character, 3);
+                    assert.equal(token.isCancellationRequested, false);
+                    return [
+                        new v.MultiDocumentHighlight(doc.uri, [hit]),
+                        new v.MultiDocumentHighlight(others[0].uri, [hit]),
+                        new v.MultiDocumentHighlight(v.Uri.joinPath(doc.uri, 'unrelated'), [hit])
+                    ];
+                }
+            });
+        },
+        { enabledApiProposals: ['multiDocumentHighlightProvider'] }
+    );
+    f.start(f.doc, ['tabs', 'tabGroups', 'documentHighlights']);
+    await f.take('ready');
+    const other = { ...f.doc, path: path.join(f.root, 'second.abc'), version: 12 };
+    const hidden = { ...f.doc, path: path.join(f.root, 'hidden.abc') };
+    f.send({
+        op: 'tabs',
+        tabs: [f.doc, other, hidden],
+        active: f.doc.path,
+        activeGroup: 1,
+        groups: [
+            { id: 1, viewColumn: 1, active: f.doc.path, tabs: [f.doc.path, hidden.path] },
+            { id: 2, viewColumn: 2, active: other.path, tabs: [other.path] }
+        ]
+    });
+    f.send({ op: 'documentHighlights', offset: 3, ticket: 1, multiFile: true });
+    const both = await f.take('documentHighlights');
+    assert.equal(both.handled, true);
+    assert.deepEqual(both.items, [{ start: 2, end: 5, kind: 2 }]);
+    assert.deepEqual(both.otherDocuments, [{ path: other.path, version: 12, language: 'abc', items: both.items }]);
+    f.send({ op: 'documentHighlights', offset: 3, ticket: 2, multiFile: false });
+    const single = await f.take('documentHighlights');
+    assert.deepEqual(single.items, []);
+    assert.deepEqual(single.otherDocuments, []);
+});
+test('native hover verbosity remembers the exact previous hover only at the same document position', async t => {
+    const f = createFixture(t);
+    f.extension(
+        async (v, assert) => {
+            let last,
+                level = 0;
+            v.languages.registerHoverProvider('*', {
+                provideHover(doc, pos, token, context) {
+                    if (pos.character === 0) return;
+                    if (pos.character === 4) {
+                        assert.equal(context.previousHover, undefined);
+                        return new v.Hover('Plain');
+                    }
+                    assert.equal(context.previousHover, last);
+                    level += context.verbosityDelta;
+                    last = new v.VerboseHover('Level ' + level, undefined, level < 2, level > 0);
+                    return last;
+                }
+            });
+        },
+        { enabledApiProposals: ['editorHoverVerbosityLevel'] }
+    );
+    f.start(f.doc);
+    await f.take('ready');
+    let ticket = 0;
+    const ask = async (offset, verbosityLevel) => {
+        f.send({ op: 'hover', ticket: ++ticket, offset, verbosityLevel });
+        const result = await f.take('hover');
+        assert.equal(result.ticket, ticket);
+        return result;
+    };
+    for (const level of [0, 1, 2, 0]) {
+        const result = await ask(3, level);
+        assert.equal(result.text, 'Level ' + level);
+        assert.deepEqual(result.verbosity, { level, more: level < 2, less: level > 0 });
+    }
+    assert.equal((await ask(4, 0)).verbosity, undefined);
+    assert.equal((await ask(0, 0)).handled, false);
+});
+test('native completions preserve prefixes and word initials ahead of large subsequence lists', async t => {
+    const f = createFixture(t);
+    f.extension(async v => {
+        v.languages.registerCompletionItemProvider('*', {
+            provideCompletionItems() {
+                return [
+                    ...Array.from({ length: 130 }, (_, i) => 'globalcameraoption' + i),
+                    'getComputedProperty',
+                    'get_config_path',
+                    'gcpFirst',
+                    'getProperty'
+                ].map(label => new v.CompletionItem(label));
+            }
+        });
+    });
+    f.start({ ...f.doc, text: 'gcp', head: 3, anchor: 3 });
+    await f.take('ready');
+    f.send({ op: 'complete', offset: 3 });
+    const { items } = await f.take('complete');
+    assert.equal(items.length, 100);
+    assert.equal(items[0].label, 'gcpFirst');
+    assert.deepEqual(
+        new Set(items.slice(1, 3).map(i => i.label)),
+        new Set(['getComputedProperty', 'get_config_path'])
+    );
+    assert.ok(items.some(i => i.label.startsWith('globalcameraoption')));
+    assert.ok(!items.some(i => i.label === 'getProperty'));
+});
 test('native document highlights preserve UTF-16 positions and read/write kinds, including empty responses', async t => {
     const f = createFixture(t);
     f.extension(async (v, assert) => {
@@ -386,7 +553,7 @@ test('native document highlights preserve UTF-16 positions and read/write kinds,
             }
         });
         v.languages.registerDocumentHighlightProvider('*', {
-            provideDocumentHighlights(doc,p) {
+            provideDocumentHighlights(doc, p) {
                 if (p.character === 3) return;
                 return Array(5000).fill(hit(0, 2, 5));
             }
@@ -482,7 +649,7 @@ test('native semantic tokens keep each provider legend and absolute UTF-16 docum
     f.send({ op: 'semanticTokens', ticket: 6 });
     const whole = await f.take('semanticTokens');
     assert.equal(whole.ticket, 6);
-    assert.equal(whole.handled,true);
+    assert.equal(whole.handled, true);
     assert.equal(whole.version, 3);
     assert.equal(whole.language, 'abc');
     assert.equal(whole.path, f.doc.path);
@@ -504,7 +671,7 @@ test('native semantic tokens keep each provider legend and absolute UTF-16 docum
     await f.take('refreshSemanticTokens');
     f.send({ op: 'semanticTokens', ticket: 8 });
     const none = await f.take('semanticTokens');
-    assert.equal(none.handled,false);
+    assert.equal(none.handled, false);
     assert.deepEqual(none.data, []);
     assert.deepEqual(none.legend, { tokenTypes: [], tokenModifiers: [] });
 });
@@ -900,6 +1067,9 @@ if (process.env.OXIDE_LANGUAGECLIENT_NEXT) {
         f.reply(format, true);
     });
 }
+require('./extension-scm.cjs')(createFixture);
+require('./extension-notebooks.cjs')(createFixture);
+require('./extension-views.cjs')(createFixture);
 require('./extension-workspace.cjs')(createFixture);
 require('./extension-quick-input.cjs')(createFixture);
 require('./extension-output.cjs')(createFixture);
@@ -910,3 +1080,273 @@ if (process.env.OXIDE_WEBVIEW_PLAYWRIGHT) require('./extension-browser.cjs')(cre
 require('./extension-debug.cjs')(createFixture);
 require('./extension-chat.cjs')(createFixture);
 if (process.env.OXIDE_OSS_SOURCE) require('./extension-upstream.cjs')(createFixture);
+
+test('native inlay hints and code lenses resolve visible rows, preserve UTF-16 and reject stale click keys', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const id = { private: 'stored inside host' };
+        let clicks = 0,
+            resolved = 0;
+        const hints = new v.EventEmitter(),
+            lenses = new v.EventEmitter();
+        v.languages.registerInlayHintsProvider('abc', {
+            onDidChangeInlayHints: hints.event,
+            provideInlayHints(d, r) {
+                assert.equal(d.offsetAt(r.start), 2);
+                assert.equal(d.offsetAt(r.end), 7);
+                const label = new v.InlayHintLabelPart('name');
+                const hint = new v.InlayHint(
+                    new v.Position(0, 2),
+                    [label, new v.InlayHintLabelPart(':')],
+                    v.InlayHintKind.Parameter
+                );
+                hint.paddingRight = true;
+                const end = new v.InlayHint(new v.Position(0, 5), ': bool', v.InlayHintKind.Type);
+                end.paddingLeft = true;
+                end.textEdits = [
+                    v.TextEdit.delete(new v.Range(0, 0, 0, 4)),
+                    v.TextEdit.insert(new v.Position(0, 2), 'x')
+                ];
+                return [
+                    end,
+                    hint,
+                    new v.InlayHint(new v.Position(0, 0), 'outside'),
+                    new v.InlayHint(new v.Position(0, 40), 'invalid')
+                ];
+            },
+            resolveInlayHint(hint) {
+                hint.tooltip = new v.MarkdownString('Prefix');
+                hint.textEdits = [v.TextEdit.insert(hint.position, 'name: ')];
+                return hint;
+            }
+        });
+        v.languages.registerCodeLensProvider('abc', {
+            onDidChangeCodeLenses: lenses.event,
+            provideCodeLenses() {
+                const lens = i => new v.CodeLens(new v.Range(i, 0, i, 1));
+                return [lens(0), lens(1)];
+            },
+            resolveCodeLens(lens) {
+                assert.equal(lens.range.start.line, 1);
+                lens.command = {
+                    command: 'privateClick',
+                    title: '1 reference',
+                    tooltip: 'Open references',
+                    arguments: [id]
+                };
+                resolved++;
+                return lens;
+            }
+        });
+        v.commands.registerCommand('privateClick', arg => {
+            assert.equal(arg, id);
+            v.window.showInformationMessage('clicked ' + ++clicks);
+        });
+        v.commands.registerCommand('refreshLenses', () => {
+            for (let i = 0; i < 5; i++) {
+                hints.fire();
+                lenses.fire();
+            }
+        });
+        v.commands.registerCommand('check', () => {
+            assert.equal(resolved, 1);
+            assert.equal(clicks, 1);
+            v.window.showInformationMessage('checked clicks');
+        });
+    });
+    f.start(f.doc, ['inlayHints', 'codeLenses']);
+    await f.take('ready');
+    await f.take('refreshInlayHints');
+    await f.take('refreshCodeLenses');
+    f.send({ op: 'inlayHints', ticket: 5, offset: 2, end: 7 });
+    const result = await f.take('inlayHints');
+    assert.equal(result.handled, true);
+    assert.deepEqual([result.offset, result.end, result.ticket], [2, 7, 5]);
+    assert.deepEqual(result.items, [
+        {
+            offset: 2,
+            label: 'name:',
+            tooltip: 'Prefix',
+            kind: 2,
+            paddingLeft: false,
+            paddingRight: true,
+            edits: [{ start: 2, end: 2, text: 'name: ' }]
+        },
+        { offset: 5, label: ': bool', kind: 1, paddingLeft: true, paddingRight: false }
+    ]);
+    f.send({ op: 'codeLenses', ticket: 6, offset: 7, end: 10 });
+    const response = await f.take('codeLenses');
+    assert.equal(response.handled, true);
+    assert.equal(response.ticket, 6);
+    assert.equal(response.items.length, 1);
+    const key = response.items[0].key;
+    assert.ok(Number.isSafeInteger(key));
+    assert.deepEqual(response.items[0], { offset: 7, title: '1 reference', tooltip: 'Open references', key });
+    const invoke = { op: 'invokeLens', key, path: f.doc.path, version: f.doc.version };
+    f.send({ ...invoke, path: 'bad' });
+    f.send({ ...invoke, version: 100 });
+    f.send(invoke);
+    await f.take('message', v => v.text === 'clicked 1');
+    f.send({ op: 'command', id: 'refreshLenses' });
+    await f.take('refreshInlayHints');
+    await f.take('refreshCodeLenses');
+    f.send(invoke);
+    f.send({ op: 'command', id: 'check' });
+    await f.take('message', v => v.text === 'checked clicks');
+    assert.ok(!f.output.some(o => o.op === 'refreshInlayHints' || o.op === 'refreshCodeLenses'));
+});
+test('native inline completions retain snippet, default ranges, command identity and bounded text', async t => {
+    const f = createFixture(t);
+    f.extension(async (v, assert) => {
+        const id = { private: 'private argument' };
+        let count = 0;
+        v.languages.registerInlineCompletionItemProvider('abc', {
+            provideInlineCompletionItems(d, p, c) {
+                assert.equal(d.offsetAt(p), 4);
+                const trigger = c.triggerKind === v.InlineCompletionTriggerKind.Invoke ? 'manual' : 'automatic';
+                const item = new v.InlineCompletionItem(new v.SnippetString('one$0'), undefined, {
+                    command: 'accepted',
+                    arguments: [id]
+                });
+                item.filterText = 'one';
+                return new v.InlineCompletionList([
+                    item,
+                    new v.InlineCompletionItem('one ' + trigger, new v.Range(0, 2, 0, 4)),
+                    new v.InlineCompletionItem('a'.repeat(65537)),
+                    new v.InlineCompletionItem('🚀'.repeat(17000)),
+                    new v.InlineCompletionItem('crosses lines', new v.Range(0, 2, 1, 1)),
+                    ...Array(25).fill(new v.InlineCompletionItem('one last'))
+                ]);
+            }
+        });
+        v.commands.registerCommand('request', () =>
+            v.commands.executeCommand('editor.action.inlineSuggest.trigger')
+        );
+        v.commands.registerCommand('accepted', arg => {
+            assert.equal(id, arg);
+            assert.equal(++count, 1);
+            v.window.showInformationMessage('inline accepted');
+        });
+    });
+    f.start(f.doc, ['inlineCompletions']);
+    await f.take('ready');
+    f.send({ op: 'command', id: 'request' });
+    const trigger = await f.take('requestInlineCompletions');
+    assert.equal(trigger.offset, 5);
+    let stale, key;
+    for (const kind of [0, 1]) {
+        f.send({ op: 'inlineCompletions', offset: 4, ticket: 42 + kind, triggerKind: kind });
+        const r = await f.take('inlineCompletions');
+        assert.equal(r.ticket, 42 + kind);
+        assert.equal(r.handled, true);
+        assert.equal(r.items.length, 20);
+        key = r.items[0].acceptKey;
+        assert.ok(Number.isSafeInteger(key));
+        assert.deepEqual(r.items[0], {
+            start: 2,
+            end: 5,
+            text: 'one$0',
+            snippet: true,
+            filter: 'one',
+            acceptKey: key
+        });
+        assert.deepEqual(r.items[1], {
+            start: 2,
+            end: 4,
+            text: 'one ' + (kind ? 'automatic' : 'manual'),
+            snippet: false
+        });
+        assert.equal(JSON.stringify(r).includes('private'), false);
+        if (!kind) stale = key;
+    }
+    f.send({ op: 'completionAccepted', key: stale });
+    f.send({ op: 'sync', document: { ...f.doc, text: '😀one!\r\ntwo', version: 4 } });
+    f.send({ op: 'completionAccepted', key });
+    await f.take('message', e => e.text === 'inline accepted');
+    f.send({ op: 'completionAccepted', key });
+});
+
+test('native inline proposal callbacks preserve object identity, partial lengths and lifecycle',async t=>{
+    const f=createFixture(t);
+    f.extension(async(v,assert)=>{
+        let list,current,sequence=0;
+        const report=text=>v.window.showInformationMessage(text);
+        v.languages.registerInlineCompletionItemProvider('abc',{
+            provideInlineCompletionItems(doc,p,context){
+                assert.ok(context.requestUuid && context.requestIssuedDateTime);
+                assert.equal(p.character,4);
+                current=new v.InlineCompletionItem('one 🚀');
+                list=new v.InlineCompletionList([current]);
+                return list;
+            },
+            handleDidShowCompletionItem(item,text){
+                assert.equal(item,current);assert.equal(text,current.insertText);report('shown '+(++sequence));
+            },
+            handleDidPartiallyAcceptCompletionItem(item,info){
+                assert.equal(item,current);
+                if(typeof info==='number')assert.equal(info,3);
+                else {assert.equal(info.acceptedLength,3);assert.equal(info.kind,v.PartialAcceptTriggerKind.Word);report('word');}
+            },
+            handleEndOfLifetime(item,reason){
+                assert.equal(item,current);report('end '+reason.kind);
+            },
+            handleDidRejectCompletionItem(item){assert.equal(item,current);report('reject');},
+            handleListEndOfLifetime(value,reason){assert.equal(value,list);assert.equal(reason.kind,v.InlineCompletionsDisposeReasonKind.Other);report('list');}
+        });
+    },{enabledApiProposals:['inlineCompletionsAdditions']});
+    f.start(f.doc,['inlineCompletions','inlineFeedback']);
+    await f.take('ready');
+    const say=text=>f.take('message',m=>m.text===text);
+    for(const i of [1,2]){
+        f.send({op:'inlineCompletions',offset:4,ticket:i});
+        const key=(await f.take('inlineCompletions')).items[0].acceptKey;
+        assert.ok(key);
+        f.send({op:'inlineShown',key});f.send({op:'inlineShown',key});
+        await say('shown '+i);
+        if(i===1){
+            f.send({op:'inlinePartial',key,acceptedLength:100,kind:1});
+            f.send({op:'inlinePartial',key,acceptedLength:3,kind:1});
+            await say('word');
+            f.send({op:'completionAccepted',key});
+            await say('end 0');
+        }else{
+            f.send({op:'inlineRejected',key});
+            await say('reject');await say('end 1');
+        }
+        await say('list');
+        f.send({op:'completionAccepted',key});
+    }
+});
+test('native reference commands and provider results send bounded trusted locations at the exact anchor',async t=>{
+    const f=createFixture(t);
+    f.extension(async(v,assert)=>{
+        const doc=v.window.activeTextEditor.document;
+        const position=new v.Position(0,3);
+        const first=new v.Location(doc.uri,new v.Range(0,2,0,5));
+        const second=new v.Location(doc.uri,new v.Range(1,0,1,3));
+        const outside=new v.Location(v.Uri.file(process.execPath),new v.Range(0,0,0,1));
+        const all=[first,second,outside];
+        v.languages.registerReferenceProvider('abc',{provideReferences(d,p){assert.equal(d,doc);assert.equal(p.character,3);return all;}});
+        v.languages.registerDefinitionProvider('abc',{provideDefinition(){return [first,second];}});
+        v.commands.registerCommand('request',(command)=>{
+            if(command==='findReferences')return v.commands.executeCommand('editor.action.'+command,doc.uri,position);
+            if(command==='many')return v.commands.executeCommand('editor.action.peekLocations',doc.uri,position,Array(3000).fill(first));
+            return v.commands.executeCommand('editor.action.'+command,doc.uri,position,all,command==='goToLocations'?'goto':'peek');
+        });
+    });
+    f.start(f.doc,['showReferences']);
+    await f.take('ready');
+    for(const op of ['references','definition','showReferences','peekLocations','goToLocations','findReferences','many']){
+        if(['references','definition'].includes(op))f.send({op,offset:3});
+        else f.send({op:'command',id:'request',args:[op]});
+        const res=await f.take('showReferences');
+        assert.equal(res.version,f.doc.version);
+        assert.equal(res.offset,3);
+        assert.equal(res.path,f.doc.path);
+        assert.equal(res.mode,op==='goToLocations'?'goto':'peek');
+        assert.equal(res.items.length,op==='goToLocations'?1:op==='many'?2048:2);
+        assert.ok(res.items.every(i=>i.path===f.doc.path));
+        assert.deepEqual(res.items[0],{path:f.doc.path,line:0,column:2,endLine:0,endColumn:5});
+    }
+});
+

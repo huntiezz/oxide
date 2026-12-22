@@ -4,6 +4,8 @@ mod acp;
 mod agent_install;
 mod agent_ui;
 mod art;
+mod annotations;
+mod inline;
 mod breadcrumbs;
 mod outline;
 mod groups;
@@ -11,6 +13,9 @@ mod buffer;
 #[cfg(feature = "visual-tests")]
 mod capture;
 mod cli;
+#[cfg(windows)]
+mod native_text;
+mod quick_open;
 mod commands;
 mod decorations;
 mod debug;
@@ -24,6 +29,7 @@ mod extension_ui;
 mod extensions;
 mod icons;
 mod import;
+mod languages;
 mod intelligence;
 mod language_ui;
 mod parameter_hints;
@@ -60,6 +66,9 @@ mod stylua;
 mod syntax;
 mod tasks;
 mod terminal;
+mod testing;
+mod notebook;
+mod child_tree;
 mod theme;
 mod typescript;
 #[cfg(test)]
@@ -69,6 +78,7 @@ mod welcome;
 mod widgets;
 mod widgets_find;
 mod workbench;
+mod workbench_install;
 mod workspace_actions;
 
 use crate::style::palette as colors;
@@ -109,11 +119,17 @@ struct Settings {
     keystrokes: bool,
     inline_diagnostics: bool,
     sticky_scroll: bool,
+    occurrences_highlight: bool,
+    occurrences_multi_file: bool,
+    annotations: annotations::Settings,
+    occurrences_delay: u16,
+    selection_highlight: bool,
     minimap: bool,
     numbers: bool,
     vim: bool,
     suggest: bool,
     keymap: keymap::Keymap,
+    languages:languages::Modes,
     recent: Vec<PathBuf>,
     snippets: HashMap<String, Vec<(String, String, String)>>,
 }
@@ -141,11 +157,17 @@ impl Default for Settings {
             keystrokes: false,
             inline_diagnostics: true,
             sticky_scroll: true,
+            occurrences_highlight: true,
+            occurrences_multi_file: false,
+            annotations: Default::default(),
+            occurrences_delay: 0,
+            selection_highlight: true,
             minimap: true,
             numbers: true,
             vim: false,
             suggest: true,
             keymap: Default::default(),
+            languages:Default::default(),
             recent: Vec::new(),
             snippets: HashMap::new(),
         }
@@ -187,6 +209,8 @@ enum Side {
     Run,
     Tools,
     Extensions,
+    ExtensionViews,
+    Testing,
     Profile,
     Settings,
 }
@@ -213,6 +237,7 @@ struct Find {
 #[derive(Default)]
 struct Suggest {
     details:bool,
+    resolution: Option<(u64, Instant)>,
     items: Vec<lsp::Completion>,
     is_snippet: bool,
     selected: usize,
@@ -220,6 +245,8 @@ struct Suggest {
 }
 #[derive(Default)]
 struct Language {
+    annotation_focus: annotations::Focus,
+    inline: inline::Session,
     mouse: mouse_tools::MouseTools,
     auto: intelligence::Auto,
     client: Option<intelligence::Client>,
@@ -286,6 +313,7 @@ struct App {
     themes: theme::Manager,
     provider: provider::State,
     agents: agent_ui::Hub,
+    workbench: workbench_install::Setup,
     chord_until: Option<f64>,
     recorder: Option<key_capture::Recorder>,
     has_folder: bool,
@@ -317,6 +345,8 @@ struct App {
     terminal_open: bool,
     panel:panel::State,
     debug:debug::State,
+    testing:testing::State,
+    notebooks:notebook::State,
     vim: vim::Vim,
     palette: Option<PaletteState>,
     find: Find,
@@ -402,6 +432,7 @@ impl App {
             themes: Default::default(),
             provider: Default::default(),
             agents: Default::default(),
+            workbench: Default::default(),
             chord_until: None,
             recorder:None,
             has_folder,
@@ -436,6 +467,8 @@ impl App {
             terminal_open: false,
             panel:Default::default(),
             debug:Default::default(),
+            testing:Default::default(),
+            notebooks:Default::default(),
             vim: Default::default(),
             palette: None,
             find: Default::default(),
@@ -569,6 +602,9 @@ impl App {
         self.activate(n);
     }
     fn add(&mut self, mut doc: Doc) -> usize {
+        if doc.path.is_some() && doc.language_id.is_none(){
+            self.prefs.languages.configure(&mut doc,"");
+        }
         doc.group.right=self.focus_right;
         if self.second.is_none() && self.docs.len() == 1
             && self.docs[0].path.is_none()
@@ -721,6 +757,7 @@ impl App {
         match self.docs[ix].write(&p, as_new) {
             Ok(()) => {
                 if old.as_ref() != Some(&p) {
+                    self.prefs.languages.configure(&mut self.docs[ix],"");
                     if let Some(old) = old
                         && let Some(lsp) = &mut self.language.client
                     {
@@ -732,7 +769,8 @@ impl App {
                     self.project.refresh_git()
                 }
                 self.sync_extensions();
-                self.extensions.saved(&p);
+                if !self.notebook_enabled(ix) { self.extensions.saved(&p); }
+                self.testing.saved(&p);
                 self.notice(format!("Saved {}", name(&p)));
                 true
             }
@@ -916,12 +954,17 @@ impl App {
         }
         self.poll_language();
         self.poll_debug(ctx);
-        if ctx.current_pass_index() == 0 {
+        self.poll_testing(ctx);
+        self.poll_notebooks(ctx);
+        if ctx.current_pass_index() == 0 && !self.extension_views_keyboard(ctx) {
             self.keyboard(ctx);
         }
         self.sync_extensions();
-        self.autocomplete(ctx);
-        self.sync_language(ctx, false);
+        if !self.active_notebook() {
+            self.autocomplete(ctx);
+            self.update_inline(ctx);
+            self.sync_language(ctx, false);
+        }
         if !self.zen {
             self.titlebar(ctx);
             self.trust_banner(ctx);
@@ -1005,10 +1048,14 @@ impl App {
                     self.editor_view(ui, self.active,true)
                 }
             });
-        self.mouse_tools(ctx);
-        self.language_popup(ctx);
+        if !self.active_notebook() {
+            self.mouse_tools(ctx);
+            self.language_popup(ctx);
+        }
+        self.notebook_dialog(ctx);
         self.utility_windows(ctx);
         self.extension_dialogs(ctx);
+        self.workbench_setup(ctx);
         self.agent_dialogs(ctx);
         self.workbench_menu(ctx);
         self.trust_window(ctx);

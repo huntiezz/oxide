@@ -6,6 +6,8 @@ Run the built-in checks from the Oxide project directory with a recent Node.js r
 node tests/extension-host.cjs
 ~~~
 
+Native view checks exercise activity and Explorer contributions, menus, selection, icons, lazy loading, checkbox propagation and cancellation on hide. Notebook checks cover identity through reordering, explicit saves, output bytes, kernel completion, cancellation and stale controller rejection. Language provider checks include code lenses, inlay hints, inline snippets and one-shot acceptance commands.
+
 The suite exercises interactive Quick Pick and Input Box updates, password handling, output backpressure, terminal activation and resizing, debug console requests, language changes and dependencies supplied by metadata-only packages.
 
 ## Rust bridge and registry checks
@@ -45,6 +47,12 @@ node tests/extension-api-inventory.cjs --missing
 
 The two language clients connect to in-memory protocol servers. A separate test uses the real Microsoft JSON language service for validation, completions, hover and formatting. The optional upstream suite transpiles seven built-in extensions into temporary workspaces and exercises Git Base, Search Result, References View, PHP Language Features, Extension Editing, IPYNB and PDF Preview. The PDF test checks HTML generation and document transport to a synthetic client. It does not evaluate browser rendering. PHP validation and notebook kernel execution remain disabled.
 
+## Optional upstream language extensions
+
+With the pinned checkout's extension dependencies installed, set `OXIDE_OSS_ESBUILD` to an esbuild 0.28.1 package directory. The browser setup below also enables these tests by supplying `OXIDE_WEBVIEW_ESBUILD`. The suite bundles CSS, HTML, JSON and TypeScript Language Features plus Emmet into fresh temporary workspaces. It starts the actual IPC servers and tsserver and checks editor requests, including completion from contribution schemas and expansion of an Emmet snippet.
+
+The test processes use disposable home folders, empty telemetry keys and a Node connection guard. Each test fails on attempted Node socket connections. The temporary TypeScript entry skips upstream online experiment initialization. Its language services use the unmodified pinned TypeScript library, with automatic type acquisition off. No Microsoft extension, license key or compiled fixture enters the application bundle.
+
 ## Optional browser integration
 
 The synthetic preview tests above need no browser. To run real rendering checks, install Playwright 1.61.1 and esbuild 0.28.1 into a disposable tool directory. The pinned checkout needs `extensions/markdown-language-features` and `extensions/pdf-preview` dependencies. These checks build only temporary copies. They use fresh browser profiles and limit test-page network requests to the fixture's approved loopback origin.
@@ -66,4 +74,4 @@ Chromium runs a sample ES module with pointer, link, binary message, theme chang
 
 [The checked-in report](extension-api-inventory.json) compares public runtime names and enum values with the pinned stable declaration file after enabling all [protocol features](../assets/bridge.md). The report includes a declaration digest after normalizing line endings to LF. To produce JSON use the --json argument. To measure a legacy single-document connection use --v1. The inventory excludes interfaces, overloads, proposed APIs and built-in commands. It checks class methods and static names by reflection, without instantiating each class. The counts measure discoverability only. They do not establish behavioral, visual or marketplace compatibility.
 
-The native host runs local code with the current user's permissions. Its consent prompts cover requests routed through the bridge. They cannot isolate Node.js extensions from the operating system. Tree, review, source control and notebook actions use pickers. Browser previews require user approval and run separately. Use the independent [Workbench suite](../compatibility/test.mjs) to test the upstream desktop extension host.
+The native host runs local code with the current user's permissions. Its consent prompts cover requests routed through the bridge. They cannot isolate Node.js extensions from the operating system. Contributed trees use native sidebars. IPYNB controllers can run cells in the visual notebook. Detached notebooks, review and source control actions retain picker workflows. Browser previews require user approval and run separately. Use the independent [Workbench suite](../compatibility/test.mjs) to test the upstream desktop extension host.

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_EXTRA: usize = 1024 * 1024;
 type Changes = Vec<(Range<usize>, String)>;
@@ -24,6 +25,40 @@ pub(crate) enum Command {
     ParameterHints,
     Server(Value),
 }
+/// Only immutable presentation fields are resolved lazily. Include edits and
+/// commands in the original proposal, so accepting before a slow reply and
+/// accepting after it always perform the same transaction.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Detail {
+    pub display: String,
+    pub documentation: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    TypeScript {
+        name: String,
+        row: usize,
+        column: usize,
+    },
+    LanguageServer(Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resolver {
+    pub ticket: u64,
+    pub target: Arc<Target>,
+}
+impl Resolver {
+    pub fn new(target: Target) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            ticket: NEXT.fetch_add(1, Ordering::Relaxed),
+            target: Arc::new(target),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
     pub origin: Arc<Origin>,
@@ -32,9 +67,112 @@ pub(crate) struct Plan {
     pub additional: Changes,
     pub command: Option<Command>,
     pub preselect: bool,
+    pub filter: Option<String>,
+    pub resolve: Option<Resolver>,
     pub indent: Option<bool>,
     // Unresolved TypeScript auto imports must never appear in the widget.
     pub pending_import: Option<Value>,
+}
+
+/// Exact and prefix matches retain the provider's sort order. For
+/// subsequences prefer camel-case boundaries and consecutive characters.
+/// The caller supplies a lower-case query.
+pub(crate) fn quality(query: &str, candidate: &str) -> Option<(u8, i32)> {
+    if query.is_empty() {
+        return Some((1, 0));
+    }
+    let candidate = candidate.trim_start_matches('#');
+    if candidate.len() > 4096 || query.len() > 512 {
+        return None;
+    }
+    if let Some(part) = candidate.get(..query.len())
+        && part.eq_ignore_ascii_case(query)
+    {
+        return Some((u8::from(query.len() != candidate.len()), 0));
+    }
+    if !candidate.is_ascii() {
+        let folded = candidate.to_lowercase();
+        if folded.starts_with(query) {
+            return Some((u8::from(query != folded), 0));
+        }
+    }
+    let initial = query.chars().next()?;
+    let mut previous = None;
+    let mut strong = false;
+    for c in candidate.chars() {
+        if same(c, initial)
+            && (previous.is_none_or(|p: char| !p.is_alphanumeric())
+                || c.is_uppercase() && previous.is_some_and(char::is_lowercase))
+        {
+            strong = true;
+            break;
+        }
+        previous = Some(c);
+    }
+    if !strong && query.chars().nth(1).is_none() {
+        return None;
+    }
+    let score = if query.len().saturating_mul(candidate.len()) <= 2048 {
+        crate::project::fuzzy_score(query, candidate)?
+    } else {
+        // Keep pathological provider labels linear on the UI thread.
+        let mut chars = candidate.chars();
+        if !query.chars().all(|q| chars.any(|c| same(c, q))) {
+            return None;
+        }
+        0
+    };
+    Some((if strong { 2 } else { 3 }, -score))
+}
+fn same(a: char, b: char) -> bool {
+    a.eq_ignore_ascii_case(&b)
+        || (!a.is_ascii() || !b.is_ascii()) && a.to_lowercase().next() == b.to_lowercase().next()
+}
+
+/// Convert case-insensitive matches to byte ranges in the original label.
+/// The label may contain characters whose lower-case expansion has a
+/// different byte length. Never index it using the normalized query.
+pub(crate) fn highlights(query: &str, label: &str) -> Vec<Range<usize>> {
+    if query.is_empty() || query.len() > 512 || label.len() > 4096 {
+        return Vec::new();
+    }
+    let positions = |prefer_boundary: bool| {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut start = 0;
+        for q in query.chars() {
+            let mut first = None;
+            let mut previous = None;
+            for (relative, c) in label[start..].char_indices() {
+                if same(c, q) {
+                    let pos = (start + relative, c);
+                    first.get_or_insert(pos);
+                    if !prefer_boundary
+                        || relative == 0
+                        || previous.is_some_and(|p: char| {
+                            !p.is_alphanumeric() || p.is_lowercase() && c.is_uppercase()
+                        })
+                    {
+                        first = Some(pos);
+                        break;
+                    }
+                }
+                previous = Some(c);
+            }
+            let (at, ch) = first?;
+            start = at + ch.len_utf8();
+            if let Some(last) = ranges.last_mut()
+                && last.end == at
+            {
+                last.end = start;
+            } else {
+                ranges.push(at..start);
+            }
+        }
+        Some(ranges)
+    };
+    positions(true)
+        .or_else(|| positions(false))
+        .unwrap_or_default()
 }
 
 fn index(v: &Value) -> Option<usize> {
@@ -49,7 +187,7 @@ pub(crate) fn offset(rope: &Rope, v: &Value) -> Option<usize> {
     let c = rope.utf16_cu_to_char(n);
     (rope.char_to_utf16_cu(c) == n).then_some(c)
 }
-fn point(rope: &Rope, v: &Value, ts: bool) -> Option<usize> {
+pub(crate) fn point(rope: &Rope, v: &Value, ts: bool) -> Option<usize> {
     let row = index(&v["line"])?.checked_sub(usize::from(ts))?;
     let col = if ts {
         index(&v["offset"])?.checked_sub(1)?
@@ -132,9 +270,14 @@ impl<'a> Snapshot<'a> {
             insert_end: None,
             additional: Vec::new(),
             command: None,
-            preselect: v["preselect"] == true,
+            preselect: v["preselect"] == true || v["isRecommended"] == true,
+            filter: v["filterText"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 4096)
+                .map(str::to_owned),
             indent: None,
             pending_import: None,
+            resolve: None,
         }
     }
 
@@ -388,6 +531,19 @@ pub(crate) fn validate(changes: &mut Changes, main: &Range<usize>, len: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn match_ranges_use_original_unicode_labels_and_real_boundaries() {
+        assert_eq!(
+            highlights("gcp", "getComputedProperty"),
+            vec![0..1, 3..4, 11..12]
+        );
+        assert_eq!(highlights("iβ", "İnterΒeta"), vec![0..2, 6..8]);
+        assert!(highlights("zzz", "zip").is_empty());
+        assert_eq!(quality("str", "String"), Some((1, 0)));
+        assert!(quality("sb", "StringBuilder").is_some());
+        assert!(quality("f", "name_first").is_some());
+        assert!(quality("r", "String").is_none());
+    }
     fn spec() -> Value {
         json!({"insert":{"start":{"line":0,"character":2},"end":{"line":0,"character":4}},
         "replace":{"start":{"line":0,"character":2},"end":{"line":0,"character":8}}})

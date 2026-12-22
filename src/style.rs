@@ -26,6 +26,7 @@ pub struct Palette {
     pub focus: Color32,
     pub editor_fg: Color32,
     pub list_selected: Color32,
+    pub inactive_selection_fg: Option<Color32>,
     pub cmd_border: Color32,
     pub strong: Color32,
     pub button_fg: Color32,
@@ -191,6 +192,8 @@ pub fn chrome(ctx: &Context) {
     fonts
         .families
         .insert(FontFamily::Name("mono-bold".into()), mono);
+    #[cfg(windows)]
+    crate::native_text::configure(ctx,&fonts);
     ctx.set_fonts(fonts);
     apply_palette(ctx, crate::theme::default_theme().colors);
 }

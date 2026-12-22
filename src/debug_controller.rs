@@ -303,3 +303,34 @@ impl App {
         self.debug_overlay(ctx);
     }
 }
+
+impl App {
+    pub(crate) fn review_node_tests(
+        &mut self,
+        root: &Path,
+        file: &Path,
+        flags: Vec<String>,
+        additional: &[PathBuf],
+    ) -> Result<(), String> {
+        if !self.has_folder || !self.trusted || self.debug.active() || self.debug.modal() {
+            return Err(
+                "Finish the current debug session and trust this folder before debugging tests."
+                    .into(),
+            );
+        }
+        let base = root.canonicalize().map_err(|e| e.to_string())?;
+        if !self
+            .project
+            .folders()
+            .iter()
+            .any(|folder| folder.path == root)
+            || std::iter::once(file)
+                .chain(additional.iter().map(PathBuf::as_path))
+                .any(|p| !p.is_file() || !p.canonicalize().is_ok_and(|f| f.starts_with(&base)))
+        {
+            return Err("The selected tests are outside the current workspace.".into());
+        }
+        self.debug.review = Some(config::node_test_launch(root, file, flags, additional)?);
+        Ok(())
+    }
+}

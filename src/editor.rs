@@ -11,6 +11,8 @@ use unicode_width::UnicodeWidthChar;
 
 #[path = "folding.rs"]
 mod folding;
+#[path = "injections.rs"]
+mod injections;
 #[path = "minimap.rs"]
 mod minimap;
 #[path = "scrolling.rs"]
@@ -171,6 +173,8 @@ pub struct View {
     pub pointer: Option<PointerTarget>,
     pub(crate) breakpoint: Option<usize>,
     pub(crate) highlights:crate::document_highlights::State,
+    pub(crate) annotations:crate::annotations::State,
+    zones: Option<injections::Zones>,
     pub ime: String,
     last_size: f32,
     advance: f32,
@@ -194,7 +198,7 @@ impl View {
         // rounding only once. Keep measured advances for fallback fonts.
         let x = |p: usize| {
             let measured = row.x(p);
-            if row.source.is_ascii() && self.advance > 0. {
+            if row.spans.is_empty() && row.source.is_ascii() && self.advance > 0. {
                 let col = row.offsets[p.clamp(row.start, row.end) - row.start];
                 let projected = row.origin.x + (self.advance * col as f32).round();
                 if (projected - measured).abs() <= 1.5 {
@@ -283,7 +287,7 @@ impl View {
             _ => return,
         };
         let height = (self.last_size * 1.38).round().max(1.);
-        let top = (self.scroll.y / height).floor() as usize;
+        let top = self.zones.as_ref().map_or_else(||(self.scroll.y / height).floor() as usize,|z|z.line(self.scroll.y));
         let anchor = self.folds.logical(top);
         self.folds.command(ctx, b, ext, op);
         self.bars.cancel();
@@ -508,6 +512,8 @@ struct Row {
     label: Option<(usize, bool, Arc<Galley>)>,
     galley: Arc<Galley>,
     offsets: Vec<usize>,
+    spans: Vec<injections::Span>,
+    layout_key: (u64,u64),
     start: usize,
     end: usize,
     origin: Pos2,
@@ -570,6 +576,7 @@ impl Row {
     }
     fn hit(&self, pos: Pos2) -> usize {
         let ix = self.galley.cursor_from_pos(pos - self.origin).index;
+        if let Some(at)=self.spans.iter().find_map(|s|s.hit(ix)){return at;}
         let mut col = self
             .offsets
             .partition_point(|&c| c < ix)
@@ -750,7 +757,8 @@ fn layout(
     styles: &LineStyles,
     faces: &[Face],
     format: &LineFormat,
-) -> (Arc<Galley>, Vec<usize>) {
+    mut runs:injections::Runs<'_>,
+) -> (Arc<Galley>, Vec<usize>,Vec<injections::Span>) {
     let mut job = LayoutJob::default();
     let mut offsets = vec![0];
     let (mut width, mut idx) = (0, 0);
@@ -790,6 +798,10 @@ fn layout(
         );
     };
     for (column, (i, c)) in s.char_indices().enumerate() {
+        if runs.pending(column) {
+            if !temp.is_empty() {push(&mut job,&temp,style);temp.clear();}
+            runs.insert(&mut job,format,column,&mut idx,&mut offsets[column]);
+        }
         while it.peek().is_some_and(|(end, _)| *end <= i) {
             it.next();
         }
@@ -824,7 +836,9 @@ fn layout(
         offsets.push(idx);
     }
     push(&mut job, &temp, style);
-    (ui.fonts_mut(|f| f.layout_job(job)), offsets)
+    let col=offsets.len()-1;
+    if runs.pending(col){runs.insert(&mut job,format,col,&mut idx,&mut offsets[col]);}
+    (ui.fonts_mut(|f| f.layout_job(job)), offsets,runs.finish())
 }
 // Monaco's typical half-width glyph, line number and decoration columns.
 // See Microsoft Code - OSS editor/common/config/editorOptions.ts (MIT).
@@ -898,6 +912,9 @@ struct Occurrence {
     needle: String,
     len: usize,
     word: bool,
+}
+pub(crate) fn highlight_word(b:&crate::buffer::Buffer)->Option<String>{
+    Some(Occurrence::new(&b.rope,b.primary())?.needle)
 }
 fn identifier(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '$')
@@ -1023,9 +1040,19 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     );
     v.viewport = Some(Rect::from_min_max(area.min, body.max));
     v.code = Some(body);
-    let max_scroll = ((lines as f32 - 1.) * h).max(0.);
+    v.annotations.rebase(b);
+    let layers=v.annotations.layers(b.revision,mods.ctrl&&mods.alt);
+    let zones=injections::Zones::new(&layers,&v.folds,opt.size,h);
+    if let Some(old)=v.zones.take() && v.last_size==opt.size && v.scroll.y>0. {
+        let anchor=old.line(v.scroll.y);
+        let shift=zones.top(anchor)-old.top(anchor);
+        v.scroll.y+=shift;
+        v.target.y+=shift;
+    }
+    let max_scroll = ((lines as f32 - 1.) * h + zones.extra()).max(0.);
     v.page = (area.height() / h).floor().max(1.) as usize;
-    let rails = scrolling::Layout::new(area, body, map, h, lines);
+    let rail_h=if lines>1 && zones.extra()>0.{max_scroll/(lines-1) as f32}else{h};
+    let rails = scrolling::Layout::new(area, body, map, rail_h, lines);
     let track = v
         .bars
         .interact(&response, rails, now, &mut v.scroll, &mut v.target);
@@ -1034,8 +1061,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         v.last_size = opt.size;
     }
     if let Some((first, last, mode)) = v.requested_range.take() {
-        let top = v.folds.visual(first.min(logical_lines - 1)) as f32 * h;
-        let bottom = (v.folds.visual(last.min(logical_lines - 1)) + 1) as f32 * h;
+        let top = zones.top(v.folds.visual(first.min(logical_lines - 1)));
+        let bottom = zones.top(v.folds.visual(last.min(logical_lines - 1)))+h;
         let height = area.height();
         let outside = top < v.target.y || bottom > v.target.y + height;
         v.target.y = match mode {
@@ -1048,7 +1075,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         v.reveal = false;
     }
     if v.reveal {
-        let y = v.folds.visual(row) as f32 * h;
+        let y = zones.top(v.folds.visual(row));
         let pinned = if v.sticky {
             v.folds.sticky_rows(v.folds.visual(row), 0., 5).0.len()
         } else {
@@ -1097,8 +1124,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     {
         ctx.request_repaint();
     }
-    let first = (v.scroll.y / h).floor() as usize;
-    let last = (first + v.page + 3).min(lines);
+    let first = zones.line(v.scroll.y).min(lines-1);
+    let last = if zones.extra()>0. {(zones.line(v.scroll.y+area.height())+3).min(lines)}else{(first+v.page+3).min(lines)};
     let first = first.min(last);
     let offset = body.min - v.scroll;
     let p = ui.painter().with_clip_rect(area);
@@ -1110,7 +1137,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     p.rect_filled(area, 0, peek.map_or(colors().bg, |p| p.peek_bg));
     let (pinned, push) = if v.sticky {
         v.folds
-            .sticky_rows(first, (v.scroll.y / h).fract(), (v.page / 3).min(5))
+            .sticky_rows(first, zones.fraction(v.scroll.y,first), (v.page / 3).min(5))
     } else {
         (vec![], 0.)
     };
@@ -1162,10 +1189,16 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         bold,
     };
     let shape = |source: &str, styles: &LineStyles, visible: Range<usize>, marks: &[Mark]| {
+        let runs=injections::Runs::new(&layers,visible.clone());
         let faces = glyph_faces(visible, marks);
-        let (galley, offsets) = layout(ui, source, styles, &faces, &format);
+        let (galley, offsets,spans) = layout(ui, source, styles, &faces, &format,runs);
         let indent = galley.job.text.bytes().take_while(|c| *c == b' ').count();
-        (galley, offsets, indent)
+        (galley, offsets, indent,spans)
+    };
+    let layout_key=|range| {
+        let ghost=layers.ghost_for(&range).map_or(0,|g|g.key);
+        let hints=if layers.key>0 && !layers.hints_for(range).1.is_empty(){layers.key}else{0};
+        (hints,ghost)
     };
     let mut max_x = 0f32;
     for projected in first..last {
@@ -1210,8 +1243,10 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
             // Highlighting is asynchronous and can arrive after a revision
             // has already been painted. Compare exact spans on every frame.
             let styles = doc.syntax.styles(n, &r.source);
-            if changed || *styles != r.styles {
-                (r.galley, r.offsets, r.indent) =
+            let key=layout_key(r.start..r.end);
+            if changed || *styles != r.styles || key!=r.layout_key {
+                r.layout_key=key;
+                (r.galley, r.offsets, r.indent,r.spans) =
                     shape(&r.source, styles, r.start..r.end, &r.marks);
                 r.styles.clone_from(styles);
             }
@@ -1230,7 +1265,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                 start..start + len,
                 visible.clone(),
             );
-            let (galley, offsets, indent) = shape(&source, styles, visible, &marks);
+            let key=layout_key(visible.clone());
+            let (galley, offsets, indent,spans) = shape(&source, styles, visible, &marks);
             rows.insert(
                 ix,
                 Row {
@@ -1244,6 +1280,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                     styles: styles.clone(),
                     galley,
                     offsets,
+                    spans,
+                    layout_key:key,
                     indent,
                     label: None,
                     start: start + skip,
@@ -1255,7 +1293,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         let r = &mut rows[ix];
         r.origin = pos2(
             offset.x + r.skip as f32 * cw,
-            offset.y + projected as f32 * h + if n > row { opt.peek_height } else { 0. },
+            offset.y + zones.top(projected) + if n > row { opt.peek_height } else { 0. },
         );
         max_x = max_x
             .max(r.galley.size().x + r.skip as f32 * cw)
@@ -1278,6 +1316,10 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         let slot = ((m.y - body.top()) / h).floor() as usize;
         pinned.get(slot).copied()
     });
+    let injections=injections::Overlay{zones:&zones,layers:&layers,text:&text,response:&response,mouse:visible_mouse.filter(|p|pin_hover.is_none()&&body.contains(*p)),cw};
+    let decoration_hover=injections.hit(&rows);
+    let visible_mouse=visible_mouse.filter(|_|!decoration_hover);
+    let row_at=|y:f32|rows.partition_point(|r|r.origin.y+h<=y);
     let gutter_mouse = visible_mouse.is_some_and(|p| p.x < body.left());
     let fade_goal = if gutter_mouse { 1f32 } else { 0f32 };
     if opt.motion && (v.folds.fade - fade_goal).abs() > 0.015 {
@@ -1291,8 +1333,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         if let Some(row) = pin_hover {
             return gutter_button(m.x).then_some(row);
         }
-        let slot = (((m.y - offset.y) / h).floor() as usize).saturating_sub(first);
+        let slot = row_at(m.y);
         let r = rows.get(slot)?;
+        if m.y<r.origin.y{return None;}
         let gutter = gutter_button(m.x) && v.folds.foldable(r.number);
         let end = r.x(r.end);
         let ellipsis = v.folds.closed_at(r.number)
@@ -1308,8 +1351,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         if pin_hover.is_some() {
             return pin_hover;
         }
-        let slot = (((m.y - offset.y) / h).floor() as usize).saturating_sub(first);
-        rows.get(slot).map(|r| r.number)
+        let slot = row_at(m.y);
+        rows.get(slot).filter(|r|m.y>=r.origin.y).map(|r| r.number)
     });
     if fold_hover.is_some() || pin_hover.is_some() || debug_hover.is_some() {
         ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -1335,9 +1378,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         && !response.dragged()
         && pin_hover.is_none()
         && fold_hover.is_none()
-        && let Some(point) = mouse.filter(|m| body.contains(*m))
-        && let Some(r) =
-            rows.get((((point.y - offset.y) / h).floor() as usize).saturating_sub(first))
+        && let Some(point) = visible_mouse.filter(|m| body.contains(*m))
+        && let Some(r) = rows.get(row_at(point.y)).filter(|r|point.y>=r.origin.y)
         && let Some(mut target) = r.symbol(&b.rope, point, h)
     {
         target.definition = follow && response.clicked_by(PointerButton::Primary);
@@ -1347,6 +1389,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         v.pointer = Some(target);
     }
     if !track
+        && !decoration_hover
         && debug_hover.is_none()
         && pin_hover.is_none()
         && fold_hover.is_none()
@@ -1357,13 +1400,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         clear_focus(ctx);
         let hit = |pos: Pos2| {
             let y = pos.y - offset.y;
-            let before = (v.folds.visual(row) + 1) as f32 * h;
+            let before = zones.top(v.folds.visual(row)) + h;
             let y = if opt.peek_height > 0. && y >= before {
                 (y - opt.peek_height).max(before)
             } else {
                 y
             };
-            let projected = ((y / h).floor() as usize).min(lines - 1);
+            let projected = zones.line(y).min(lines - 1);
             let n = v.folds.logical(projected);
             let ix = rows
                 .get(projected.saturating_sub(first))
@@ -1402,10 +1445,11 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let active = opt.active && ui.input(|s| s.focused);
     v.typing
         .update(b, now, v.input_time, v.typed, active && opt.motion);
-    let highlight=(opt.active || opt.overlay) && b.cursors.len()==1 && opt.matches.is_empty();
+    let highlight=(opt.active || opt.overlay) && b.cursors.len()==1 && opt.matches.is_empty()
+        && v.highlights.enabled(ctx,b.revision,primary,elapsed);
     let symbols=if highlight && primary.is_empty(){
         v.highlights.current(b.revision,primary.head)
-    }else{None};
+    }else{v.highlights.linked_view.take()};
     let symbols=symbols.as_deref();
     let symbol_colors=crate::theme::current().language;
     let highlighted=if highlight && symbols.is_none(){
@@ -1610,6 +1654,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         if active_row {
             v.typing.paint(r, &text, h, now);
         }
+        if let Some(click)=injections.paint(r){v.annotations.click=Some(click);}
         let glyph_origin = pos2(r.origin.x, baseline(y, h, opt.size, &r.galley));
         text.galley(glyph_origin, r.galley.clone(), colors().editor_fg);
         if follow && let Some(target) = v.pointer.filter(|t| t.row == n) {
@@ -1826,7 +1871,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
                 .take_while(|c| *c != '\n')
                 .collect::<String>();
             let styles = doc.syntax.styles(n, &source);
-            let (g, _) = layout(ui, &source, styles, &[], &format);
+            let (g, _,_) = layout(ui, &source, styles, &[], &format,injections::Runs::new(&Default::default(),0..0));
             let at = pos2(offset.x, baseline(y, h, opt.size, &g));
             text.galley(at, g, colors().editor_fg);
         }
@@ -1885,14 +1930,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     let band = (h * ratio).clamp(4., 8.);
     let mut previous = f32::NEG_INFINITY;
     for mark in symbols.unwrap_or_default(){
-        let y=area.top()+(v.folds.visual(mark.row) as f32 + 0.5)*h*ratio;
+        let y=area.top()+(zones.top(v.folds.visual(mark.row))+h*0.5)*ratio;
         if y-previous<1.{continue;}
         p.rect_filled(Rect::from_center_size(pos2(rail+SCROLLBAR*0.5+0.5,y),vec2(5.,(h*ratio).clamp(4.,10.))),0,mark.overview(&symbol_colors));
         previous=y;
     }
     let mut previous = f32::NEG_INFINITY;
     for &row in &v.matches.rows {
-        let y = area.top() + (v.folds.visual(row) as f32 + 0.5) * h * ratio;
+        let y = area.top() + (zones.top(v.folds.visual(row))+h*0.5)*ratio;
         if y - previous < 1. {
             continue;
         }
@@ -1904,7 +1949,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
         previous = y;
     }
     let marker = |n: usize, color: Color32| {
-        let y = area.top() + v.folds.visual(n) as f32 * h * ratio;
+        let y = area.top() + zones.top(v.folds.visual(n))*ratio;
         p.rect_filled(
             Rect::from_min_size(pos2(rail + 1., y - 1.), vec2(SCROLLBAR - 1., 2.)),
             0,
@@ -1917,6 +1962,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, opt: Options) -> Response {
     if opt.active {
         marker(current, colors().cursor.gamma_multiply(0.7));
     }
+    v.zones=Some(zones);
     if let Some(n) = toggle {
         clear_focus(ctx);
         v.folds.toggle(b, n, mods.shift);
@@ -2220,6 +2266,40 @@ mod tests {
         verify(&mut d);
         d.b.redo();
         verify(&mut d);
+    }
+
+    #[test]
+    fn injected_labels_align_glyphs_and_clicks_without_changing_buffer_coordinates() {
+        use crate::annotations::{Click,Command,Hint,Lens};
+        let ctx=Context::default();
+        let source="\tlet a = 1;\nfn sample() {}\nlast";
+        let mut d=Doc::new("injection.rs".into(),source,None);
+        frame(&ctx,&mut d,14.);
+        let at=source.find(" = 1").unwrap();
+        let function=source.find("sample").unwrap();
+        let old_x=d.view.cached.rows[0].x(at+2);
+        let old_y=d.view.cached.rows[1].origin.y;
+        let old_head=d.b.primary().head;
+        d.view.annotations.sample(d.b.revision,
+            vec![Hint{row:0,at,text:": i32".into(),kind:1,left:true,right:false,tooltip:String::new(),edits:vec![(at..at,": i32".into())]}],
+            vec![Lens{row:1,at:function,title:"1 reference".into(),tooltip:String::new(),command:Some(Command::References)}]);
+        frame(&ctx,&mut d,14.);
+        let a=&d.view.cached.rows[0];
+        let f=&d.view.cached.rows[1];
+        assert!((f.origin.y-old_y-16.).abs()<=0.01);
+        assert!(a.x(at+2)>old_x+24.);
+        let text_point=pos2(a.x(at+3),a.origin.y+9.);
+        assert_eq!(a.hit(text_point),at+3);
+        let lens_point=f.origin+vec2(16.,-8.);
+        click(&ctx,&mut d,lens_point);
+        assert!(matches!(d.view.annotations.click.take(),Some(Click::Lens(0))));
+        assert_eq!(d.b.primary().head,old_head);
+        // Keep the following text click outside egui's double-click window.
+        input_frame(&ctx,&mut d,14.,RawInput{time:Some(1.),..Default::default()},false,false);
+        click(&ctx,&mut d,text_point);
+        assert_eq!(d.b.primary().head,at+3);
+        assert_eq!(d.b.text(),source);
+        assert!(!d.dirty());
     }
 
     #[test]

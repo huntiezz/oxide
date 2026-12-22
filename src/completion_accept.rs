@@ -11,26 +11,23 @@ pub(crate) fn extension_completions(at: &Snapshot<'_>, items: &Value) -> Vec<Com
         let Some(item) = at.host(entry) else {
             continue;
         };
-        let filter = entry["filterText"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&item.label)
-            .to_lowercase();
+        let filter = item
+            .edit
+            .as_ref()
+            .and_then(|e| e.filter.as_deref())
+            .unwrap_or(&item.label);
         let range = item.edit.as_ref().and_then(|e| e.replace.as_ref());
         let filter_prefix = range
             .filter(|r| head.saturating_sub(r.start) <= 512)
             .map(|r| at.rope.slice(r.start..head).to_string().to_lowercase());
         let needle = filter_prefix.as_ref().unwrap_or(&prefix);
-        let rank = if filter == *needle {
-            0
-        } else if filter.starts_with(needle) || !prefix.is_empty() && filter.starts_with(&prefix) {
-            1
-        } else if !prefix.is_empty() && {
-            let mut chars = filter.chars();
-            prefix.chars().all(|c| chars.any(|ch| ch == c))
-        } {
-            2
-        } else {
+        let Some(rank) = completion::quality(needle, filter).or_else(|| {
+            if prefix.is_empty() {
+                None
+            } else {
+                completion::quality(&prefix, filter)
+            }
+        }) else {
             continue;
         };
         let order = entry["sortText"]
@@ -71,9 +68,91 @@ fn current(item: &Completion, doc: &Doc, host: Option<u32>) -> bool {
 }
 
 impl App {
+    pub(crate) fn resolve_selection(&mut self) {
+        let doc = self.doc();
+        let Some(item) = self.suggest.items.get(self.suggest.selected) else {
+            return;
+        };
+        let Some(plan) = item.edit.as_deref() else {
+            return;
+        };
+        let Some(request) = &plan.resolve else { return };
+        if self
+            .suggest
+            .resolution
+            .is_some_and(|(key, _)| key == request.ticket)
+            || self.suggest.origin != Some((self.current(), doc.b.revision, doc.b.primary().head))
+            || !current(item, doc, None)
+        {
+            return;
+        }
+        if let Some(client) = &mut self.language.client {
+            self.suggest.resolution = Some((request.ticket, Instant::now()));
+            client.resolve(&plan.origin.path, request.clone());
+        }
+    }
+
+    pub(crate) fn resolved_completion(
+        &mut self,
+        path: PathBuf,
+        ticket: u64,
+        detail: Option<completion::Detail>,
+    ) {
+        if self.suggest.resolution.map(|r| r.0) != Some(ticket) {
+            return;
+        }
+        self.suggest.resolution = None;
+        let doc = self.doc();
+        if doc.path.as_ref() != Some(&path)
+            || self.suggest.origin != Some((self.current(), doc.b.revision, doc.b.primary().head))
+        {
+            return;
+        }
+        // Never use an ordinal or label as the request identity. Different
+        // providers can reorder the list and offer multiple identical names.
+        let Some(item) = self.suggest.items.iter_mut().find(|item| {
+            item.edit
+                .as_ref()
+                .and_then(|p| p.resolve.as_ref())
+                .is_some_and(|req| req.ticket == ticket)
+        }) else {
+            return;
+        };
+        if let Some(plan) = &mut item.edit {
+            plan.resolve = None;
+        }
+        if let Some(detail) = detail {
+            if !detail.display.is_empty() {
+                item.detail = detail.display;
+            }
+            if !detail.documentation.is_empty() {
+                item.documentation = detail.documentation;
+            }
+        }
+    }
+
     pub(crate) fn merge_completions(&mut self, mut items: Vec<Completion>, extension: bool) {
         let host = self.extensions.completion_host();
-        items.retain(|i| current(i, self.doc(), host));
+        let doc = self.doc();
+        let head = doc.b.primary().head;
+        let prefix = syntax::prefix(&doc.b.rope, head).to_lowercase();
+        items.retain(|item| {
+            if !current(item, doc, host) {
+                return false;
+            }
+            let Some(plan) = &item.edit else {
+                return true;
+            };
+            // A provider with an explicit replacement range can validly
+            // expand an alias or snippet trigger quite different from its
+            // display label. Preserve those edits and preselection.
+            extension
+                || prefix.is_empty()
+                || plan.replace.is_some()
+                || plan.preselect
+                || completion::quality(&prefix, plan.filter.as_deref().unwrap_or(&item.label))
+                    .is_some()
+        });
         if items.is_empty() {
             return;
         }

@@ -70,6 +70,23 @@ actions! {
     FullScreen,"View: Toggle Full Screen","F11";
     Minimap,"View: Toggle Minimap","";
     StickyScroll,"View: Toggle Sticky Scroll","";
+    ToggleHighlights,"View: Toggle Occurrence Highlighting","";
+    ToggleHints,"View: Toggle Inlay Hints","";
+    InlineTrigger,"Trigger Inline Suggestion","";
+    InlineAccept,"Accept Inline Suggestion","Tab";
+    InlineWord,"Accept Next Word Of Inline Suggestion","Ctrl+Right";
+    InlineLine,"Accept Next Line Of Inline Suggestion","";
+    InlinePrevious,"Show Previous Inline Suggestion","Alt+[";
+    InlineNext,"Show Next Inline Suggestion","Alt+]";
+    InlineHide,"Hide Inline Suggestion","Escape";
+    InlineToggle,"View: Toggle Inline Suggestions","";
+    ToggleLenses,"View: Toggle CodeLens","";
+    ToggleTypeHints,"JavaScript and TypeScript: Toggle Inferred Types and Parameter Names","";
+    ToggleReferenceLenses,"JavaScript and TypeScript: Toggle References CodeLens","";
+    ToggleImplementationLenses,"JavaScript and TypeScript: Toggle Implementations CodeLens","";
+    TriggerHighlight,"Trigger Symbol Highlight","";
+    NextHighlight,"Go to Next Symbol Highlight","F7";
+    PreviousHighlight,"Go to Previous Symbol Highlight","Shift+F7";
     Fold,"Fold","Ctrl+Shift+[";
     Unfold,"Unfold","Ctrl+Shift+]";
     ToggleFold,"Toggle Fold","Ctrl+K Ctrl+L";
@@ -152,6 +169,49 @@ actions! {
     DebugConfig,"Debug: Open launch.json","";
     Refresh,"Explorer: Refresh Files and Git","";
     RunView,"View: Run and Debug","Ctrl+Shift+D";
+    Testing,"View: Testing","";
+    TestRefresh,"Testing: Refresh Tests","";
+    TestRunAll,"Testing: Run All Tests","Ctrl+; A";
+    TestRunCursor,"Testing: Run Test at Cursor","Ctrl+; C";
+    TestRunFile,"Testing: Run Tests in Current File","Ctrl+; F";
+    TestRerun,"Testing: Rerun Last Run","Ctrl+; L";
+    TestFailed,"Testing: Rerun Failed Tests","Ctrl+; E";
+    TestDebugAll,"Testing: Debug All Tests","Ctrl+; Ctrl+A";
+    TestDebugCursor,"Testing: Debug Test at Cursor","Ctrl+; Ctrl+C";
+    TestDebugFile,"Testing: Debug Tests in Current File","Ctrl+; Ctrl+F";
+    TestDebugLast,"Testing: Debug Last Run","Ctrl+; Ctrl+L";
+    TestDebugFailed,"Testing: Debug Failed Tests","Ctrl+; Ctrl+E";
+    TestCoverageAll,"Testing: Run All Tests with Coverage","Ctrl+; Ctrl+Shift+A";
+    TestCoverageCursor,"Testing: Run Test at Cursor with Coverage","Ctrl+; Ctrl+Shift+C";
+    TestCoverageFile,"Testing: Run Current File with Coverage","Ctrl+; Ctrl+Shift+F";
+    TestCoverageLast,"Testing: Run Last Run with Coverage","Ctrl+; Ctrl+Shift+L";
+    TestCancel,"Testing: Cancel Test Run","Ctrl+; Ctrl+X";
+    TestResults,"Testing: Show Most Recent Output","Ctrl+; Ctrl+O";
+    TestClear,"Testing: Clear All Results","";
+    NotebookText,"Notebook: Reopen With Text Editor","";
+    NotebookOpen,"Notebook: Reopen With Jupyter Notebook","";
+    NotebookNew,"Jupyter: Create New Jupyter Notebook","";
+    NotebookSelect,"Notebook: Select Notebook Kernel","";
+    NotebookRun,"Notebook: Execute Cell","Ctrl+Enter";
+    NotebookRunAdvance,"Notebook: Execute Cell and Select Below","Shift+Enter";
+    NotebookRunInsert,"Notebook: Execute Cell and Insert Below","Alt+Enter";
+    NotebookRunAbove,"Notebook: Execute Cells Above","";
+    NotebookRunBelow,"Notebook: Execute Cell and Below","";
+    NotebookRunAll,"Notebook: Run All","";
+    NotebookStop,"Notebook: Stop Kernel","";
+    NotebookCode,"Notebook: Insert Code Cell Below","";
+    NotebookAbove,"Notebook: Insert Code Cell Above","";
+    NotebookMarkdown,"Notebook: Insert Markdown Cell Below","";
+    NotebookMoveUp,"Notebook: Move Cell Up","Alt+Up";
+    NotebookMoveDown,"Notebook: Move Cell Down","Alt+Down";
+    NotebookToCode,"Notebook: Change Cell to Code","";
+    NotebookToMarkdown,"Notebook: Change Cell to Markdown","";
+    NotebookClear,"Notebook: Clear Cell Outputs","";
+    NotebookClearAll,"Notebook: Clear All Outputs","";
+    NotebookEdit,"Notebook: Edit Cell","";
+    NotebookQuitEdit,"Notebook: Stop Editing Cell","";
+    NotebookDelete,"Notebook: Delete Cell","";
+    NotebookSplit,"Notebook: Split Cell","";
     Chat,"Chat: Open Chat","Ctrl+Alt+I";
     Ask,"Chat: Ask About Selection","Ctrl+I";
     AgentRegistry,"Chat: Browse Agent Registry","";
@@ -187,6 +247,7 @@ pub struct PaletteState {
     pub index: usize,
     pub focus: bool,
     pub navigation: crate::outline::Navigation,
+    pub status:crate::status_menu::Page,
 }
 
 fn shortcut(k: K, m: Modifiers) -> Option<Action> {
@@ -260,6 +321,8 @@ fn editing(k: K, m: Modifiers) -> Option<Action> {
         (true, true, false, K::Z) | (true, false, false, K::Y) => Redo,
         (true, false, false, K::A) => SelectAll,
         (true, false, false, K::D) => NextMatch,
+        (false,false,false,K::F7)=>NextHighlight,
+        (false,true,false,K::F7)=>PreviousHighlight,
         (true, true, false, K::L) => AllMatches,
         (false,true,true,K::I)=>CursorsLineEnds,
         (false,true,true,K::ArrowUp) | (true,true,false,K::ArrowUp) if cfg!(target_os="linux")=>Above,
@@ -287,6 +350,7 @@ impl App {
     pub fn action(&mut self, ctx: &Context, action: Action) {
         self.menu = None;
         self.palette = None;
+        if self.notebook_intercept(ctx,action){return;}
         if !self.trusted && matches!(action, Task | Repeat | Terminal | NewTerminal | Blame | FileHistory) {
             self.trust_dialog = true;
             return;
@@ -331,6 +395,7 @@ impl App {
                     | Snippets
                     | Suggest
                     | Definition
+                    | NextHighlight | PreviousHighlight | TriggerHighlight
                     | Declaration | TypeDefinition | Implementations | References
                     | ProviderSymbols | Rename | QuickFix | FormatSelection
                     | Hover
@@ -347,6 +412,7 @@ impl App {
                     return;
                 }
                 Save | SaveAs | Undo | Redo | Copy | Cut | Paste | SelectAll | NextMatch
+                | NextHighlight | PreviousHighlight | TriggerHighlight
                 | PreviousMatch | MoveNextMatch | MovePreviousMatch | CursorsLineEnds | CursorsTop | CursorsBottom
                 | AllMatches | Above | Below | Comment | Duplicate | DeleteLine => return,
                 Split | Zen | Review | Multi | Suggest | Snippets | Hover | Definition | Format
@@ -375,7 +441,7 @@ impl App {
                 | RestartExtensions
                 | Tools
                 | Chat | Ask | AgentRegistry | McpRegistry | SkillRegistry | InstalledSkills | McpTools
-                | RunView
+                | RunView | Testing | TestResults | TestClear | TestRefresh | TestCancel
                 | Help
                 | Terminal | NewTerminal | TogglePanel | OutputPanel | DebugConsole | Ports | PanelSize
                 | Sidebar
@@ -385,6 +451,12 @@ impl App {
         }
         match action {
             ProfileView => self.side(Side::Profile),
+            NotebookText | NotebookOpen => self.notebook_mode(self.current(),action==NotebookOpen),
+            NotebookNew | NotebookSelect | NotebookRun | NotebookRunAdvance | NotebookRunInsert
+                | NotebookRunAbove | NotebookRunBelow | NotebookRunAll | NotebookStop | NotebookCode
+                | NotebookAbove | NotebookMarkdown | NotebookMoveUp | NotebookMoveDown | NotebookToCode
+                | NotebookToMarkdown | NotebookClear | NotebookClearAll | NotebookEdit | NotebookQuitEdit
+                | NotebookDelete | NotebookSplit => self.notebook_command(ctx,action),
             Trust => self.trust_dialog = true,
             RightSide => self.right_bar = !self.right_bar,
             LayoutMenu => {
@@ -436,6 +508,7 @@ impl App {
             McpTools=>self.show_mcp(ctx),
             Tools => self.side(Side::Tools),
             RunView => self.side(Side::Run),
+            Testing | TestRefresh | TestRunAll | TestRunCursor | TestRunFile | TestRerun | TestFailed | TestDebugAll | TestDebugCursor | TestDebugFile | TestDebugLast | TestDebugFailed | TestCoverageAll | TestCoverageCursor | TestCoverageFile | TestCoverageLast | TestCancel | TestResults | TestClear => self.test_command(ctx,action),
             Help => self.help = true,
             Review => match diff::Diff::open(self.doc()) {
                 Ok(view) => {
@@ -530,6 +603,9 @@ impl App {
             ChangeLanguage => self.pick_language(ctx),
             ChangeIndent | ChangeEol | ChangeEncoding => self.pick_status(ctx, action),
             StickyScroll=>self.prefs.sticky_scroll = !self.prefs.sticky_scroll,
+            ToggleHighlights | NextHighlight | PreviousHighlight | TriggerHighlight=>self.symbol_highlight(ctx,action),
+            ToggleHints | ToggleLenses | ToggleTypeHints | ToggleReferenceLenses | ToggleImplementationLenses=>self.annotation_command(ctx,action),
+            InlineTrigger | InlineAccept | InlineWord | InlineLine | InlinePrevious | InlineNext | InlineHide | InlineToggle=>self.inline_command(ctx,action),
             Fold|Unfold|ToggleFold|FoldAll|UnfoldAll|FoldRecursively|UnfoldRecursively|
             FoldComments|FoldRegions|UnfoldRegions|FoldLevel1|FoldLevel2|FoldLevel3|
             ToggleRecursive|FoldAllExcept|UnfoldAllExcept|ToggleImports|GotoParentFold|
@@ -584,6 +660,7 @@ impl App {
                     index: 0,
                     focus: true,
                     navigation: Default::default(),
+                    status:Default::default(),
                 });
             }
             Repeat => {
@@ -661,6 +738,7 @@ impl App {
                     match import::settings(&path, &mut self.prefs) {
                         Ok(n) => {
                             self.vim.reset();
+                            self.apply_language_preferences();
                             self.notice(format!("Imported {n} supported preferences"));
                         }
                         Err(e) => self.notice(e),
@@ -718,6 +796,7 @@ impl App {
                 }
                 self.suggest = super::Suggest {
                     details:false,
+                    resolution:None,
                     items: items.into_iter().map(intelligence::snippet_item).collect(),
                     selected: 0,
                     is_snippet: true,
@@ -751,10 +830,17 @@ impl App {
                 if !lang_ok && action == Suggest {
                     self.queue_manual_completion(ctx);
                 }
-                if action == Hover { self.language.dismiss_hints(); }
+                if action == Hover {
+                    self.language.dismiss_hints();
+                    self.language.mouse.clear();
+                    self.language.hover = None;
+                    self.language.verbosity = None;
+                    if self.extension_hover(self.doc().b.primary().head,false,0) && !lang_ok {
+                        return;
+                    }
+                }
                 let ext_op = match action {
                     Suggest => Some("complete"),
-                    Hover => Some("hover"),
                     Definition => Some("definition"),
                     Format => Some("format"),
                     _ => None,
@@ -774,10 +860,7 @@ impl App {
                             self.language.format_request = Some((p.clone(), rev));
                             client.format(&p, tab, spaces);
                         }
-                        Hover => {
-                            self.language.mouse.clear();
-                            client.hover(&p, r, c);
-                        }
+                        Hover => client.hover(&p, r, c),
                         _ => {
                             self.language.waiting = Some(Instant::now());
                             client.complete(&p, r, c, rev)
@@ -870,7 +953,8 @@ impl App {
         self.project.search(&q.text, q.regex, q.case, q.word);
     }
     pub fn keyboard(&mut self, ctx: &Context) {
-        if self.recorder.is_some() || self.provider.modal() || self.debug.modal() || self.agents.modal() || self.themes.is_open()
+        if self.notebooks.modal(){return;}
+        if self.workbench.open || self.recorder.is_some() || self.provider.modal() || self.debug.modal() || self.agents.modal() || self.themes.is_open()
             || self.palette.is_some()
             || self.menu.is_some()
             || self.trust_dialog
@@ -925,6 +1009,12 @@ impl App {
                         return;
                     }
                 }
+            }
+            if !term && let Some((key,m))=press && self.testing_shortcut(ctx,now,key,m) {
+                return;
+            }
+            if !term && let Some((key,m))=press && self.notebook_keyboard(ctx,key,m,focused){
+                return;
             }
             if let Event::Key {
                 key,
@@ -1056,9 +1146,16 @@ impl App {
                     }
                     if self.suggest.origin.is_some() {
                         self.suggest = Default::default();
+                        self.language.inline.clear();
                         return;
                     }
+                    if self.inline_ghost(ctx).is_some(){
+                        self.inline_command(ctx, Action::InlineHide);
+                        return;
+                    }
+                    self.language.inline.clear();
                     let active = self.language.hover.is_some() || self.language.hints.is_active();
+                    self.language.mouse.cancel_extension_hover();
                     self.language.dismiss_hints();
                     if active {
                         self.language.hover = None;
@@ -1107,11 +1204,13 @@ impl App {
                 if self.extensions.selected.is_some()
                     || self.welcome
                     || focused
+                    || self.active_notebook()
                     || self.multiple.is_some()
                     || self.review.is_some()
                 {
                     continue;
                 }
+                if self.inline_key(ctx,key,m){continue;}
                 if let Some(action) = editing(key, m) {
                     self.action(ctx, action);
                     continue;
@@ -1163,6 +1262,7 @@ impl App {
             if self.extensions.selected.is_some()
                 || self.welcome
                 || focused
+                || self.active_notebook()
                 || term
                 || self.multiple.is_some()
                 || self.review.is_some()
@@ -1259,7 +1359,9 @@ impl App {
             v.input_time = now;
             v.typed = if b.revision != before { typed } else { 0 };
             self.suggest = Default::default();
-            if self.prefs.suggest && typed > 0 && self.snippet.is_none() {
+            if typed>0 && self.snippet.is_none() {self.schedule_inline(ctx,false);}
+            if typed>0 && self.snippet.is_none() && self.prefs.languages.rules(self.doc())
+                .and_then(|p|p.quick_suggestions).unwrap_or(self.prefs.suggest) {
                 self.complete(false);
                 self.defer_completion(now, ctx);
             }
@@ -1286,6 +1388,7 @@ impl App {
         );
         self.suggest = super::Suggest {
             details:false,
+            resolution:None,
             items,
             selected: 0,
             is_snippet: false,
@@ -1333,11 +1436,16 @@ impl App {
                 L::Stopped(msg) => {
                     self.language.waiting = None;
                     self.language.client = None;
+                    self.language.inline=Default::default();
                     self.language.status = msg.clone();
                     self.notice(msg);
                 }
-                L::Highlights(path,request,marks)=>self.receive_highlights(&path,request,marks,false),
+                L::Highlights(path,request,marks,linked)=>self.receive_highlights(&path,request,marks,linked,false),
                 L::RefreshTokens=>self.language.semantic=None,
+                L::RefreshAnnotations(hints)=>self.refresh_annotations(hints),
+                L::InlineReady=>self.language.inline.native=true,
+                L::Inline(path,request,items)=>self.receive_inline(&path,request,items),
+                L::Annotations(path,request,data)=>self.receive_annotations(&path,request,data),
                 L::Semantic(path,request,data)=>self.receive_tokens(&path,request,data,false),
                 L::Diagnostics(p, diags) => {
                     self.language.diags.insert(p, diags);
@@ -1349,6 +1457,7 @@ impl App {
                         self.doc_mut().go(r, c);
                     }
                 }
+                L::Resolved(path,ticket,detail)=>self.resolved_completion(path,ticket,detail),
                 L::Completions(items) => {
                     self.language.waiting = None;
                     let b = &self.doc().b;
@@ -1389,6 +1498,6 @@ impl App {
             client.sync(p, &lang, &d.b.text());
             self.language.synced.insert(p.clone(), d.b.revision);
         }
-        if !force { self.query_tokens(ctx); self.query_highlights(ctx); }
+        if !force { self.query_tokens(ctx); self.query_highlights(ctx); self.query_annotations(ctx); }
     }
 }

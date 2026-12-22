@@ -107,6 +107,10 @@ enum Query {
     FixDiagnostics(ProviderRequest, bool),
     Complete(usize, usize, u64),
     Details(Vec<Completion>),
+    Resolve(completion::Resolver),
+    Inlays(crate::annotations::Request),
+    Lenses(crate::annotations::Request),
+    LensDetail(Box<crate::annotations::Batch>),
     Hover(usize, usize, u8),
     Definition(usize, usize),
     Signature(usize, usize, u64),
@@ -129,6 +133,9 @@ impl Query {
             Self::Provider(_) | Self::FixDiagnostics(..) => 7,
             Self::Tokens(_) => 8,
             Self::Highlights(_) => 9,
+            Self::Resolve(_) => 10,
+            Self::Inlays(_) => 11,
+            Self::Lenses(_) | Self::LensDetail(_) => 12,
         }
     }
 }
@@ -251,6 +258,19 @@ impl Client {
     }
     pub fn complete(&mut self, path: &Path, line: usize, column: usize, revision: u64) {
         self.ask(path, Query::Complete(line, column, revision));
+    }
+    pub fn annotations(&mut self, path: &Path, request: crate::annotations::Request) {
+        use crate::annotations::Kind;
+        self.ask(
+            path,
+            match request.kind {
+                Kind::Hints(_) => Query::Inlays(request),
+                Kind::Lenses(_) => Query::Lenses(request),
+            },
+        );
+    }
+    pub fn resolve(&mut self, path: &Path, request: completion::Resolver) {
+        self.ask(path, Query::Resolve(request));
     }
     pub fn highlights(&mut self, path: &Path, request: crate::document_highlights::Request) {
         self.ask(path, Query::Highlights(request));
@@ -614,12 +634,21 @@ impl Session<'_> {
                     json!({"file":p,"line":1,"offset":1,"endLine":line,"endOffset":col}),
                 )
             }
-            Query::Highlights(request) => (
-                "documentHighlights",
-                json!({
-                    "file":p,"line":request.row+1,"offset":request.column+1,"filesToSearch":[p]
-                }),
-            ),
+            Query::Highlights(ref request) => {
+                let mut files = vec![p.as_path()];
+                if let Some(other) = request
+                    .other_native()
+                    .filter(|path| self.docs.contains_key(*path))
+                {
+                    files.push(other);
+                }
+                (
+                    "documentHighlights",
+                    json!({
+                        "file":p,"line":request.row+1,"offset":request.column+1,"filesToSearch":files
+                    }),
+                )
+            }
             Query::Tokens(request) => (
                 "encodedSemanticClassifications-full",
                 json!({
@@ -628,13 +657,49 @@ impl Session<'_> {
             ),
             Query::Syntax => ("syntacticDiagnosticsSync", json!({"file":p})),
             Query::Semantic => ("semanticDiagnosticsSync", json!({"file":p})),
-            Query::Details(_) => return,
+            Query::Resolve(ref request) => {
+                let completion::Target::TypeScript { name, row, column } = &*request.target else {
+                    return;
+                };
+                (
+                    "completionEntryDetails",
+                    json!({
+                        "file":p,"line":row + 1,"offset":column + 1,"entryNames":[name],
+                    }),
+                )
+            }
+            Query::Inlays(request) => {
+                let crate::annotations::Kind::Hints(options) = request.kind else {
+                    return;
+                };
+                // tsserver reads per-file preferences only when given the
+                // configure request's formatOptions object as well.
+                self.send(
+                    "configure",
+                    json!({"file":p,"formatOptions":{},"preferences":options.preferences()}),
+                );
+                (
+                    "provideInlayHints",
+                    json!({"file":p,"start":request.offset,"length":request.end-request.offset}),
+                )
+            }
+            Query::Lenses(_) => ("navtree", json!({"file":p})),
+            Query::Details(_) | Query::LensDetail(_) => return,
         };
         self.pending.retain(|_, (file, old)| {
             old.group() != q.group() || (matches!(q, Query::Syntax | Query::Semantic) && *file != p)
         });
         let id = self.send(cmd, args);
         self.pending.insert(id, (p, q));
+    }
+    fn next_lens(&mut self, path: PathBuf, mut batch: crate::annotations::Batch) {
+        if let Some((method, params)) = batch.next_task() {
+            let id = self.send(method, params);
+            self.pending
+                .insert(id, (path, Query::LensDetail(Box::new(batch))));
+        } else {
+            (self.emit)(Event::Annotations(path, batch.request, batch.finish()));
+        }
     }
     fn handle(&mut self, msg: Value) {
         let Some(id) = msg["request_seq"].as_u64() else {
@@ -716,9 +781,25 @@ impl Session<'_> {
                     )),
                 }
             }
+            Query::Inlays(request) => {
+                let data = crate::annotations::ts_hints(&doc.text, request, body);
+                (self.emit)(Event::Annotations(path, request, data));
+            }
+            Query::Lenses(request) => {
+                let batch = crate::annotations::Batch::typescript(request, &path, &doc.text, body);
+                self.next_lens(path, batch);
+            }
+            Query::LensDetail(mut batch) => {
+                batch.resolve(body);
+                self.next_lens(path, *batch);
+            }
             Query::Highlights(request) => {
                 let data = crate::document_highlights::typescript(&path, &doc.text, body);
-                (self.emit)(Event::Highlights(path, request, data));
+                let linked = request.other_native().and_then(|other| {
+                    let doc = self.docs.get(other)?;
+                    crate::document_highlights::typescript(other, &doc.text, body)
+                });
+                (self.emit)(Event::Highlights(path, request, data, linked));
             }
             Query::Tokens(request) => {
                 (self.emit)(Event::Semantic(
@@ -751,10 +832,25 @@ impl Session<'_> {
                 let Some(at) = completion::Snapshot::native(&rope, &path, revision, r, c) else {
                     return;
                 };
-                let items = complete_at(body, &prefix, &at, !self.partial);
+                let mut items = complete_at(body, &prefix, &at, !self.partial);
                 if items.is_empty() {
                     (self.emit)(Event::Completions(items));
                     return;
+                }
+                let column = line.chars().take(c).map(char::len_utf16).sum::<usize>();
+                // Resolve only the first screenful in bulk. Additional members
+                // keep the original UTF-16 position for selection-driven JSDoc.
+                for item in items.iter_mut().skip(DETAIL_LIMIT) {
+                    if let Some(plan) = &mut item.edit
+                        && plan.pending_import.is_none()
+                    {
+                        plan.resolve =
+                            Some(completion::Resolver::new(completion::Target::TypeScript {
+                                name: item.label.clone(),
+                                row: r,
+                                column,
+                            }));
+                    }
                 }
                 // Show the ranked names as soon as possible. TypeScript can
                 // spend considerably longer resolving signatures and JSDoc.
@@ -773,10 +869,23 @@ impl Session<'_> {
                     .take(DETAIL_LIMIT + 30)
                     .map(|(_, item)| pending(item).cloned().unwrap_or_else(|| json!(item.label)))
                     .collect();
-                let offset = line.chars().take(c).map(char::len_utf16).sum::<usize>() + 1;
-                let args = json!({"file":path,"line":r+1,"offset":offset,"entryNames":names});
+                let args = json!({"file":path,"line":r+1,"offset":column+1,"entryNames":names});
                 let key = self.send("completionEntryDetails", args);
                 self.pending.insert(key, (path, Query::Details(items)));
+            }
+            Query::Resolve(request) => {
+                let completion::Target::TypeScript { name, .. } = &*request.target else {
+                    return;
+                };
+                let detail = body
+                    .as_array()
+                    .and_then(|entries| entries.first())
+                    .filter(|entry| entry["name"].as_str() == Some(name.as_str()))
+                    .map(|entry| completion::Detail {
+                        display: parts(&entry["displayParts"]),
+                        documentation: documentation(entry),
+                    });
+                (self.emit)(Event::Resolved(path, request.ticket, detail));
             }
             Query::Details(mut items) => {
                 let mut changed = false;
@@ -835,6 +944,8 @@ impl Session<'_> {
                     let verbosity = crate::lsp::Verbosity {
                         level,
                         more: level < 10 && body["canIncreaseVerbosityLevel"] == true,
+                        less: level > 0,
+                        extension: false,
                     };
                     (self.emit)(Event::Hover(path, r, c, s.trim().into(), Some(verbosity)));
                 }
@@ -1068,13 +1179,14 @@ fn complete_at(
                 return None;
             }
             let name = item["name"].as_str()?;
-            let lower = name.to_lowercase();
-            if !lower.starts_with(prefix) && !lower.trim_start_matches('#').starts_with(prefix) {
-                return None;
-            }
+            let filter = item["filterText"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(name);
+            let score = completion::quality(prefix, filter)?;
             let rank = item["sortText"].as_str().unwrap_or("99");
             let default_score = !prefix.is_empty() || !at.matches_accessor(item, body);
-            Some(((default_score, rank), lower, item))
+            Some(((default_score, score, rank), name.to_lowercase(), item))
         })
         .collect();
     entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
@@ -1188,6 +1300,25 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].label, "someOther");
         assert_eq!((items[0].kind, items[1].kind), (2, 10));
+    }
+
+    #[test]
+    fn completion_abbreviations_rank_prefixes_and_respect_provider_filters() {
+        let items = complete(
+            &json!({"entries":[
+                {"name":"getComputedProperty","sortText":"11"},
+                {"name":"gcpSafe","sortText":"12"},
+                {"name":"unused","sortText":"01"},
+                {"name":"Create property","filterText":"gcp","isRecommended":true}
+            ]}),
+            "gcp",
+        );
+        let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Create property", "gcpSafe", "getComputedProperty"]
+        );
+        assert!(items[0].edit.as_ref().unwrap().preselect);
     }
 
     #[test]

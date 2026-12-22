@@ -86,9 +86,16 @@ impl App {
                     Side::Run => "Run and Debug",
                     Side::Tools => "Language Tools",
                     Side::Extensions => "Extensions",
+                    Side::Testing => "Testing",
+                    Side::ExtensionViews => self.extension_view_title(),
                     Side::Profile => "Local Profile",
                 };
-                p.text(
+                let label = if self.side == Side::ExtensionViews {
+                    p.with_clip_rect(Rect::from_min_max(bar.min, bar.max - vec2(30., 0.)))
+                } else {
+                    p.clone()
+                };
+                label.text(
                     bar.left_center() + vec2(13., 0.),
                     Align2::LEFT_CENTER,
                     title,
@@ -129,6 +136,8 @@ impl App {
                                 self.run_search();
                             }
                         }
+                        Side::Testing => self.test_header_ui(ui),
+                        Side::ExtensionViews => self.extension_view_header(ui),
                         Side::Extensions => {
                             if btn(ui, i::ELLIPSIS, "More Actions") {
                                 self.menu_at(12, bar.right_bottom() - vec2(268., 0.));
@@ -151,12 +160,23 @@ impl App {
                 );
                 match self.side {
                     Side::Explorer => {
-                        let space =
-                            vec2(ui.available_width(), (ui.available_height() - 56.).max(40.));
+                        let contributed = self.extension_explorer_height(ui.available_height());
+                        let space = vec2(
+                            ui.available_width(), (ui.available_height() - 56. - contributed).max(40.),
+                        );
                         ui.allocate_ui(space, |ui| {
                             ui.set_min_size(space);
                             self.explorer(ui);
                         });
+                        if contributed > 0. {
+                            let (area, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), contributed), Sense::hover(),
+                            );
+                            ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                                ui.set_clip_rect(area.intersect(ui.clip_rect()));
+                                self.extension_view_panel(ui, true);
+                            });
+                        }
                         for (title, a) in [("Outline", Outline), ("Timeline", FileHistory)] {
                             let (r, resp) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 28.),
@@ -191,6 +211,8 @@ impl App {
                         }
                     }
                     Side::Extensions => self.extensions_panel(ui),
+                    Side::Testing => self.testing_ui(ui),
+                    Side::ExtensionViews => self.extension_view_panel(ui, false),
                     Side::Run | Side::Profile | Side::Tools => self.integrations(ui),
                     Side::Git if !self.trusted => {
                         Frame::NONE.inner_margin(16).show(ui, |ui| {
@@ -201,7 +223,16 @@ impl App {
                             }
                         });
                     }
-                    Side::Git => self.git_panel(ui),
+                    Side::Git => {
+                        if self.has_scm_sections() {
+                            ScrollArea::vertical().id_salt("source-control").show(ui, |ui| {
+                                if self.project.git.available { self.git_panel(ui); }
+                                self.scm_sections(ui);
+                            });
+                        } else {
+                            self.git_panel(ui);
+                        }
+                    }
                     Side::Search if !self.has_folder => {
                         Frame::NONE.inner_margin(16).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 10.;

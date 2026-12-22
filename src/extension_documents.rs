@@ -87,6 +87,7 @@ impl App {
     pub(super) fn extension_document_visible(&self) -> bool {
         let d = self.doc();
         self.trusted
+            && !self.notebook_enabled(self.current())
             && !self.welcome
             && self.extensions.selected.is_none()
             && self.review.is_none()
@@ -349,6 +350,7 @@ impl App {
                 let index=if let Some(i)=ix{i}else{
                     let mut doc=Doc::open(path).map_err(|e|e.to_string())?;
                     if right!=original{
+                        self.prefs.languages.configure(&mut doc,"");
                         doc.group.right=right;
                         self.docs.push(doc);
                         self.docs.len()-1

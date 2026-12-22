@@ -710,3 +710,40 @@ fn symbol_picker_preserves_selection_on_cancel_and_opens_to_the_side(){
     assert_eq!(r.app.doc().b.text(),source);
 }
 
+
+#[test]
+fn language_associations_and_editor_preferences_use_the_active_mode(){
+    let mut r=Runner::new();
+    let a=r._dir.path().join("foo.data");
+    let b=r._dir.path().join("bar.data");
+    fs::write(&a,"const alpha = 1;").unwrap();
+    fs::write(&b,"const beta = 2;").unwrap();
+    r.app.open(a.clone());
+    r.app.action(&r.ctx,Action::ChangeLanguage);
+    r.frame(vec![]);
+    r.send(key(Key::ArrowDown,Modifiers::NONE));
+    r.send(key(Key::Enter,Modifiers::NONE));
+    assert!(matches!(r.app.palette.as_ref().unwrap().status,status_menu::Page::Association(_)));
+    r.send(text("typescript"));
+    r.send(key(Key::Enter,Modifiers::NONE));
+    assert_eq!(r.app.doc().ext,"ts");
+    assert_eq!(r.app.prefs.languages.associations["*.data"],"typescript");
+    r.app.open(b);
+    assert_eq!(r.app.doc().language(),"TypeScript");
+    r.app.action(&r.ctx,Action::ChangeLanguage);
+    r.frame(vec![]);
+    for _ in 0..2{r.send(key(Key::ArrowDown,Modifiers::NONE));}
+    r.send(key(Key::Enter,Modifiers::NONE));
+    assert!(matches!(r.app.palette.as_ref().unwrap().status,status_menu::Page::Options(_)));
+    r.send(text("quick suggestions"));
+    r.send(key(Key::Enter,Modifiers::NONE));
+    assert_eq!(r.app.prefs.languages.rules(r.app.doc()).unwrap().quick_suggestions,Some(false));
+    r.send(key(Key::Escape,Modifiers::NONE));
+    r.app.open(a);
+    assert_eq!(r.app.doc().b.text(),"const alpha = 1;");
+    assert_eq!(r.app.prefs.languages.rules(r.app.doc()).unwrap().quick_suggestions,Some(false));
+    r.app.apply_status(&r.ctx,status_menu::Setting::Associate("*.data".into(),String::new()));
+    assert_eq!(r.app.doc().ext,"data");
+    assert!(r.app.prefs.languages.rules(r.app.doc()).is_none());
+}
+

@@ -390,6 +390,18 @@ fn normalized(path: &Path) -> Answer<PathBuf> {
     }
 }
 
+pub(crate) fn path_key(path: &Path) -> Option<PathBuf> {
+    let path = normalized(path).ok()?;
+    #[cfg(windows)]
+    {
+        let mut key = path;
+        key.as_mut_os_string().make_ascii_lowercase();
+        Some(key)
+    }
+    #[cfg(not(windows))]
+    Some(path)
+}
+
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
@@ -571,7 +583,7 @@ impl Documents<'_> {
                     if let Ok(mut t) = self.lsp_location(item, true) {
                         let span = item.get("range").unwrap_or(&item["location"]["range"]);
                         t.scope = self.scope(&t, span);
-                        t.tree_depth = item.get("range").map(|_|depth);
+                        t.tree_depth = item.get("range").map(|_| depth);
                         out.push(t);
                     }
                     self.symbols(&item["children"], out, depth + 1);

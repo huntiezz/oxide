@@ -163,10 +163,6 @@ struct Part{
     label:String,
     kind:Kind,
 }
-impl Part {
-    fn has_icon(&self)->bool { !matches!(self.kind,Kind::Directory(_)) }
-}
-
 fn parts(doc:&Doc,project:&Project,scopes:&[Node])->Vec<Part>{
     let mut items=Vec::new();
     if let Some(path)=&doc.path{
@@ -308,7 +304,8 @@ impl App {
         let font=FontId::proportional(13.);
         let color=if active {colors().dim}else{colors().dim.gamma_multiply(0.8)};
         let labels:Vec<_>=parts.iter().map(|item|p.layout_no_wrap(item.label.clone(),font.clone(),color)).collect();
-        let width=|index:usize|labels[index].size().x + if parts[index].has_icon(){20.}else{0.};
+        let inset=|index:usize|match &parts[index].kind{Kind::Directory(_)=>0.,Kind::File=>21.,Kind::Scope(_)=>17.};
+        let width=|index:usize|labels[index].size().x + inset(index);
         let mut x=r.left()+16.;
         let mut start=parts.len()-1;
         let mut used=width(start);
@@ -342,7 +339,7 @@ impl App {
                     p.text(mark,Align2::CENTER_CENTER,icon,FontId::proportional(16.),fg);
                 },
             }
-            let at=pos2(x+if part.has_icon(){20.}else{0.},r.center().y-labels[index].size().y*0.5);
+            let at=pos2(x+inset(index),r.center().y-1.-labels[index].size().y*0.5);
             let (hover,_)=button_motion(ui,&response);
             p.galley_with_override_text_color(at,labels[index].clone(),color.lerp_to_gamma(colors().strong,hover));
             x+=width(index);

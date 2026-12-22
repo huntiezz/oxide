@@ -20,6 +20,7 @@ pub(crate) enum Tab {
     #[default]
     Terminal,
     Ports,
+    Tests,
 }
 
 #[derive(Default)]
@@ -82,6 +83,7 @@ impl Tab {
             Self::Debug => "Debug Console",
             Self::Terminal => "Terminal",
             Self::Ports => "Ports",
+            Self::Tests => "Test Results",
         }
     }
 }
@@ -305,6 +307,7 @@ impl App {
                 }
             }
             Tab::Output => self.extension_output_actions(ui),
+            Tab::Tests => self.test_results_actions(ui),
             _ => {}
         }
     }
@@ -461,6 +464,7 @@ impl App {
             Tab::Debug,
             Tab::Terminal,
             Tab::Ports,
+            Tab::Tests,
         ];
         let count = self
             .language
@@ -470,6 +474,7 @@ impl App {
             .map(Vec::len)
             .sum::<usize>();
         for tab in tabs {
+            if tab==Tab::Tests && !self.testing_results_visible(){continue;}
             if tab == Tab::Debug && !self.panel.debug {
                 continue;
             }
@@ -637,6 +642,7 @@ impl App {
                         }
                         Tab::Problems => self.draw_problems(ui),
                         Tab::Output => self.extension_output_ui(ui, false),
+                        Tab::Tests => self.test_results_ui(ui),
                         Tab::Debug => {
                             if !self.debug_console_ui(ui) {
                                 self.extension_output_ui(ui, true);

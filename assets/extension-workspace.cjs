@@ -135,6 +135,7 @@ function fileSystems(host, protect) {
     const providers = new Map(),
         changed = new EventEmitter();
     providers.set('file', { provider: localFileSystem(host, protect), writable: true });
+    providers.set('vscode', { provider: require('./extension-schemas.cjs')(host), writable: false });
     function registerFileSystemProvider(scheme, provider, options = {}) {
         if (!/^[\w+.-]+$/.test(scheme) || providers.has(scheme) || scheme === 'untitled')
             throw new Error('Unavailable file system scheme: ' + scheme);
@@ -149,9 +150,10 @@ function fileSystems(host, protect) {
     async function call(method, uri, ...args) {
         if (!providers.has(uri.scheme)) await host.activateFor('onFileSystem:' + uri.scheme);
         const entry = providers.get(uri.scheme);
-        if (!entry || typeof entry.provider[method] !== 'function') throw FileSystemError.Unavailable(uri);
+        if (!entry) throw FileSystemError.Unavailable(uri);
         if (!entry.writable && !['readFile', 'readDirectory', 'stat'].includes(method))
             throw FileSystemError.NoPermissions(uri);
+        if (typeof entry.provider[method] !== 'function') throw FileSystemError.Unavailable(uri);
         try {
             return await entry.provider[method](uri, ...args);
         } catch (e) {
@@ -828,6 +830,8 @@ function createWorkspace(host) {
         if (doc.isClosed || doc !== docFor(doc.uri)) throw new Error('Document has been closed');
         if (typeof language !== 'string' || !language) throw new TypeError('Expected a language identifier');
         if (doc.languageId === language) return doc;
+        if (nativeNotebooks.managed(doc._notebook))
+            throw new Error('Change this cell language in the notebook editor.');
         if (doc._native && supports('documentLanguage')) {
             const ok = await request('document', { action: 'language', ...identity(doc), language });
             const next = docFor(doc.uri);
@@ -1401,6 +1405,8 @@ function createWorkspace(host) {
             inspect(name) {
                 const key = full(name);
                 if (getValue(tree, key) === undefined) return;
+                if (key === 'telemetry' || key.startsWith('telemetry.'))
+                    return { key, defaultValue: getValue(tree, key), languageIds: [] };
                 const [defaultValue, globalValue, workspaceValue, workspaceFolderValue] = general.map(obj =>
                     getValue(obj, key)
                 );
@@ -1508,6 +1514,86 @@ function createWorkspace(host) {
         }
         return paths;
     }
+    // A language server may ask to watch hundreds of individual files, some
+    // of which do not exist yet. Fan out one OS subscription per trusted root.
+    // Observing a missing leaf does not require opening its parent outside the
+    // workspace, and removing a root immediately invalidates all its listeners.
+    const localWatchers = new Map();
+    const watchKey = file => (process.platform === 'win32' ? file.toLowerCase() : file);
+    function resolvesInside(root, realRoot, file) {
+        while (within(root, file)) {
+            try {
+                const stat = fs.lstatSync(file);
+                if (stat.isSymbolicLink()) return false;
+                return within(realRoot, fs.realpathSync(file));
+            } catch (error) {
+                if (!['ENOENT', 'ENOTDIR'].includes(error?.code) || file === root) return false;
+                const parent = path.dirname(file);
+                if (parent === file) return false;
+                file = parent;
+            }
+        }
+        return false;
+    }
+    function watchLocal(base, notify) {
+        const requested = path.resolve(base.fsPath);
+        const folder = host.folderFor(requested);
+        if (!folder) return new Disposable(() => {});
+        const root = path.resolve(folder.uri.fsPath);
+        const realRoot = fs.realpathSync(root);
+        if (!resolvesInside(root, realRoot, requested)) return new Disposable(() => {});
+        let entry = localWatchers.get(root);
+        if (!entry) {
+            const buckets = new Map();
+            const watcher = fs.watch(root, { recursive: true, persistent: false }, (event, name) => {
+                if (!name) return;
+                const file = path.resolve(root, name);
+                if (!within(root, file)) return;
+                let update;
+                for (let current = file; ; current = path.dirname(current)) {
+                    const callbacks = buckets.get(watchKey(current));
+                    if (callbacks) {
+                        if (!update) {
+                            if (!resolvesInside(root, realRoot, file)) return;
+                            update = {
+                                uri: Uri.file(file),
+                                type: !fs.existsSync(file) ? 3 : event === 'change' ? 1 : 2
+                            };
+                        }
+                        for (const listener of [...callbacks]) listener(update);
+                    }
+                    if (current === root || path.dirname(current) === current) break;
+                }
+            });
+            watcher.on('error', e => {
+                if (e.code !== 'ENOENT') failure(e, 'File watcher');
+            });
+            const changed = events.ChangeWorkspaceFolders.event(() => {
+                if (!host.roots.some(dir => path.resolve(dir) === root)) entry.close();
+            });
+            entry = {
+                buckets,
+                close() {
+                    if (localWatchers.get(root) !== entry) return;
+                    localWatchers.delete(root);
+                    changed.dispose();
+                    buckets.clear();
+                    watcher.close();
+                }
+            };
+            localWatchers.set(root, entry);
+        }
+        const key = watchKey(requested);
+        if (!entry.buckets.has(key)) entry.buckets.set(key, new Set());
+        const listeners = entry.buckets.get(key);
+        listeners.add(notify);
+        return new Disposable(() => {
+            listeners.delete(notify);
+            if (!listeners.size) entry.buckets.delete(key);
+            if (!entry.buckets.size) entry.close();
+        });
+    }
+
     function createFileSystemWatcher(
         pattern,
         ignoreCreateEvents = false,
@@ -1557,30 +1643,15 @@ function createWorkspace(host) {
             update = new EventEmitter(),
             remove = new EventEmitter();
         const forward = ({ uri, type }) => {
-            if (base.scheme !== uri.scheme || !patternMatch(uri, pattern)) return;
+            const exactFile = pattern.pattern === '*' && base.scheme === 'file' && uriKey(uri) === uriKey(base);
+            if (base.scheme !== uri.scheme || (!exactFile && !patternMatch(uri, pattern))) return;
             if (type === 1 && !ignoreChangeEvents) update.fire(uri);
             if (type === 2 && !ignoreCreateEvents) create.fire(uri);
             if (type === 3 && !ignoreDeleteEvents) remove.fire(uri);
         };
         let watches;
         if (base.scheme === 'file') {
-            const canonical = fs.realpathSync(base.fsPath);
-            if (!host.roots.some(root => within(fs.realpathSync(root), canonical)))
-                throw FileSystemError.NoPermissions(base);
-            const watcher = fs.watch(base.fsPath, { recursive: true, persistent: false }, (event, name) => {
-                if (!name) return;
-                const file = path.resolve(base.fsPath, name);
-                if (!within(base.fsPath, file)) return;
-                forward({ uri: Uri.file(file), type: event === 'change' ? 1 : fs.existsSync(file) ? 2 : 3 });
-            });
-            watcher.on('error', e => failure(e, 'File watcher'));
-            const listener = events.ChangeWorkspaceFolders.event(() => {
-                if (!host.folderFor(base.fsPath)) watcher.close();
-            });
-            watches = new Disposable(() => {
-                listener.dispose();
-                watcher.close();
-            });
+            watches = watchLocal(base, forward);
         } else {
             const provider = fileSystem.providers.get(base.scheme)?.provider;
             if (!provider) throw FileSystemError.Unavailable(base);
@@ -1610,11 +1681,13 @@ function createWorkspace(host) {
         notebookTypes.set(type, { serializer, options });
         return new Disposable(() => {
             notebookTypes.delete(type);
-            for (const notebook of notebooks.values()) if (notebook.notebookType === type) closeNotebook(notebook);
+            for (const notebook of notebooks.values())
+                if (notebook.notebookType === type && !nativeNotebooks.managed(notebook)) closeNotebook(notebook);
         });
     }
     function closeNotebook(notebook) {
         if (notebook.isClosed) return;
+        nativeNotebooks.removed(notebook);
         if (notebookEditor?.notebook === notebook) focusNotebook(undefined);
         for (const [cell, job] of running) if (cell.notebook === notebook) job.cancel();
         selectController(notebook);
@@ -1677,18 +1750,19 @@ function createWorkspace(host) {
         register(doc);
         return cell;
     }
-    async function openNotebookDocument(input, data) {
+    async function openNotebookDocument(input, data, nativeType) {
         const isUntitled = typeof input === 'string';
         const uri = isUntitled ? Uri.from({ scheme: 'untitled', path: 'Notebook-' + nextUntitled++ }) : input;
         if (notebooks.has(uriKey(uri))) return notebooks.get(uriKey(uri));
-        const type = isUntitled ? input : notebookType(uri);
-        if (!isUntitled) data = await serializerCall(type, 'deserializeNotebook', await workspaceFs.readFile(uri));
+        const type = nativeType || (isUntitled ? input : notebookType(uri));
+        if (!isUntitled && !nativeType)
+            data = await serializerCall(type, 'deserializeNotebook', await workspaceFs.readFile(uri));
         const notebook = {
             uri,
             isUntitled,
             notebookType: type,
             version: 1,
-            isDirty: isUntitled,
+            isDirty: nativeType ? !!data.dirty : isUntitled,
             isClosed: false,
             metadata: data?.metadata ?? {},
             _cells: [],
@@ -1704,6 +1778,7 @@ function createWorkspace(host) {
             },
             async save() {
                 if (this.isClosed || this.isUntitled) return false;
+                if (nativeType || nativeNotebooks.managed(this)) return nativeNotebooks.save(this);
                 if (!(await fireWill('SaveNotebookDocument', { notebook: this, reason: 1 }))) return false;
                 const bytes = await serializerCall(type, 'serializeNotebook', notebookData(this));
                 await workspaceFs.writeFile(uri, bytes);
@@ -1724,14 +1799,20 @@ function createWorkspace(host) {
         events.ChangeNotebookDocument.fire({ notebook, cellChanges: [], contentChanges: [], ...change });
     }
     events.ChangeTextDocument.event(({ document }) => {
-        if (!document._notebook) return;
+        if (!document._notebook || nativeNotebooks.managed(document._notebook)) return;
         const notebook = document._notebook,
             cell = notebook._cells.find(c => c.document === document);
         if (cell) notebookChange(notebook, { cellChanges: [{ cell, document }] });
     });
     function applyNotebookEdit(uri, edit) {
         const notebook = notebooks.get(uriKey(uri));
-        if (!notebook || notebook.isClosed || edit.range.end > notebook.cellCount) return false;
+        if (
+            !notebook ||
+            notebook.isClosed ||
+            nativeNotebooks.managed(notebook) ||
+            edit.range.end > notebook.cellCount
+        )
+            return false;
         if (edit.newNotebookMetadata) {
             notebook.metadata = edit.newNotebookMetadata;
             notebookChange(notebook, { metadata: notebook.metadata });
@@ -1752,8 +1833,7 @@ function createWorkspace(host) {
         return true;
     }
 
-    // The local notebook view is a paged, textual cell picker. It hosts
-    // serializers and execution controllers but does not embed HTML renderers.
+    // Controllers are shared by native notebooks and the fallback cell picker.
     const controllers = new Map(),
         selected = new Map(),
         running = new Map(),
@@ -1772,9 +1852,11 @@ function createWorkspace(host) {
             selected.set(notebook, record);
             record.changed.fire({ notebook, selected: true });
         } else selected.delete(notebook);
+        nativeNotebooks.changed();
     }
     function updateOutput(cell, outputs) {
         cell.outputs = outputs;
+        nativeNotebooks.cellEvent(cell, 'update');
         notebookChange(
             cell.notebook,
             { cellChanges: [{ cell, outputs }] },
@@ -1790,6 +1872,7 @@ function createWorkspace(host) {
             notebook.notebookType !== record.value.notebookType
         )
             throw new Error('Invalid notebook cell');
+        nativeNotebooks.admit(record, cell);
         if (running.has(cell)) throw new Error('The cell already has a running execution');
         if (selected.get(notebook) !== record) throw new Error('Select this notebook controller first');
         const source = new CancellationTokenSource();
@@ -1800,11 +1883,13 @@ function createWorkspace(host) {
             if (ended || cell.index < 0 || notebook.isClosed) throw new Error('The cell execution has ended');
             if (target && (target.notebook !== notebook || target.index < 0))
                 throw new Error('Invalid output cell');
+            if (target) nativeNotebooks.admit(record, target);
         }
         function changeItems(items, output, replace) {
             check();
             const target = notebook.getCells().find(c => c.outputs.includes(output));
             if (!target) throw new Error('Unknown cell output');
+            nativeNotebooks.admit(record, target);
             output.items = (replace ? [] : output.items).concat(items);
             updateOutput(target, target.outputs.slice());
         }
@@ -1817,6 +1902,7 @@ function createWorkspace(host) {
                 if (started) throw new Error('The cell execution already started');
                 started = true;
                 startTime = time;
+                nativeNotebooks.cellEvent(cell, 'running');
             },
             end(success, endTime) {
                 check();
@@ -1828,6 +1914,7 @@ function createWorkspace(host) {
                 if (startTime !== undefined && endTime !== undefined)
                     executionSummary.timing = { startTime, endTime };
                 cell.executionSummary = executionSummary;
+                nativeNotebooks.cellEvent(cell, 'complete');
                 notebookChange(
                     notebook,
                     { cellChanges: [{ cell, executionSummary }] },
@@ -1854,6 +1941,7 @@ function createWorkspace(host) {
             }
         };
         running.set(cell, {
+            execution,
             record,
             source,
             cancel() {
@@ -1883,6 +1971,7 @@ function createWorkspace(host) {
             onDidChangeSelectedNotebooks: record.changed.event,
             updateNotebookAffinity(notebook, affinity) {
                 record.affinity.set(notebook, affinity);
+                nativeNotebooks.changed();
             },
             createNotebookCellExecution(cell) {
                 return createExecution(record, cell);
@@ -1890,12 +1979,26 @@ function createWorkspace(host) {
             dispose() {
                 if (controllers.get(key) !== record) return;
                 controllers.delete(key);
+                nativeNotebooks.changed();
                 for (const job of running.values()) if (job.record === record) job.cancel();
                 for (const [notebook, entry] of selected) if (entry === record) selectController(notebook);
                 record.changed.dispose();
             }
         });
         controllers.set(key, record);
+        if (supports('notebooks'))
+            for (const prop of ['label', 'description', 'supportedLanguages', 'executeHandler']) {
+                let current = value[prop];
+                Object.defineProperty(value, prop, {
+                    enumerable: true,
+                    get: () => current,
+                    set(next) {
+                        current = next;
+                        nativeNotebooks.changed();
+                    }
+                });
+            }
+        nativeNotebooks.changed();
         return value;
     }
     async function chooseController(notebook) {
@@ -2026,6 +2129,7 @@ function createWorkspace(host) {
     async function showNotebookDocument(input, opts = {}) {
         const notebook = input instanceof Uri ? await openNotebookDocument(input) : input;
         if (notebook.isClosed || !notebooks.has(uriKey(notebook.uri))) throw new Error('Unknown notebook');
+        if (nativeNotebooks.managed(notebook)) return nativeNotebooks.show(notebook, opts);
         const valid = r => new NotebookRange(clamp(r.start, notebook.cellCount), clamp(r.end, notebook.cellCount));
         let selections = (opts.selections || [new NotebookRange(0, 1)]).map(valid);
         let start = selections[0]?.start || 0;
@@ -2090,6 +2194,27 @@ function createWorkspace(host) {
         return result;
     }
     const notebookApi = { createNotebookController, registerNotebookCellStatusBarItemProvider };
+    const nativeNotebooks = require('./extension-notebooks.cjs')(host, {
+        within,
+        uriKey,
+        openNotebookDocument,
+        closeNotebook,
+        notebooks,
+        events,
+        fireWill,
+        focusNotebook,
+        active: () => notebookEditor,
+        createCell,
+        updateText,
+        retire,
+        notebookChange,
+        matchingControllers,
+        selected,
+        selectController,
+        running,
+        runCells,
+        interruptNotebook
+    });
 
     async function save(uri, saveAs) {
         const notebook = notebooks.get(uriKey(uri));
@@ -2223,6 +2348,8 @@ function createWorkspace(host) {
         reloadSettings();
     }
     function dispose() {
+        nativeNotebooks.dispose();
+        for (const entry of localWatchers.values()) entry.close();
         for (const notebook of [...notebooks.values()]) closeNotebook(notebook);
         for (const doc of [...docs.values()]) retire(doc);
     }
@@ -2236,7 +2363,22 @@ function createWorkspace(host) {
         sync,
         syncTabs,
         patternMatch,
+        scmInput(uri) {
+            const doc = new Document(uri, '', 'scminput');
+            doc._readOnly = true;
+            register(doc);
+            return {
+                doc,
+                update(text) {
+                    if (!doc.isClosed) updateText(doc, { text, dirty: false });
+                },
+                dispose() {
+                    retire(doc);
+                }
+            };
+        },
         notebookApi,
+        notebookControl: nativeNotebooks.receive,
         notebookProviders,
         interruptNotebook,
         cellStatus,

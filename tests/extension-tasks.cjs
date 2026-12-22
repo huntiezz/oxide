@@ -328,6 +328,183 @@ module.exports = createFixture => {
             false
         );
     });
+    test('native Test Explorer discovers lazy groups, runs selections, clears output and rejects stale keys', async t => {
+        const f = createFixture(t);
+        f.extension(
+            async (v, assert) => {
+                const controller = v.tests.createTestController('native', 'Native suite');
+                const uri = v.window.activeTextEditor.document.uri;
+                const suite = controller.createTestItem('group', 'Group', uri);
+                suite.range = new v.Range(0, 2, 0, 5);
+                suite.canResolveChildren = true;
+                const fast = new v.TestTag('fast');
+                const one = controller.createTestItem('one', 'First', uri);
+                const two = controller.createTestItem('two', 'Second', uri);
+                one.tags = [fast];
+                one.description = 'Quick';
+                controller.resolveHandler = item => {
+                    if (!item) controller.items.add(suite);
+                    else {
+                        assert.equal(item, suite);
+                        item.children.replace([one, two]);
+                        item.canResolveChildren = false;
+                    }
+                };
+                controller.refreshHandler = token => {
+                    assert.equal(token.isCancellationRequested, false);
+                    suite.label = 'After refresh';
+                    suite.children.replace([controller.createTestItem('one', 'Replaced', uri)]);
+                };
+                const profile = controller.createRunProfile(
+                    'Local tests',
+                    v.TestRunProfileKind.Run,
+                    request => {
+                        assert.equal(request.profile, profile);
+                        assert.deepEqual(request.include, [one, two]);
+                        const run = controller.createTestRun(request, 'Native');
+                        run.enqueued(one);
+                        run.started(one);
+                        run.passed(one, 2.5);
+                        run.failed(two, v.TestMessage.diff('Mismatch', 'expected', 'received'), 14);
+                        run.appendOutput('\x1b[32mchecked\x1b[0m\n', undefined, one);
+                        run.end();
+                    },
+                    true
+                );
+                controller.createRunProfile(
+                    'Fast tests',
+                    v.TestRunProfileKind.Run,
+                    () => {
+                        throw new Error('ineligible');
+                    },
+                    false,
+                    fast
+                );
+                v.commands.registerCommand('fixture.disposeTests', () => controller.dispose());
+            },
+            { activationEvents: ['onTest'] }
+        );
+        f.start(f.doc, ['testing']);
+        await f.take('ready');
+        assert.equal(
+            f.output.some(x => x.op === 'testing'),
+            false
+        );
+        const control = (action, params = {}) => f.send({ op: 'testControl', action, ...params });
+        const take = (action, when = () => true) => f.take('testing', e => e.action === action && when(e));
+        const first = async when =>
+            (await take('snapshot', e => e.controllers[0] && when(e.controllers[0]))).controllers[0];
+        control('watch', { visible: true });
+        const suite = await first(c => c.items.length === 1 && !c.busy);
+        assert.equal(suite.id, 'native');
+        assert.equal(suite.extension, 'fixture.check');
+        assert.equal(suite.canRefresh, true);
+        assert.equal(suite.profiles[0].kind, 1);
+        assert.equal(suite.profiles[0].isDefault, true);
+        assert.equal(suite.profiles[1].tag, 'fast');
+        const root = suite.items[0];
+        assert.equal(root.canResolve, true);
+        assert.equal(root.path, f.doc.path);
+        assert.equal(root.line, 0);
+        assert.equal(root.column, 2);
+        assert.equal('parent' in root, false);
+        const controller = suite.key;
+        control('resolve', { controller, item: root.key });
+        const ready = await first(c => c.items.length === 3 && !c.busy);
+        const [, one, two] = ready.items;
+        assert.equal(one.parent, root.key);
+        assert.equal(two.parent, root.key);
+        assert.equal(one.description, 'Quick');
+        assert.deepEqual(one.tags, ['fast']);
+        assert.deepEqual(two.tags, []);
+        control('run', { controller, item: two.key, profile: suite.profiles[1].key });
+        assert.match((await take('error')).text, /does not apply/);
+        const profile = suite.profiles[0].key;
+        control('run', { controller, items: [one.key, two.key, one.key], profile });
+        const output = await take('output');
+        assert.equal(output.controller, controller);
+        assert.equal(output.text, 'First: checked\n');
+        const done = await first(c => !c.running && c.items[2]?.status === 'Failed');
+        assert.equal(done.items[1].status, 'Passed');
+        assert.equal(done.items[1].duration, 2.5);
+        assert.equal(done.items[2].duration, 14);
+        assert.match(done.items[2].message, /Mismatch\nExpected expected\nActual received/);
+        control('clear', { controller });
+        await first(c => c.items.length === 3 && c.items.every(row => !('status' in row)));
+        control('refresh', { controller });
+        const after = await first(c => c.items[0]?.label === 'After refresh');
+        assert.equal(after.items.length, 2);
+        assert.notEqual(after.items[1].key, one.key);
+        control('run', { controller, profile, item: one.key });
+        assert.match((await take('error')).text, /Unknown test item/);
+        f.send({ op: 'command', id: 'fixture.disposeTests' });
+        await take('snapshot', e => e.controllers.length === 0);
+        control('run', { controller, profile });
+        assert.match((await take('error')).text, /no longer available/);
+        control('watch', { visible: false });
+    });
+    test('native Test Explorer cancels a background run after the profile handler has returned', async t => {
+        const f = createFixture(t);
+        f.extension(async (v, assert) => {
+            const controller = v.tests.createTestController('slow', 'Asynchronous suite');
+            const item = controller.createTestItem('a', 'Slow case');
+            controller.items.add(item);
+            controller.createRunProfile('Run', v.TestRunProfileKind.Run, (request, token) => {
+                assert.equal(request.include[0], item);
+                const run = controller.createTestRun(request);
+                run.started(item);
+                token.onCancellationRequested(() => {
+                    run.appendOutput('stopped\n');
+                    run.skipped(item);
+                    run.end();
+                });
+            });
+            v.commands.registerCommand('fixture.hidden', () => {
+                item.label = 'Updated when hidden';
+                v.window.showInformationMessage('changed');
+            });
+        });
+        f.start(f.doc, ['testing']);
+        await f.take('ready');
+        const send = (action, fields) => f.send({ op: 'testControl', action, ...fields });
+        const row = async check =>
+            (await f.take('testing', e => e.action === 'snapshot' && e.controllers[0] && check(e.controllers[0])))
+                .controllers[0];
+        send('watch', { visible: true });
+        const c = await row(c => c.items.length);
+        send('run', { controller: c.key, profile: c.profiles[0].key, item: c.items[0].key });
+        await row(c => c.running && c.items[0].status === 'Running');
+        send('cancel', { controller: c.key });
+        assert.equal((await f.take('testing', e => e.action === 'output')).text, 'stopped\n');
+        await row(c => !c.running && c.items[0].status === 'Skipped');
+        send('watch', { visible: false });
+        f.send({ op: 'command', id: 'fixture.hidden' });
+        await f.take('message', e => e.text === 'changed');
+        await new Promise(resolve => setTimeout(resolve, 130));
+        assert.equal(
+            f.output.some(e => e.op === 'testing' && e.action === 'snapshot'),
+            false
+        );
+        send('watch', { visible: true });
+        const restored = await row(c => c.items[0].label === 'Updated when hidden');
+        assert.equal(restored.items[0].key, c.items[0].key);
+    });
+    test('native Test Explorer bounds large provider snapshots without dropping the truncation signal', async t => {
+        const f = createFixture(t);
+        f.extension(
+            async v => {
+                const c = v.tests.createTestController('large', 'Large suite');
+                for (let i = 0; i < 8500; i++) c.items.add(c.createTestItem(String(i), 'row ' + i));
+            },
+            { activationEvents: ['onTest'] }
+        );
+        f.start(f.doc, ['testing']);
+        await f.take('ready');
+        f.send({ op: 'testControl', action: 'watch', visible: true });
+        const result = await f.take('testing', e => e.action === 'snapshot' && e.truncated);
+        assert.equal(result.controllers[0].items.length, 8192);
+        assert.ok(Buffer.byteLength(JSON.stringify(result)) < 3 * 1024 * 1024);
+    });
     test('test discovery, ownership and execution profiles report structured failures, output and coverage details', async t => {
         const f = createFixture(t);
         f.extension(

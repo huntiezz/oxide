@@ -44,10 +44,26 @@ fn tool(ui: &mut Ui, point: Pos2, glyph: &str, label: &str, tint: Color32) -> bo
     );
     resp.on_hover_text(label).clicked()
 }
+fn status_text(ui:&Ui,text:&str,tint:Color32)->std::sync::Arc<egui::Galley>{
+    let mut job=egui::text::LayoutJob::default();
+    let mut start=0;
+    for (n,ch) in text.char_indices(){
+        if !matches!(ch as u32,0xe000..=0xf8ff){continue;}
+        if start<n{job.append(&text[start..n],0.,TextFormat::simple(FontId::proportional(12.),tint));}
+        start=n+ch.len_utf8();
+        let mut icon=TextFormat::simple(FontId::proportional(16.),tint);
+        icon.valign=Align::Center;
+        job.append(&text[n..start],0.,icon);
+    }
+    if start<text.len(){
+        let mut label=TextFormat::simple(FontId::proportional(12.),tint);
+        label.valign=Align::Center;
+        job.append(&text[start..],0.,label);
+    }
+    ui.painter().layout_job(job)
+}
 fn text_button(ui: &mut Ui, point: Pos2, text: &str, tip: &str, tint: Color32) -> Response {
-    let g = ui
-        .painter()
-        .layout_no_wrap(text.into(), FontId::proportional(12.), tint);
+    let g=status_text(ui,text,tint);
     let r = Rect::from_min_size(point - vec2(0., 12.), vec2(g.size().x + 16., 24.));
     let resp = hover_button(ui, r, tip, false);
     ui.painter().galley(r.center() - g.size() * 0.5, g, tint);
@@ -76,10 +92,10 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
         ], &[1, 6, 11]),
         3 => (
             &[
-                Palette, Explorer, Search, Git, RunView, Extensions, Tools, Problems, OutputPanel, DebugConsole, Terminal, Ports,
+                Palette, Explorer, Search, Git, RunView, Extensions, Testing, Tools, Problems, OutputPanel, DebugConsole, Terminal, Ports,
                 Sidebar, RightSide, Split, Minimap, Zen, Animation, Vim,
             ],
-            &[1, 7, 9, 12],
+            &[1, 8, 10, 13],
         ),
         4 => (
             &[
@@ -102,7 +118,7 @@ fn menu_entries(id: usize) -> (&'static [Action], &'static [usize]) {
             ],
             &[2, 5, 11, 13],
         ),
-        5 => (&[DebugStart,DebugStop,DebugRestart,DebugPause,DebugStepOver,DebugStepInto,DebugStepOut,Breakpoint,ClearBreakpoints,DebugConfig,RunView,Task,Repeat], &[4,7,10,11]),
+        5 => (&[DebugStart,DebugStop,DebugRestart,DebugPause,DebugStepOver,DebugStepInto,DebugStepOut,Breakpoint,ClearBreakpoints,DebugConfig,RunView,TestRunAll,TestRunFile,TestRunCursor,TestDebugCursor,TestCancel,Task,Repeat], &[4,7,10,11,16]),
         6 => (&[NewTerminal, Terminal, Task, Repeat], &[2]),
         7 => (
             &[
@@ -174,7 +190,7 @@ impl App {
             .frame(Frame::NONE.fill(colors().title_bg))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                let y = (rect.center().y - 0.5).round();
+                let y = rect.center().y.round();
                 let top = y - 12.;
                 let drag = ui.interact(rect.shrink(3.), Id::new("move"), Sense::click_and_drag());
                 if drag.drag_started() {
@@ -210,8 +226,11 @@ impl App {
                 for n in (0..count).chain((count < 8).then_some(8)) {
                     let title = if n == 8 { i::ELLIPSIS } else { MENUS[n] };
                     let font = FontId::proportional(if n == 8 { 16. } else { 13. });
-                    let w =
-                        (p.layout_no_wrap(title.into(), font.clone(), colors().text).size().x + 16.).round();
+                    let mut job=egui::text::LayoutJob::simple_singleline(title.to_owned(),font.clone(),colors().text);
+                    job.round_output_to_gui=false;
+                    // Preserve fractional advances so the menu does not drift
+                    // by several pixels across the row at fractional DPI.
+                    let w=p.layout_job(job).size().x+if n==1 {17.5} else {16.};
                     let r = Rect::from_min_size(pos2(x, top), vec2(w, 24.));
                     let selected = self.menu == Some(n);
                     let resp = hover_button(ui, r, n, selected);
@@ -228,7 +247,7 @@ impl App {
                         self.menu_origin = pos2(r.left(), 29.);
                     }
                     p.text(
-                        r.center(),
+                        r.center()-vec2(0.,1.),
                         Align2::CENTER_CENTER,
                         title,
                         font,
@@ -248,7 +267,7 @@ impl App {
                     .clamp(x + 54., (right - 258. - width).max(x + 54.));
                 if tool(
                     ui,
-                    pos2(left - 41., y),
+                    pos2((left - 46.).max(x+10.), y),
                     i::ARROW_LEFT,
                     "Go Back  Alt+Left",
                     if self.history.is_empty() {
@@ -261,7 +280,7 @@ impl App {
                 }
                 if tool(
                     ui,
-                    pos2(left - 15., y),
+                    pos2((left - 20.).max(x+36.), y),
                     i::ARROW_RIGHT,
                     "Go Forward  Alt+Right",
                     if self.forward.is_empty() {
@@ -598,6 +617,8 @@ impl App {
             self.terminal_open = false;
             self.panel=Default::default();
             self.debug=Default::default();
+            self.testing=Default::default();
+            self.notebooks=Default::default();
             self.terminal = Default::default();
             self.git_view = None;
             self.multiple = None;
@@ -656,15 +677,17 @@ impl App {
                     (Side::Git, i::SOURCE_CONTROL, "Source Control  Ctrl+Shift+G"),
                     (Side::Run, i::DEBUG_ALT, "Run and Debug  Ctrl+Shift+D"),
                     (Side::Extensions, i::EXTENSIONS, "Extensions  Ctrl+Shift+X"),
+                    (Side::Testing, testing::BEAKER, "Testing"),
                     (Side::Profile, i::ACCOUNT, "Local Profile"),
                     (Side::Settings, i::SETTINGS_GEAR, "Settings  Ctrl+,"),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    let y = match n {
-                        5 => bounds.bottom() - 66.,
-                        6 => bounds.bottom() - 22.,
+                    if side==Side::Testing && (!self.testing_available() || bounds.height()<335.){continue;}
+                    let y = match side {
+                        Side::Profile => bounds.bottom() - 66.,
+                        Side::Settings => bounds.bottom() - 22.,
                         _ => bounds.top() + 23. + 44. * n as f32,
                     };
                     let active = self.sidebar && self.side == side;
@@ -709,6 +732,8 @@ impl App {
                         }
                     }
                 }
+                let testing = self.testing_available() && bounds.height() >= 335.;
+                self.extension_activities(ui, bounds, x, testing);
             });
     }
     pub fn statusbar(&mut self, ctx: &Context) {
@@ -788,7 +813,7 @@ impl App {
                     }
                 }
                 left(
-                    &format!("{} {}  {} {}", i::ERROR, counts[0], i::WARNING, counts[1]),
+                    &format!("{} {} {} {}", i::ERROR, counts[0], i::WARNING, counts[1]),
                     "Problems  Ctrl+Shift+M",
                     Problems,
                 );
@@ -804,14 +829,9 @@ impl App {
                 ) {
                     self.notifications = !self.notifications;
                 }
-                let mut right = r.right() - 39.;
+                let mut right = r.right() - 40.;
                 let mut add = |text: &str, label: &str, a: Action| {
-                    let width = ui
-                        .painter()
-                        .layout_no_wrap(text.into(), FontId::proportional(12.), status_fg)
-                        .size()
-                        .x
-                        + 16.;
+                    let width=status_text(ui,text,status_fg).size().x+if matches!(a,ChangeEol|Line){17.}else{16.};
                     if right - width < x + 10. {
                         return;
                     }
@@ -834,7 +854,12 @@ impl App {
                         FrameMeter,
                     );
                 }
-                if self.extensions.selected.is_none()
+                if let Some((cell,total,editing))=self.notebook_status() {
+                    add(&format!("Cell {cell} of {total}"),"Focus Notebook Cell",if total>0 { NotebookEdit } else { NotebookCode });
+                    if editing {
+                        add(&format!("Spaces: {}",self.doc().b.tab_size),"Select Indentation",ChangeIndent);
+                    }
+                } else if self.extensions.selected.is_none()
                     && !self.welcome
                     && self.multiple.is_none()
                     && self.review.is_none()

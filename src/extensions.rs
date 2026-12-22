@@ -11,7 +11,7 @@ mod documents;
 mod install;
 #[path = "extension_messages.rs"]
 mod messages;
-pub(crate) use install::{dependency_notice,missing_ids};
+pub(crate) use install::{dependency_notice, missing_ids};
 #[path = "extension_output.rs"]
 mod output;
 #[path = "extension_prompt.rs"]
@@ -20,6 +20,8 @@ mod prompt;
 mod status;
 #[path = "extension_theme.rs"]
 mod theme_bridge;
+#[path = "extension_views.rs"]
+mod views;
 pub use browser::Tab;
 use documents::Payload;
 use packages::Package;
@@ -62,6 +64,7 @@ pub struct Manager {
     pub decision: Option<Decision>,
     prompt: Option<prompt::Prompt>,
     output: output::State,
+    views: views::State,
     native_output: output::Native,
     pub icons: HashMap<String, TextureHandle>,
     pub diags: HashMap<PathBuf, Vec<lsp::Diagnostic>>,
@@ -139,6 +142,22 @@ impl Host {
                 include_str!("../assets/extension-testing.cjs"),
             ),
             (
+                "extension-scm.cjs",
+                include_str!("../assets/extension-scm.cjs"),
+            ),
+            (
+                "extension-notebooks.cjs",
+                include_str!("../assets/extension-notebooks.cjs"),
+            ),
+            (
+                "extension-views.cjs",
+                include_str!("../assets/extension-views.cjs"),
+            ),
+            (
+                "extension-test-bridge.cjs",
+                include_str!("../assets/extension-test-bridge.cjs"),
+            ),
+            (
                 "extension-webview.cjs",
                 include_str!("../assets/extension-webview.cjs"),
             ),
@@ -161,6 +180,10 @@ impl Host {
             (
                 "extension-workspace.cjs",
                 include_str!("../assets/extension-workspace.cjs"),
+            ),
+            (
+                "extension-schemas.cjs",
+                include_str!("../assets/extension-schemas.cjs"),
             ),
             (
                 "extension-providers.cjs",
@@ -259,7 +282,7 @@ impl Host {
         host.send(json!({"op":"start","extensions":enabled,"storage":storage,"root":root,"document":null,"prompts":true,"theme":theme,
             "folders":descriptor["folders"],"workspaceFile":descriptor["workspaceFile"],
             "portable":false,"newInstall":Settings::path().is_some_and(|p|!p.exists()),"language":"en","shell":shell,
-            "features":["tabs","tabGroups","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState","statusBar","colorTheme","signatureHelp","semanticTokens","documentHighlights","messageActions"]}));
+            "features":["tabs","tabGroups","document","workspaceEdits","editAck","saveAs","dialogs","clipboard","decorations","terminals","taskApproval","windowState","fileDecorations","contexts","reveal","webviewPreview","external","chat","workspaceFolders","quickInput","documentLanguage","output","terminalState","statusBar","colorTheme","signatureHelp","semanticTokens","documentHighlights","inlayHints","codeLenses","inlineCompletions","inlineFeedback","showReferences","messageActions","testing","treeViews","notebooks","scm"]}));
         Ok(host)
     }
     fn send(&self, event: Value) -> bool {
@@ -292,6 +315,17 @@ impl Drop for Host {
 }
 
 impl Manager {
+    #[cfg(test)]
+    pub(crate) fn start_test_host(
+        &mut self,
+        ctx: &Context,
+        root: &Path,
+        storage: &Path,
+        entries: Vec<Value>,
+    ) {
+        self.host = Some(Host::start(ctx, root, storage, entries).unwrap());
+    }
+
     fn host_entries(&self) -> Vec<Value> {
         if !self.packages.iter().any(|p| p.enabled && use_node(p)) {
             return vec![];
@@ -409,6 +443,7 @@ impl Manager {
         self.prompt = None;
         self.messages = Default::default();
         self.output = Default::default();
+        self.views = Default::default();
         self.diags.clear();
         self.failed = false;
         self.status.clear();
@@ -509,6 +544,14 @@ impl Manager {
     pub fn offers(&self, id: &str) -> bool {
         self.running() && self.commands.iter().any(|(key, _)| key == id)
     }
+    pub(crate) fn has_tests(&self) -> bool {
+        self.commands
+            .iter()
+            .any(|(id, _)| id == "oxide.testing.open")
+            || self.packages.iter().any(|pkg| {
+                pkg.enabled && use_node(pkg) && pkg.activation.iter().any(|event| event == "onTest")
+            })
+    }
     pub fn commands(&self) -> Vec<(String, String)> {
         let mut items = self.commands.clone();
         for p in self.packages.iter().filter(|p| p.enabled && use_node(p)) {
@@ -588,6 +631,8 @@ impl App {
         self.extension_host_tick(ctx);
         self.host_controls_tick(ctx);
         self.native_output_tick();
+        self.extension_view_tick(ctx);
+        self.extension_scm_tick(ctx);
     }
     pub fn poll_marketplace(&mut self, ctx: &Context) {
         let mgr = &mut self.extensions;
@@ -743,15 +788,45 @@ impl App {
                 .extensions
                 .send(json!({"op":"completionAccepted","key":key}))
     }
-    pub(crate) fn request_extension_tokens(&mut self, request:crate::semantic::Request) -> bool {
+    pub(crate) fn request_inline_extension(&mut self, request: crate::inline::Request) -> bool {
+        if !self.extensions.running() || !self.extension_document_visible() || !self.trusted {
+            return false;
+        }
+        self.sync_extensions();
+        let d=self.doc();
+        self.extensions.sent.as_ref().is_some_and(|(path,v,_,h,_)| {
+            d.host_path()==Some(path.as_path()) && *v==request.origin.1 && *h==request.origin.2
+        }) && self.extensions.send(request.extension_event())
+    }
+    pub(crate) fn request_annotation(&mut self, request: crate::annotations::Request) -> bool {
+        if !self.extensions.running() || !self.extension_document_visible() || !self.trusted {
+            return false;
+        }
+        self.sync_extensions();
+        let d=self.doc();
+        self.extensions.sent.as_ref().is_some_and(|(path,v,_,_,_)| {
+            d.host_path()==Some(path.as_path()) && *v==request.revision
+        }) && self.extensions.send(request.event())
+    }
+    pub(crate) fn invoke_extension_lens(&mut self, host:u32,key:u64)->bool {
+        if !self.extension_document_visible() || self.extensions.completion_host()!=Some(host) || !self.trusted {return false;}
+        self.sync_extensions();
+        let Some(path)=self.doc().host_path() else{return false};
+        self.extensions.send(json!({"op":"invokeLens","path":path,"version":self.doc().b.revision,"key":key}))
+    }
+    pub(crate) fn request_extension_tokens(&mut self, request: crate::semantic::Request) -> bool {
         if !self.extensions.running() || !self.extension_document_visible() {
             return false;
         }
         self.sync_extensions();
         let d = self.doc();
-        self.extensions.sent.as_ref().is_some_and(|(path,v,_,_,_)| {
-            d.host_path()==Some(path.as_path()) && *v==request.revision
-        }) && self.extensions.send(request.extension_event())
+        self.extensions
+            .sent
+            .as_ref()
+            .is_some_and(|(path, v, _, _, _)| {
+                d.host_path() == Some(path.as_path()) && *v == request.revision
+            })
+            && self.extensions.send(request.extension_event())
     }
     pub fn extension_provider(&mut self, op: &str, head: usize) -> bool {
         if !self.extensions.running() || !self.extension_document_visible() {
@@ -773,10 +848,16 @@ impl App {
         }
         let offset = d.b.rope.char_to_utf16_cu(head.min(d.b.len()));
         let mut event = json!({"op":op,"offset":offset});
-        if op == "signature" {
+        if op == "hover" {
+            if let Some((ticket, level)) = self.language.mouse.extension_request() {
+                event["ticket"] = json!(ticket);
+                event["verbosityLevel"] = json!(level);
+            }
+        } else if op == "signature" {
             event["ticket"] = json!(self.language.hints.extension_ticket());
-        } else if op=="documentHighlights" {
-            event["ticket"]=json!(d.view.highlights.request.map(|r|r.ticket));
+        } else if op == "documentHighlights" {
+            event["ticket"] = json!(d.view.highlights.request.as_ref().map(|r| r.ticket));
+            event["multiFile"] = json!(self.prefs.occurrences_multi_file);
         }
         self.extensions.send(event)
     }
@@ -824,6 +905,22 @@ impl App {
             return;
         }
         match op {
+            "notebook" => {
+                self.extension_notebook_event(v);
+                return;
+            }
+            "scm" => {
+                self.extension_scm_event(v);
+                return;
+            }
+            "treeView" => {
+                self.extension_view_event(v);
+                return;
+            }
+            "testing" => {
+                self.extension_testing_event(v);
+                return;
+            }
             "ready" => {
                 self.extensions.ready = true;
                 return;
@@ -897,23 +994,40 @@ impl App {
                 let items = intelligence::extension_completions(&at, &v["items"]);
                 self.merge_completions(items, true);
             }
-            "refreshSemanticTokens" => { self.language.semantic=None; }
+            "requestInlineCompletions" if offset(rope,&v["offset"])==Some(head)=>self.trigger_inline_extension(v["automatic"]==true),
+            "inlineCompletions"=>self.receive_inline_extension(v),
+            "showReferences" => {
+                if let Some(at)=lsp::completion::offset(rope, &v["offset"]) {
+                    self.extension_locations(at,v);
+                }
+            }
+            "refreshInlayHints" | "refreshCodeLenses" => self.refresh_annotations(op=="refreshInlayHints"),
+            "inlayHints" | "codeLenses" => self.extension_annotations(op,v),
+            "refreshSemanticTokens" => {
+                self.language.semantic = None;
+            }
             "documentHighlights" if offset(rope, &v["offset"]) == Some(head) => {
-                if let Some(request)=d.view.highlights.request
-                    && v["ticket"].as_u64()==Some(request.ticket)
-                    && v["handled"]!=false
+                if let Some(request) = d.view.highlights.request.clone()
+                    && v["ticket"].as_u64() == Some(request.ticket)
+                    && v["handled"] != false
                 {
-                    let marks=crate::document_highlights::extension(rope,&v["items"]);
-                    self.receive_highlights(&path,request,marks,true);
+                    let marks = crate::document_highlights::extension(rope, &v["items"]);
+                    let linked = self.extension_linked_highlights(&request, &v["otherDocuments"]);
+                    self.receive_highlights(&path, request, marks, linked, true);
                 }
             }
             "semanticTokens" => {
                 if let Some(ticket) = v["ticket"].as_u64()
-                    && let Some(request)=self.language.semantic.as_ref()
-                        .and_then(|flight|flight.extension_request(&path,ticket))
+                    && let Some(request) = self
+                        .language
+                        .semantic
+                        .as_ref()
+                        .and_then(|flight| flight.extension_request(&path, ticket))
                 {
-                    let data = (v["handled"]!=false).then(||crate::semantic::Data::extension(v)).flatten();
-                    self.receive_tokens(&path,request,data,true);
+                    let data = (v["handled"] != false)
+                        .then(|| crate::semantic::Data::extension(v))
+                        .flatten();
+                    self.receive_tokens(&path, request, data, true);
                 }
             }
             "requestSignature" if offset(rope, &v["offset"]) == Some(head) => {
@@ -933,13 +1047,7 @@ impl App {
                 let Some(pos) = offset(rope, &v["offset"]) else {
                     return;
                 };
-                let (row, col) = b.row_col(pos);
-                let text = string(&v["text"]);
-                if !text.is_empty() && !self.mouse_hover(&path, row, col, &text) && pos == head {
-                    self.language.dismiss_hints();
-                    self.language.verbosity = None;
-                    self.language.hover = Some((origin.0, origin.1, head, text))
-                }
+                self.receive_extension_hover(pos, v);
             }
             "definition" => {
                 let target = PathBuf::from(string(&v["target"]));
@@ -1031,14 +1139,11 @@ mod tests {
         a.trusted = true;
         let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello-oxide");
         assert!(demo.join("package.json").is_file());
-        a.extensions.host = Some(
-            Host::start(
-                &ctx,
-                dir.path(),
-                &dir.path().join("storage"),
-                vec![json!({"id":"oxide-examples.hello-oxide","dir":demo})],
-            )
-            .unwrap(),
+        a.extensions.start_test_host(
+            &ctx,
+            dir.path(),
+            &dir.path().join("storage"),
+            vec![json!({"id":"oxide-examples.hello-oxide","dir":demo})],
         );
         a.extension_tick(&ctx);
         let until = |a: &mut App, p: fn(&App) -> bool| {

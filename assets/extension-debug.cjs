@@ -9,7 +9,6 @@ const {
     Uri,
     Position,
     Location,
-    ProgressLocation,
     CommentThreadCollapsibleState,
     CommentThreadState,
     CommentMode,
@@ -774,116 +773,6 @@ function createDebug(host, window, workspace, builtins, parseSettings) {
     return { debug, commands, enable, dispose };
 }
 
-// Source control resource groups share the same picker and commands as other
-// extension views. A commit action is dispatched only after an explicit pick.
-function createScm(host, window, workspace, builtins) {
-    const sources = new Set();
-    function inputBox() {
-        return { value: '', placeholder: '', enabled: true, visible: true };
-    }
-    const fallback = inputBox();
-    function createSourceControl(id, label, rootUri) {
-        const groups = new Map();
-        const source = {
-            id,
-            label,
-            rootUri,
-            inputBox: inputBox(),
-            createResourceGroup(id, label) {
-                if (groups.has(id)) throw new Error('Duplicate resource group: ' + id);
-                const group = {
-                    id,
-                    label,
-                    resourceStates: [],
-                    dispose() {
-                        if (groups.get(id) === group) groups.delete(id);
-                    }
-                };
-                groups.set(id, group);
-                return group;
-            },
-            dispose() {
-                sources.delete(entry);
-                groups.clear();
-                host.changed();
-            }
-        };
-        const entry = { source, groups, owner: host.owner() };
-        sources.add(entry);
-        host.changed();
-        return source;
-    }
-    const invoke = command => host.invoke(command.command, ...(command.arguments || []));
-    async function show() {
-        const choices = [...sources].map(entry => ({
-            label: entry.source.label,
-            description: entry.owner,
-            entry
-        }));
-        const selected = choices.length === 1 ? choices[0] : await host.pick(choices, { title: 'Source Control' });
-        if (!selected) return;
-        const { source, groups } = selected.entry,
-            box = source.inputBox;
-        while (sources.has(selected.entry)) {
-            const rows = [];
-            if (box.visible && box.enabled)
-                rows.push({ label: 'Edit Message', description: box.value || box.placeholder, input: true });
-            if (source.acceptInputCommand && box.visible && box.enabled)
-                rows.push({
-                    label: source.acceptInputCommand.title,
-                    description: box.value,
-                    command: source.acceptInputCommand
-                });
-            for (const cmd of source.statusBarCommands || []) rows.push({ label: cmd.title, command: cmd });
-            for (const group of groups.values()) {
-                for (const resource of group.resourceStates)
-                    rows.push({
-                        label: workspace.asRelativePath(resource.resourceUri),
-                        description: group.label,
-                        detail: resource.decorations?.tooltip || '',
-                        resource
-                    });
-            }
-            if (!rows.length) return host.message('info', 'No source control changes.');
-            const picked = await host.pick(rows, { title: source.label });
-            if (!picked) return;
-            if (picked.input) {
-                const value = await host.input({
-                    title: source.label,
-                    placeHolder: box.placeholder,
-                    value: box.value || source.commitTemplate || ''
-                });
-                if (value !== undefined) box.value = value;
-            } else if (picked.command) return invoke(picked.command);
-            else if (picked.resource?.command) return invoke(picked.resource.command);
-            else if (picked.resource) return window.showTextDocument(picked.resource.resourceUri);
-        }
-    }
-    builtins.set('oxide.scm.open', show);
-    builtins.set('oxide.scm.originalResource', async uri => {
-        const source = new host.CancellationTokenSource();
-        try {
-            for (const entry of sources) {
-                const result = await entry.source.quickDiffProvider?.provideOriginalResource(uri, source.token);
-                if (result) return result;
-            }
-        } finally {
-            source.dispose();
-        }
-    });
-    window.withScmProgress = task =>
-        window.withProgress({ location: ProgressLocation.SourceControl, title: 'Source Control' }, task);
-    const scm = {
-        createSourceControl,
-        get inputBox() {
-            return [...sources][0]?.source.inputBox ?? fallback;
-        }
-    };
-    return {
-        scm,
-        commands: () => (sources.size ? [['oxide.scm.open', 'Source Control: Open Extension Changes']] : [])
-    };
-}
 // Preserve the controller's original comment and thread objects when dispatching
 // menu actions. Only labels, descriptions and plain text cross the picker pipe.
 function createComments(host, window, workspace, builtins) {
@@ -1099,7 +988,7 @@ function createComments(host, window, workspace, builtins) {
 
 module.exports = function createDebugService(host, window, workspace, builtins, parseSettings) {
     const debug = createDebug(host, window, workspace, builtins, parseSettings);
-    const scm = createScm(host, window, workspace, builtins);
+    const scm = require('./extension-scm.cjs')(host, window, workspace, builtins);
     const review = createComments(host, window, workspace, builtins);
     return {
         debug: debug.debug,
@@ -1107,7 +996,12 @@ module.exports = function createDebugService(host, window, workspace, builtins, 
         comments: review.comments,
         types,
         enable: debug.enable,
-        dispose: debug.dispose,
+        scmControl: scm.receive,
+        refreshScm: scm.changed,
+        dispose() {
+            scm.dispose();
+            debug.dispose();
+        },
         commands: () => [...debug.commands(), ...scm.commands(), ...review.commands()]
     };
 };

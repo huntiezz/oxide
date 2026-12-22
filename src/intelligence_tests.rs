@@ -48,6 +48,22 @@ impl Editor {
         }]);
     }
 
+    fn click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        self.frame(vec![]);
+    }
+
     fn command(&mut self, title: &str) {
         self.press(Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
         self.frame(vec![]);
@@ -120,6 +136,26 @@ fn multi_cursor_actions_work_through_command_palette_and_chords() {
     assert_eq!(editor.app.doc().b.cursors.len(), 4);
 }
 
+#[test]
+fn symbol_highlight_commands_wrap_without_editing_or_moving_when_disabled() {
+    let mut editor = Editor::new("example.txt");
+    editor.frame(vec![Event::Paste("abc abcX abc".into())]);
+    editor.app.doc_mut().b.set_cursor(1, false);
+    editor.press(Key::F7, Modifiers::NONE);
+    assert_eq!(editor.app.doc().b.primary().head, 9);
+    editor.press(Key::F7, Modifiers::NONE);
+    assert_eq!(editor.app.doc().b.primary().head, 0);
+    editor.press(Key::F7, Modifiers::SHIFT);
+    assert_eq!(editor.app.doc().b.primary().head, 9);
+    editor.command("Toggle Occurrence Highlighting");
+    assert!(!editor.app.prefs.occurrences_highlight);
+    editor.press(Key::F7, Modifiers::NONE);
+    assert_eq!(editor.app.doc().b.primary().head, 9);
+    editor.command("Trigger Symbol Highlight");
+    editor.command("Go to Next Symbol Highlight");
+    assert_eq!(editor.app.doc().b.primary().head, 0);
+    assert_eq!(editor.app.doc().b.text(), "abc abcX abc");
+}
 #[test]
 fn restricted_rust_offers_call_arguments_from_the_open_buffer() {
     let mut editor = Editor::new("example.rs");
@@ -264,6 +300,35 @@ fn installed_typescript_completes_an_unsaved_member_and_shows_parameter_help() {
 }
 
 #[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn typed_camel_case_abbreviation_inserts_the_real_member_as_one_edit() {
+    let mut editor = Editor::new("example.ts");
+    let source = "const test = { getComputedProperty() { return 1; }, unrelated: 2 };\ntest.";
+    editor.frame(vec![Event::Paste(source.into()), Event::Text("gcp".into())]);
+    editor.until("automatic camel-case member match", |app| {
+        app.suggest
+            .items
+            .first()
+            .is_some_and(|item| item.kind == 2 && item.label == "getComputedProperty")
+    });
+    assert!(
+        !editor
+            .app
+            .suggest
+            .items
+            .iter()
+            .any(|item| item.label == "unrelated")
+    );
+    editor.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        editor.app.doc().b.text(),
+        format!("{source}getComputedProperty")
+    );
+    editor.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(editor.app.doc().b.text(), format!("{source}gcp"));
+}
+
+#[test]
 #[ignore = "Requires the installed Windows rust-analyzer toolchain"]
 fn rust_analyzer_runs_only_inside_the_trusted_project() {
     let mut editor = Editor::new("lib.rs");
@@ -273,11 +338,57 @@ fn rust_analyzer_runs_only_inside_the_trusted_project() {
         app.language.status.contains("rust-analyzer ready")
     });
     editor.frame(vec![Event::Paste(
-        "pub fn identity(n: usize) -> usize { n }".into(),
+        "pub fn identity(n: usize) -> usize { n }\npub fn answer() -> usize {\n    let value = identity(42);\n    value\n}\npub trait Worker { fn compute(&self) -> usize; }\npub struct Job;\nimpl Worker for Job { fn compute(&self) -> usize { answer() } }".into(),
     )]);
     editor.until("rust-analyzer semantic highlighting", |app| {
         app.doc().syntax.semantic_count() > 1
     });
+    editor.until("rust-analyzer type or parameter inlay hints", |app| {
+        let d = app.doc();
+        d.view
+            .annotations
+            .layers(d.b.revision, false)
+            .hints
+            .as_ref()
+            .is_some_and(|hints| {
+                hints
+                    .iter()
+                    .any(|h| h.row == 2 && (h.text.contains("usize") || h.text.starts_with("n:")))
+            })
+    });
+    editor.until("rust-analyzer implementation CodeLens", |app| {
+        let d = app.doc();
+        d.view
+            .annotations
+            .layers(d.b.revision, false)
+            .lenses()
+            .iter()
+            .any(|lens| lens.row == 5 && lens.title == "1 implementation")
+    });
+    let d = editor.app.doc();
+    let lenses = d.view.annotations.layers(d.b.revision, false);
+    let at = lenses
+        .lenses()
+        .iter()
+        .position(|lens| lens.row == 5 && lens.title == "1 implementation")
+        .unwrap();
+    let ix = editor.app.current();
+    editor
+        .app
+        .annotation_click(&editor.ctx, ix, crate::annotations::Click::Lens(at));
+    editor.until("rust-analyzer CodeLens references", |app| {
+        app.provider.modal()
+    });
+    assert_eq!(
+        editor
+            .app
+            .doc()
+            .b
+            .row_col(editor.app.doc().b.primary().head)
+            .0,
+        5
+    );
+    editor.press(Key::Escape, Modifiers::NONE);
     let external = tempfile::tempdir().unwrap();
     let path = external.path().join("other.rs");
     fs::write(&path, "").unwrap();
@@ -717,6 +828,64 @@ fn move_to(editor: &mut Editor, needle: &str, col: usize) {
 }
 #[test]
 #[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn live_typescript_links_only_the_visible_synced_group_and_revision() {
+    let mut editor = typescript_fixture();
+    editor.app.prefs.occurrences_multi_file = true;
+    editor.app.duplicate_group(false);
+    move_to(&mut editor, "Point", 2);
+    let primary = editor.app.active;
+    let ctx = editor.ctx.clone();
+    editor.until("shared-file symbol highlights", |app| {
+        app.linked_highlights(primary, &ctx)
+            .is_some_and(|marks| marks.len() >= 4)
+    });
+    let geometry = editor._project.path().join("geometry.ts");
+    editor.app.open(geometry.clone());
+    editor.frame(vec![]);
+    let right = editor.app.second.unwrap();
+    assert_ne!(right, primary);
+    editor.until("second TypeScript document sync", |app| {
+        app.language.synced.get(&geometry) == Some(&app.docs[right].b.revision)
+    });
+    editor.app.focus_group(false);
+    move_to(&mut editor, "Point", 2);
+    editor.until("references in the second editor group", |app| {
+        app.linked_highlights(right, &ctx)
+            .is_some_and(|marks| marks.len() == 3)
+    });
+    let linked = editor.app.linked_highlights(right, &ctx).unwrap();
+    let b = &editor.app.docs[right].b;
+    assert!(
+        linked
+            .iter()
+            .all(|m| b.rope.slice(m.range.clone()) == "Point")
+    );
+    let request = editor.app.doc().view.highlights.request.as_ref().unwrap();
+    let mut groups = serde_json::json!([{"path":geometry,"version":b.revision,"language":"typescript",
+        "items":[{"start":17,"end":22,"kind":2}]}]);
+    let ext = editor
+        .app
+        .extension_linked_highlights(request, &groups)
+        .unwrap();
+    assert_eq!(b.rope.slice(ext[0].range.clone()), "Point");
+    groups[0]["version"] = serde_json::json!(b.revision + 1);
+    assert!(
+        editor
+            .app
+            .extension_linked_highlights(request, &groups)
+            .is_none()
+    );
+    editor.app.prefs.occurrences_multi_file = false;
+    assert!(editor.app.linked_highlights(right, &ctx).is_none());
+    editor.app.prefs.occurrences_multi_file = true;
+    editor.app.docs[right]
+        .b
+        .replace_range(0, 0, "// modified\n");
+    assert!(editor.app.linked_highlights(right, &ctx).is_none());
+}
+
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
 fn live_typescript_member_detail_verbosity_and_signature_geometry() {
     let mut editor = typescript_fixture();
     move_to(&mut editor, "this.frames.push", 12);
@@ -736,10 +905,39 @@ fn live_typescript_member_detail_verbosity_and_signature_geometry() {
         .memory(|m| m.area_rect(Id::new("completion")))
         .unwrap();
     assert_eq!(rect.size(), vec2(432., 230.));
+    let before = editor.app.doc().b.text();
+    editor.click(rect.right_top() + vec2(-20., 10.));
+    assert!(editor.app.suggest.details);
+    let docs = editor
+        .ctx
+        .memory(|m| m.area_rect(Id::new("suggest-details")))
+        .unwrap();
+    assert!(!docs.intersects(rect));
+    editor.click(docs.right_top() + vec2(-17., 13.));
+    assert!(!editor.app.suggest.details);
+    assert_eq!(editor.app.doc().b.text(), before);
     editor.press(Key::Space, Modifiers::COMMAND);
     assert!(editor.app.suggest.details);
     editor.press(Key::PageDown, Modifiers::NONE);
     assert_eq!(editor.app.suggest.selected, 11);
+    editor.press(Key::PageDown, Modifiers::NONE);
+    assert_eq!(editor.app.suggest.selected, 22);
+    let name = editor.app.suggest.items[22].label.clone();
+    editor.until("on-demand member type and JSDoc", |app| {
+        let item = &app.suggest.items[app.suggest.selected];
+        app.suggest.selected == 22
+            && item.label == name
+            && item.detail.contains(&name)
+            && !item.documentation.is_empty()
+    });
+    let docs = editor.app.suggest.items[22].documentation.clone();
+    editor.press(Key::PageUp, Modifiers::NONE);
+    editor.until("earlier member type", |app| {
+        app.suggest.items[11]
+            .detail
+            .contains(&app.suggest.items[11].label)
+    });
+    assert_eq!(editor.app.suggest.items[22].documentation, docs);
     editor.press(Key::PageUp, Modifiers::NONE);
     assert_eq!(editor.app.suggest.selected, 0);
     editor.press(Key::Escape, Modifiers::NONE);
@@ -754,19 +952,7 @@ fn live_typescript_member_detail_verbosity_and_signature_geometry() {
         .ctx
         .memory(|m| m.area_rect(Id::new("hover")))
         .unwrap();
-    let pos = rect.left_bottom() + vec2(12., -19.);
-    editor.frame(vec![Event::PointerMoved(pos)]);
-    for pressed in [true, false] {
-        editor.frame(vec![
-            Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            },
-        ]);
-    }
+    editor.click(rect.left_bottom() + vec2(12., -19.));
     editor.until("expanded hover", |app| {
         app.language.verbosity.is_some_and(|v| v.level == 1)
     });
@@ -798,6 +984,10 @@ fn live_typescript_member_detail_verbosity_and_signature_geometry() {
         marks[0].background(&theme.language),
         marks[1].background(&theme.language)
     );
+    editor.press(Key::F7, Modifiers::NONE);
+    assert_eq!(editor.app.doc().b.primary().head, marks[0].range.start);
+    editor.press(Key::F7, Modifiers::SHIFT);
+    assert_eq!(editor.app.doc().b.primary().head, marks[1].range.start);
 }
 
 #[test]
@@ -888,4 +1078,207 @@ fn live_typescript_references_and_move_refactor_do_not_write_disk() {
             .replace("\r\n", "\n"),
         source
     );
+}
+
+#[test]
+#[ignore = "Requires the bundled Node and TypeScript runtime"]
+fn live_typescript_inlay_hints_and_reference_lenses_are_opt_in_and_track_edits() {
+    let mut editor = typescript_fixture();
+    let before = editor.app.doc().b.text();
+    let rev = editor.app.doc().b.revision;
+    assert!(!editor.app.prefs.annotations.ts_hints.active());
+    assert!(!editor.app.prefs.annotations.ts_lenses.active());
+    editor.app.action(&editor.ctx, Action::ToggleTypeHints);
+    editor
+        .app
+        .action(&editor.ctx, Action::ToggleReferenceLenses);
+    editor.until("type hints and reference lenses", |app| {
+        let layers = app
+            .doc()
+            .view
+            .annotations
+            .layers(app.doc().b.revision, false);
+        layers.hints.is_some() && !layers.lenses().is_empty()
+    });
+    let layers = editor.app.doc().view.annotations.layers(rev, false);
+    let hints = layers.hints.as_ref().unwrap();
+    let same_name = before.find("point = interpolate").unwrap() + "point".len();
+    assert!(hints.iter().all(|h| h.at != same_name));
+    let point = before.find("progress =").unwrap() + "progress".len();
+    assert!(
+        hints
+            .iter()
+            .any(|hint| hint.text == ": number" && hint.at == point),
+        "{hints:?}"
+    );
+    let target = before.find("interpolate(a:").unwrap();
+    let lens = layers
+        .lenses()
+        .iter()
+        .find(|l| l.at == target)
+        .expect("interpolate CodeLens");
+    assert_eq!(lens.title, "1 reference");
+    assert_eq!(editor.app.doc().b.text(), before);
+    editor.app.doc_mut().b.replace_range(0, 0, "// 🦀\n");
+    let new_rev = editor.app.doc().b.revision;
+    editor.frame(vec![]);
+    let rebased = editor.app.doc().view.annotations.layers(new_rev, false);
+    assert_eq!(rebased.lenses().len(), layers.lenses().len());
+    assert!(rebased.lenses().iter().all(|l| l.command.is_none()));
+    editor.until("refreshed inlays after a non-BMP edit", |app| {
+        app.doc()
+            .view
+            .annotations
+            .layers(new_rev, false)
+            .lenses()
+            .iter()
+            .any(|l| l.at == target + 5 && l.command.is_some())
+            && app
+                .doc()
+                .view
+                .annotations
+                .layers(new_rev, false)
+                .hints
+                .as_ref()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|h| h.text == ": number" && h.at == point + 5)
+                })
+    });
+}
+
+#[test]
+#[ignore = "Requires the bundled Node runtime"]
+fn real_extension_editor_renders_hints_invokes_lenses_and_accepts_inline_completions() {
+    let mut editor = Editor::new("editor.txt");
+    let dir = editor._project.path();
+    let fixture = dir.join("fixture");
+    fs::create_dir(&fixture).unwrap();
+    fs::write(fixture.join("package.json"),r#"{
+        "name":"annotations","publisher":"oxide-fixtures","version":"1.0.0",
+        "enabledApiProposals":["inlineCompletionsAdditions"],
+        "engines":{"vscode":"^1.100.0"},"main":"./extension.cjs","activationEvents":["onStartupFinished"]
+    }"#).unwrap();
+    fs::write(fixture.join("extension.cjs"),r#"
+const v = require('vscode');
+exports.activate = context => {
+    const register = (...items) => context.subscriptions.push(...items);
+    const before = (text) => v.window.activeTextEditor.edit(edit => edit.insert(new v.Position(0,0),text));
+    const events=[];
+    register(
+        v.commands.registerCommand('fixture.lens',()=>before('lens ')),
+        v.commands.registerCommand('fixture.accepted',()=>before('accepted ['+events.join(',')+'] ')),
+        v.commands.registerCommand('fixture.references',()=>{
+            const uri=v.window.activeTextEditor.document.uri;
+            return v.commands.executeCommand('editor.action.showReferences',uri,new v.Position(0,1),[
+                new v.Location(uri,new v.Range(0,0,0,8)),
+                new v.Location(uri,new v.Range(0,10,0,15)),
+            ]);
+        }),
+        v.languages.registerInlayHintsProvider('*',{
+            provideInlayHints(doc){
+                const p=new v.Position(0,0);
+                const h=new v.InlayHint(p,'argument:',v.InlayHintKind.Parameter);
+                h.paddingRight=true;
+                h.textEdits=[v.TextEdit.insert(p,'argument: ')];
+                return [h];
+            }
+        }),
+        v.languages.registerCodeLensProvider('*',{
+            provideCodeLenses(){return [new v.CodeLens(new v.Range(0,0,0,0))]},
+            resolveCodeLens(lens){
+                lens.command={command:'fixture.lens',title:'Insert prefix'};
+                return lens;
+            }
+        }),
+        v.languages.registerInlineCompletionItemProvider('*',{
+            provideInlineCompletionItems(doc,pos,ctx){
+                const label=ctx.triggerKind===v.InlineCompletionTriggerKind.Invoke?'manual value':'automatic';
+                const item=new v.InlineCompletionItem(label,new v.Range(pos,pos));
+                item.command={command:'fixture.accepted',title:'Mark as accepted'};
+                return [item];
+            },
+            handleDidShowCompletionItem(item,text){events.push('shown:'+text)},
+            handleDidRejectCompletionItem(){events.push('rejected')},
+            handleDidPartiallyAcceptCompletionItem(item,info){
+                if(typeof info!=='number')events.push(info.kind+':'+info.acceptedLength)
+            }
+        })
+    );
+};
+"#).unwrap();
+    editor.app.trusted = true;
+    editor.app.prefs.suggest = false;
+    editor.app.extensions.start_test_host(
+        &editor.ctx,
+        dir,
+        &dir.join("storage"),
+        vec![serde_json::json!({"id":"oxide-fixtures.annotations","dir":fixture})],
+    );
+    editor.until("real inlay hint and resolved CodeLens", |app| {
+        let d = app.doc();
+        let layers = d.view.annotations.layers(d.b.revision, false);
+        layers.hints.is_some() && !layers.lenses().is_empty()
+    });
+    let d = editor.app.doc();
+    let layers = d.view.annotations.layers(d.b.revision, false);
+    let hint = &layers.hints.as_ref().unwrap()[0];
+    assert_eq!(hint.text, "argument:");
+    assert_eq!(hint.edits, [(0..0, "argument: ".into())]);
+    assert_eq!(layers.lenses()[0].title, "Insert prefix");
+    let click = pos2(
+        d.view.code.unwrap().left() + 8.,
+        d.view.text_rect(0, 0).unwrap().top() - 8.,
+    );
+    editor.click(click);
+    editor.until("CodeLens extension command", |app| {
+        app.doc().b.text() == "lens "
+    });
+    let head = editor.app.doc().b.len();
+    editor.app.doc_mut().b.set_cursor(head, false);
+    editor.frame(vec![Event::Text("x".into())]);
+    let ctx = editor.ctx.clone();
+    editor.until("automatic inline extension suggestion", |app| {
+        app.inline_ghost(&ctx).is_some()
+    });
+    assert_eq!(editor.app.inline_ghost(&ctx).unwrap().lines, ["automatic"]);
+    editor.press(Key::Escape, Modifiers::NONE);
+    editor.app.action(&ctx, Action::InlineTrigger);
+    editor.until("manual inline extension suggestion", |app| {
+        app.inline_ghost(&ctx).is_some()
+    });
+    assert_eq!(
+        editor.app.inline_ghost(&ctx).unwrap().lines,
+        ["manual value"]
+    );
+    editor.press(Key::ArrowRight, Modifiers::COMMAND);
+    assert_eq!(editor.app.doc().b.text(), "lens xmanual");
+    assert_eq!(editor.app.inline_ghost(&ctx).unwrap().lines, [" value"]);
+    editor.press(Key::Tab, Modifiers::NONE);
+    editor.until("inline acceptance command", |app| {
+        app.doc().b.text().starts_with("accepted [")
+    });
+    assert_eq!(
+        editor.app.doc().b.text(),
+        "accepted [shown:automatic,rejected,shown:manual value,1:6] lens xmanual value"
+    );
+    editor.app.run_extension_command(&ctx, "fixture.references");
+    editor.until("trusted extension reference pane", |app| {
+        app.provider.modal()
+    });
+    editor.frame(vec![]);
+    assert_eq!(editor.app.doc().b.primary().head, 1);
+    assert!(
+        ctx.memory(|m| m.area_rect(Id::new("reference-peek")))
+            .is_some()
+    );
+    editor.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        fs::read_to_string(editor._project.path().join("editor.txt")).unwrap(),
+        ""
+    );
+    editor.app.trusted = false;
+    editor.frame(vec![]);
+    assert!(!editor.app.extensions.running());
 }

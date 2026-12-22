@@ -17,8 +17,17 @@ struct Intent {
     size: f32,
 }
 
+#[derive(Clone, Copy)]
+struct ExtensionRequest {
+    origin: (usize, u64, usize),
+    ticket: u64,
+    level: u8,
+    pointer: bool,
+}
+
 #[derive(Default)]
 pub struct MouseTools {
+    extension: Option<ExtensionRequest>,
     intent: Option<Intent>,
     // Keep the address of a dismissed request to absorb its late reply
     // even when the caret happens to be on the same character.
@@ -31,15 +40,106 @@ impl MouseTools {
         *self = Self::default();
     }
 
+    fn begin_extension_hover(&mut self, origin: (usize, u64, usize), pointer: bool, level: u8) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.extension = Some(ExtensionRequest {
+            origin,
+            pointer,
+            level: level.min(32),
+            ticket: NEXT.fetch_add(1, Ordering::Relaxed),
+        });
+    }
+    pub(crate) fn extension_request(&self) -> Option<(u64, u8)> {
+        self.extension.map(|r| (r.ticket, r.level))
+    }
+    pub(crate) fn cancel_extension_hover(&mut self) {
+        self.extension = None;
+    }
+
     fn dismiss(&mut self, pos: Option<Pos2>) {
+        if self.extension.is_some_and(|r| r.pointer) {
+            self.extension = None;
+        }
         self.intent = None;
         self.dismissed = pos;
     }
 }
 
 impl App {
-    pub fn mouse_hover(&mut self, path: &Path, row: usize, column: usize, text: &str) -> bool {
-        self.mouse_hover_with(path, row, column, text, None)
+    pub(crate) fn extension_hover(&mut self, pos: usize, pointer: bool, level: u8) -> bool {
+        if !self.extensions.running() {
+            return false;
+        }
+        let origin = (self.current(), self.doc().b.revision, pos);
+        self.language
+            .mouse
+            .begin_extension_hover(origin, pointer, level);
+        if self.extension_provider("hover", pos) {
+            return true;
+        }
+        self.language.mouse.cancel_extension_hover();
+        false
+    }
+
+    /// The host may also initiate a plain hover through showHover. Only a
+    /// matching ticket can target a pointer or replace a verbosity request.
+    pub(crate) fn receive_extension_hover(&mut self, pos: usize, response: &serde_json::Value) {
+        let doc = self.doc();
+        if pos > doc.b.len() {
+            return;
+        }
+        let origin = (self.current(), doc.b.revision, pos);
+        let head = doc.b.primary().head;
+        let (row, col) = doc.b.row_col(pos);
+        let mouse = &mut self.language.mouse;
+        let request = match response.get("ticket") {
+            Some(ticket) => {
+                let Some(r) = mouse.extension else { return };
+                if ticket.as_u64() != Some(r.ticket) || origin != r.origin {
+                    return;
+                }
+                mouse.extension = None;
+                Some(r)
+            }
+            None if pos == head => None,
+            None => return,
+        };
+        let text = response["text"].as_str().unwrap_or("").trim();
+        if text.is_empty() || response["handled"] == false {
+            return;
+        }
+        let info = &response["verbosity"];
+        let verbosity = info["level"].as_u64().filter(|n| *n <= 32).map(|n| {
+            let level = n as u8;
+            lsp::Verbosity {
+                level,
+                more: level < 32 && info["more"] == true,
+                less: level > 0 && info["less"] == true,
+                extension: true,
+            }
+        });
+        if let (Some(r), Some(v)) = (request, verbosity)
+            && r.level != v.level
+        {
+            return;
+        }
+        if request.is_some_and(|r| r.pointer) {
+            if let Some(intent) = &mut mouse.intent
+                && intent.sent
+                && (intent.doc, intent.revision) == (origin.0, origin.1)
+                && (intent.symbol.row, intent.symbol.column) == (row, col)
+                && (verbosity.is_some() || intent.verbosity.is_none())
+            {
+                intent.text = Some(text.chars().take(16384).collect());
+                intent.verbosity = verbosity;
+            }
+        } else if pos == head && (verbosity.is_some() || self.language.verbosity.is_none()) {
+            self.language.dismiss_hints();
+            self.language.verbosity = verbosity;
+            self.language.hover =
+                Some((origin.0, origin.1, pos, text.chars().take(16384).collect()));
+        }
     }
     pub(super) fn mouse_hover_with(
         &mut self,
@@ -57,7 +157,18 @@ impl App {
             .as_ref()
             .is_some_and(|(p, r, c)| p == path && (*r, *c) == (row, column))
         {
-            return false;
+            // An extension may have answered before the built-in server.
+            // Retain its controls for the same caret location.
+            return self.language.verbosity.is_some_and(|v| v.extension)
+                && self
+                    .language
+                    .hover
+                    .as_ref()
+                    .is_some_and(|(ix, rev, head, _)| {
+                        *ix == current
+                            && *rev == doc.b.revision
+                            && doc.b.row_col(*head) == (row, column)
+                    });
         }
         mouse.request = None;
         if let Some(intent) = &mut mouse.intent
@@ -67,6 +178,7 @@ impl App {
             && intent.revision == doc.b.revision
             && (intent.symbol.row, intent.symbol.column) == (row, column)
             && !text.trim().is_empty()
+            && !intent.verbosity.is_some_and(|v| v.extension)
         {
             intent.text = Some(text.chars().take(16384).collect());
             intent.verbosity = verbosity;
@@ -176,13 +288,16 @@ impl App {
                 .popup
                 .is_some_and(|rect| pos.is_some_and(|p| rect.expand(4.).contains(p)))
         {
-            if let Some(level) = draw_popup(ctx, intent)
-                && let Some(path) = &doc.path
-                && let Some(intelligence::Client::TypeScript(client)) = &self.language.client
-            {
+            if let Some(level) = draw_popup(ctx, intent) {
                 let target = intent.symbol;
-                client.hover_at(path, target.row, target.column, level);
-                mouse.request = Some((path.clone(), target.row, target.column));
+                if intent.verbosity.is_some_and(|v| v.extension) {
+                    self.extension_hover(doc.b.pos(target.row, target.column), true, level);
+                } else if let Some(path) = &doc.path
+                    && let Some(intelligence::Client::TypeScript(client)) = &self.language.client
+                {
+                    client.hover_at(path, target.row, target.column, level);
+                    mouse.request = Some((path.clone(), target.row, target.column));
+                }
             }
             return;
         }
@@ -236,6 +351,7 @@ impl App {
         }
         intent.sent = true;
         let target = intent.symbol;
+        let extension = self.extension_hover(self.doc().b.pos(target.row, target.column), true, 0);
         if self.language.supports(&self.doc().ext)
             && self.doc().b.rope.len_bytes() <= 2 * 1024 * 1024
             && let Some(path) = self.doc().path.clone()
@@ -247,10 +363,7 @@ impl App {
                 return;
             }
         }
-        if self.extension_provider("hover", self.doc().b.pos(target.row, target.column))
-            && let Some(path) = self.doc().path.clone()
-        {
-            self.language.mouse.request = Some((path, target.row, target.column));
+        if extension {
             return;
         }
         // A small local buffer can show its declaration without launching a server.
@@ -297,6 +410,75 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.render(ctx));
+    }
+
+    #[test]
+    fn extension_verbosity_tracks_the_requested_pointer_and_drops_superseded_tickets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("example.ts");
+        fs::write(&path, "🙂 area(3);").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, dir.path().to_owned(), vec![path.clone()], None);
+        app.doc_mut().b.set_cursor(2, false);
+        let origin = (app.current(), app.doc().b.revision, 2);
+        let answer = |ticket: u64, level: u8, text: &str| {
+            serde_json::json!({"ticket":ticket, "text":text, "handled":true,
+            "verbosity":{"level":level, "more":true, "less":true}})
+        };
+        let mouse = &mut app.language.mouse;
+        mouse.begin_extension_hover(origin, false, 0);
+        let old = mouse.extension_request().unwrap().0;
+        mouse.begin_extension_hover(origin, false, 1);
+        let key = mouse.extension_request().unwrap().0;
+        app.receive_extension_hover(2, &answer(old, 0, "obsolete"));
+        app.receive_extension_hover(3, &answer(key, 1, "other"));
+        assert!(app.language.hover.is_none());
+        app.receive_extension_hover(2, &answer(key, 1, "expanded"));
+        assert_eq!(app.language.hover.as_ref().unwrap().3, "expanded");
+        assert!(
+            app.language
+                .verbosity
+                .is_some_and(|v| v.extension && v.level == 1 && v.more && v.less)
+        );
+        assert!(app.mouse_hover_with(&path, 0, 2, "slow native answer", None));
+        app.language.hover = None;
+        app.language.verbosity = None;
+        app.doc_mut().b.set_cursor(0, false);
+        let mouse = &mut app.language.mouse;
+        mouse.intent = Some(Intent {
+            doc: origin.0,
+            revision: origin.1,
+            at: 0.,
+            sent: true,
+            symbol: PointerTarget {
+                point: Pos2::ZERO,
+                rect: Rect::NOTHING,
+                row: 0,
+                column: 2,
+                start: 2,
+                end: 6,
+                definition: false,
+            },
+            text: None,
+            popup: None,
+            verbosity: None,
+            ext: "ts".into(),
+            size: 14.,
+        });
+        mouse.begin_extension_hover(origin, true, 0);
+        let key = mouse.extension_request().unwrap().0;
+        app.receive_extension_hover(2, &answer(key, 0, "pointer"));
+        let intent = app.language.mouse.intent.as_ref().unwrap();
+        assert_eq!(intent.text.as_deref(), Some("pointer"));
+        assert!(intent.verbosity.is_some_and(|v| v.extension && !v.less));
+        assert!(app.language.hover.is_none());
+        let mouse = &mut app.language.mouse;
+        mouse.begin_extension_hover(origin, true, 1);
+        let late = mouse.extension_request().unwrap().0;
+        mouse.dismiss(None);
+        app.doc_mut().b.set_cursor(2, false);
+        app.receive_extension_hover(2, &answer(late, 1, "late"));
+        assert!(app.language.hover.is_none());
     }
 
     #[test]
