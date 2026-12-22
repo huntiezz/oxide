@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Oxide
+GenericName=Code Editor
+Comment=Edit code and work with local projects
+TryExec=/usr/bin/oxide
+Exec=/usr/bin/oxide %F
+Icon=oxide
+Terminal=false
+Categories=Development;IDE;
+Keywords=editor;source;code;programming;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/oxide --new-window
+Icon=oxide

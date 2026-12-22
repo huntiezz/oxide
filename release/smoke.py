@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -15,6 +16,7 @@ import zipfile
 
 from check import test_environment, test_runtime
 from package import check_executable, TARGETS
+from runtime import member_path
 
 
 def file_hash(path):
@@ -22,10 +24,28 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def extract(archive, target, stage):
+def verify_checksum(archive):
     expected = archive.with_name(archive.name + ".sha256").read_text().split()[0]
     if len(expected) != 64 or expected != file_hash(archive):
         raise ValueError("The package checksum does not match")
+
+
+def extract(archive, target, stage):
+    verify_checksum(archive)
+    if not target.startswith("linux-"):
+        root = "Oxide.app" if target.startswith("darwin-") else "Oxide"
+        # ditto puts its AppleDouble sidecars under __MACOSX.
+        with zipfile.ZipFile(archive) as package:
+            seen = set()
+            for item in package.infolist():
+                name = item.filename.removesuffix("/")
+                base = "__MACOSX" if root == "Oxide.app" and name.split("/")[0] == "__MACOSX" else root
+                if not item.is_dir() or name != base:
+                    member_path(name, base)
+                mode = stat.S_IFMT(item.external_attr >> 16)
+                if name.casefold() in seen or mode not in (0, stat.S_IFDIR, stat.S_IFREG):
+                    raise ValueError(f"Unexpected ZIP entry: {name}")
+                seen.add(name.casefold())
     if target.startswith("darwin-"):
         subprocess.run(["ditto", "-x", "-k", archive, stage], check=True)
         app = stage / "Oxide.app"
@@ -39,8 +59,8 @@ def extract(archive, target, stage):
         for member in package:
             if member.isdir():
                 continue
-            path = stage / member.name
-            if not member.isfile() or not path.resolve().is_relative_to(stage / "Oxide"):
+            path = stage / "Oxide" / member_path(member.name, "Oxide")
+            if not member.isfile() or member.mode not in (0o644, 0o755):
                 raise ValueError("Unexpected archive member")
             path.parent.mkdir(parents=True, exist_ok=True)
             with package.extractfile(member) as source, path.open("xb") as output:
@@ -87,40 +107,45 @@ def smoke(archive, host, graphical):
     with tempfile.TemporaryDirectory(prefix="oxide-smoke-") as directory:
         stage = Path(directory).resolve()
         exe, runtime = extract(archive, target, stage)
-        check_executable(exe, target)
-        home = stage / "home"
-        home.mkdir()
-        node = runtime / ("node.exe" if os.name == "nt" else "bin/node")
-        env = test_environment(home, node)
-        if sys.platform.startswith("linux"):
-            for name in ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LIBGL_ALWAYS_SOFTWARE"):
-                if name in os.environ:
-                    env[name] = os.environ[name]
-        test_runtime(node, runtime, env, home)
-        cli_test(exe, home, env)
-        if not graphical:
-            return
+        test_installed(exe, runtime, target, stage, graphical)
 
-        project = stage / "aurora"
-        shutil.copytree("examples/aurora", project)
-        source = project / "src/animation.ts"
-        before = file_hash(source)
-        report = home / "report.json"
-        startup = None
-        if os.name == "nt":
-            startup = subprocess.STARTUPINFO()
-            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startup.wShowWindow = subprocess.SW_HIDE
-        subprocess.run([exe, "--user-data-dir", home / "data", "--benchmark", report, project, source],
-                       cwd=home, env=env, timeout=60, check=True, startupinfo=startup)
-        if file_hash(source) != before:
-            raise RuntimeError("The typing test changed its input file")
-        data = json.loads(report.read_bytes())
-        if data["input_events"] < 10 or data["frames"] < 10 or data["width"] < 400:
-            raise RuntimeError("The real window did not exercise enough typing frames")
-        if not all(math.isfinite(value) and value > 0 for value in data.values()):
-            raise RuntimeError("The typing benchmark contains invalid timing results")
-        print("Native window and typing passed", json.dumps(data, sort_keys=True), flush=True)
+
+def test_installed(exe, runtime, target, stage, graphical):
+    """Exercise an on-disk installation through the same checks as a portable archive."""
+    check_executable(exe, target)
+    home = stage / "home"
+    home.mkdir()
+    node = runtime / ("node.exe" if os.name == "nt" else "bin/node")
+    env = test_environment(home, node)
+    if sys.platform.startswith("linux"):
+        for name in ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LIBGL_ALWAYS_SOFTWARE"):
+            if name in os.environ:
+                env[name] = os.environ[name]
+    test_runtime(node, runtime, env, home)
+    cli_test(exe, home, env)
+    if not graphical:
+        return
+
+    project = stage / "aurora"
+    shutil.copytree("examples/aurora", project)
+    source = project / "src/animation.ts"
+    before = file_hash(source)
+    report = home / "report.json"
+    startup = None
+    if os.name == "nt":
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+    subprocess.run([exe, "--user-data-dir", home / "data", "--benchmark", report, project, source],
+                   cwd=home, env=env, timeout=60, check=True, startupinfo=startup)
+    if file_hash(source) != before:
+        raise RuntimeError("The typing test changed its input file")
+    data = json.loads(report.read_bytes())
+    if data["input_events"] < 10 or data["frames"] < 10 or data["width"] < 400:
+        raise RuntimeError("The real window did not exercise enough typing frames")
+    if not all(math.isfinite(value) and value > 0 for value in data.values()):
+        raise RuntimeError("The typing benchmark contains invalid timing results")
+    print("Native window and typing passed", json.dumps(data, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
