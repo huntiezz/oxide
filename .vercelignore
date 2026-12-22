@@ -1,0 +1,8 @@
+# Only the static product site is deployed.
+*
+!site
+!site/**
+site/.vercel
+site/node_modules
+site/.env*
+
