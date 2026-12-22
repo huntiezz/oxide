@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Themes and motion · Oxide Docs</title>
+  <meta name="description" content="Set a color theme, adjust code size and choose how the editor animates.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/appearance">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance" aria-current="page">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Edit code</span>
+      <h1>Themes and motion</h1><p class="deck">Set a color theme, adjust code size and choose how the editor animates.</p>
+      <article><p>Open <strong>Preferences: Color Theme</strong> with <strong>Ctrl+K Ctrl+T</strong>. Preview the list and confirm the selection you want to keep. The 46 bundled themes include Dark 2026, Light 2026, Tokyo Night and Dracula. Material file and folder icons are enabled by default.</p>
+
+<figure>
+<img src="/assets/previews/tokyo.webp" alt="Aurora code in the Tokyo Night theme" width="1440" height="900" loading="lazy">
+<figcaption>Tokyo Night applied to the same editor and project</figcaption></figure>
+<h2 id="tune-typing-motion"><a href="#tune-typing-motion">Tune typing motion</a></h2><p>In Settings, choose a frame limit, VSync or uncapped rendering. Try moving through a long line, scrolling and opening a completion menu. Keep the lowest setting that feels responsive on your display.</p>
+<p>The optional frame counter reports application updates during motion. The refresh rate of the monitor, the operating-system compositor and hardware determine how many frames you actually see.</p>
+<p>Choose <strong>View: Toggle Typing Motion</strong> in the Command Palette if you prefer the cursor to move immediately. You can compare the two behaviors in the <a href="https://oxide-editor.vercel.app/#features">browser playground</a>.</p>
+<h2 id="adjust-your-reading-layout"><a href="#adjust-your-reading-layout">Adjust your reading layout</a></h2><p>Use Settings to change code text size, line numbers and the minimap. For a wide screen, turn on centered layout. For longer editing sessions, try Zen Mode to hide surrounding controls.</p>
+<h2 id="use-modal-editing"><a href="#use-modal-editing">Use modal editing</a></h2><p>Run <strong>Preferences: Toggle Vim Mode</strong>. Press <strong>Escape</strong> to go to Normal mode and <strong>i</strong> to enter Insert mode. Use the same command to return to regular keyboard handling. The built-in mode implements a subset of Vim.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/appearance.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/source-control"><small>← Previous</small>Source control</a><a href="/docs/terminal"><small>Next →</small>Terminal and tasks</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#tune-typing-motion">Tune typing motion</a><a href="#adjust-your-reading-layout">Adjust your reading layout</a><a href="#use-modal-editing">Use modal editing</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

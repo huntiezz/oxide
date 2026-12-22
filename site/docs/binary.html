@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Inspect EXEs and ZIPs · Oxide Docs</title>
+  <meta name="description" content="Read a file as bits, hexadecimal bytes or text. Browse inside an archive without extracting it.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/binary">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary" aria-current="page">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Edit code</span>
+      <h1>Inspect EXEs and ZIPs</h1><p class="deck">Read a file as bits, hexadecimal bytes or text. Browse inside an archive without extracting it.</p>
+      <article><p>Open a local file from <strong>File → Open File</strong>. Executables, ZIP archives and other binary files open in a read-only viewer. Reading an executable this way does not run it.</p>
+<h2 id="read-the-bytes"><a href="#read-the-bytes">Read the bytes</a></h2><p>Choose <strong>Binary</strong> in the toolbar for eight bits per byte. <strong>Hex</strong> shows two hexadecimal digits per byte. Select a byte to inspect its value and see the location in the file.</p>
+<p>For example, the first two bytes of a Windows executable are usually <code>4D 5A</code>. Switch to <strong>Binary</strong> and the same bytes read <code>01001101 01011010</code>. In the text column you will see <code>MZ</code>.</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+  <th>Task</th>
+  <th>Shortcut or command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Jump to a location</td>
+  <td>Ctrl+G, then enter <code>0x100</code> for byte 256 or <code>+16</code> to move forward</td>
+</tr>
+<tr>
+  <td>Search for bytes</td>
+  <td>Ctrl+F, choose Hex and enter <code>4D 5A</code></td>
+</tr>
+<tr>
+  <td>Next or previous match</td>
+  <td>F3 or Shift+F3</td>
+</tr>
+<tr>
+  <td>Read a selection as bits</td>
+  <td>F1 → Hex Editor: Copy Selection as Binary</td>
+</tr>
+<tr>
+  <td>Save the selected bytes to a new file</td>
+  <td>F1 → Hex Editor: Save Selection As…</td>
+</tr>
+</tbody>
+</table></div>
+<aside class="callout note"><b>Note</b>
+<p>The viewer shows the exact bytes stored in the file. Compiled programs also contain headers, resources and data. A byte view cannot recover the original source code.</p>
+
+</aside>
+<h2 id="look-inside-a-zip"><a href="#look-inside-a-zip">Look inside a ZIP</a></h2><p>Choose <strong>Archive</strong> to see entries and their sizes. Open a file in the list to inspect its contents in memory. Choose <strong>Hex</strong> or <strong>Binary</strong> on the archive itself to see the compressed bytes, including ZIP headers such as <code>50 4B 03 04</code>.</p>
+<p>Large entries can show a limited preview. A partial preview has an unchecked checksum because the remaining bytes have not been read. Encrypted entries, unsafe paths, links and entries that exceed the decompression limits can appear as restricted.</p>
+<h2 id="reload-a-changed-file"><a href="#reload-a-changed-file">Reload a changed file</a></h2><p>If another program replaces the file, choose <strong>Hex Editor: Reload File</strong> from F1. To read a file the editor mistook for binary, use <strong>Hex Editor: Reopen With Text Editor</strong>.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/binary.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/search"><small>← Previous</small>Edit search results</a><a href="/docs/source-control"><small>Next →</small>Source control</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#read-the-bytes">Read the bytes</a><a href="#look-inside-a-zip">Look inside a ZIP</a><a href="#reload-a-changed-file">Reload a changed file</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

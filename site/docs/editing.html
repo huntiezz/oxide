@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Navigate and edit · Oxide Docs</title>
+  <meta name="description" content="Move between symbols, work in two views of a file and apply a change with multiple cursors.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/editing">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing" aria-current="page">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Edit code</span>
+      <h1>Navigate and edit</h1><p class="deck">Move between symbols, work in two views of a file and apply a change with multiple cursors.</p>
+      <article><h2 id="find-a-definition"><a href="#find-a-definition">Find a definition</a></h2><p>Press <strong>Ctrl+P</strong> and type parts of a filename. Within a file, use <strong>Ctrl+Shift+O</strong> and type part of a symbol name. Press <strong>Enter</strong> to jump. With the cursor on a reference, <strong>F12</strong> requests its definition from the active language service.</p>
+<p>Use the breadcrumb trail above the code to move through a file's parent folders and symbols. <strong>Ctrl+G</strong> jumps to a line.</p>
+<h2 id="put-the-same-file-in-two-views"><a href="#put-the-same-file-in-two-views">Put the same file in two views</a></h2><p>Choose <strong>View: Split Editor Right</strong> or <strong>View: Split Editor Down</strong>. Scroll one view to the function definition and the other to a call site. Edits update both views because they share the same underlying text. Your selection and scroll position belong to each view.</p>
+<p>Use <strong>Ctrl+1</strong> or <strong>Ctrl+2</strong> to focus a group. Use <strong>View: Toggle Split Editor</strong> to return to a single view.</p>
+<h2 id="change-several-occurrences"><a href="#change-several-occurrences">Change several occurrences</a></h2><p>Select a word. Press <strong>Ctrl+D</strong> again to include the next match. Type to replace each selection. Add a cursor on the line above or below with <strong>Ctrl+Alt+Up</strong> or <strong>Ctrl+Alt+Down</strong>.</p>
+<p>For a public symbol used by other modules, choose <strong>F2</strong> instead. A language server can distinguish references to that symbol from unrelated text. Review proposed edits before applying a cross-file change.</p>
+<h2 id="compare-with-the-last-save"><a href="#compare-with-the-last-save">Compare with the last save</a></h2><p>Run <strong>File: Compare Active File with Saved</strong>. Additions and deletions appear with their surrounding lines. Use the navigation controls to step through changes, then close the comparison to keep editing.</p>
+
+<figure>
+<img src="/assets/previews/changes.webp" alt="Red and green comparison rows in Oxide" width="1440" height="900" loading="lazy">
+<figcaption>The comparison reads the saved file and the in-memory buffer.</figcaption></figure></article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/editing.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/from-vscode"><small>← Previous</small>Move from VS Code</a><a href="/docs/language-tools"><small>Next →</small>Automatic completions</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#find-a-definition">Find a definition</a><a href="#put-the-same-file-in-two-views">Put the same file in two views</a><a href="#change-several-occurrences">Change several occurrences</a><a href="#compare-with-the-last-save">Compare with the last save</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

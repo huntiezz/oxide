@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Meet Oxide · Oxide Docs</title>
+  <meta name="description" content="Open a real project, get a completion and change several files in one edit.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs" aria-current="page">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Get started</span>
+      <h1>Meet Oxide</h1><p class="deck">Open a real project, get a completion and change several files in one edit.</p>
+      <article><p>Oxide is a native Rust editor for Windows, macOS and Linux. You can try it without an account, choose your own agent and keep several files open in one editable search view.</p>
+
+<figure>
+<img src="/assets/previews/editor.webp" alt="The native Oxide editor with a TypeScript file, breadcrumbs and Explorer" width="1440" height="900" loading="lazy">
+<figcaption>The Aurora example in Dark 2026</figcaption></figure>
+<h2 id="a-five-minute-first-project"><a href="#a-five-minute-first-project">A five-minute first project</a></h2>
+<div class="group-steps">
+<section class="step"><h3>Open the sample</h3>
+<p><a href="/docs/install">Install Oxide</a> and get the <a href="https://github.com/huntiezz/oxide/archive/refs/heads/main.zip">source archive</a>. Extract it. In Oxide, choose <strong>File → Open Folder</strong> and select <code>examples/aurora</code> inside the extracted folder.</p>
+
+</section>
+<section class="step"><h3>Try a completion</h3>
+<p>Open <code>src/animation.ts</code>. Once you have reviewed the sample and trusted the folder, type <code>this.frames.</code> inside <code>Timeline.tick</code>. Pick a member with the arrow keys and press Tab. Undo the trial line before you continue.</p>
+
+</section>
+<section class="step"><h3>Edit the search results</h3>
+<p>Search for <code>Point</code> across files. Choose <strong>Open in Editor</strong> to see editable excerpts from both TypeScript files. Change a line in an excerpt, then open its file. The change is already there.</p>
+
+</section>
+<section class="step"><h3>Inspect your changes</h3>
+<p>Open the Command Palette with F1. Choose <strong>File: Compare Active File with Saved</strong> to see what would change on disk. Save the edits you want to keep.</p>
+
+</section>
+</div>
+<h2 id="pick-your-next-task"><a href="#pick-your-next-task">Pick your next task</a></h2>
+<div class="group-cardgroup">
+<a class="doc-card" href="/docs/from-vscode"><b>Bring your shortcuts</b>
+<p>Import your settings, keybindings and snippets.</p>
+
+</a>
+<a class="doc-card" href="/docs/debugging"><b>Debug a program</b>
+<p>Set a breakpoint and inspect values in the sample launch.</p>
+
+</a>
+<a class="doc-card" href="/docs/extensions"><b>Use extensions</b>
+<p>Browse Open VSX and decide which host to use.</p>
+
+</a>
+<a class="doc-card" href="/docs/agents"><b>Bring your own agent</b>
+<p>Connect an ACP client and review a tool request.</p>
+
+</a>
+</div>
+<p>Oxide started as a vibe coding experiment. The <a href="https://github.com/huntiezz/oxide/blob/main/PORT.md">implementation map</a> tracks what works and where the native editor still differs from VS Code.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/index.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><span></span><a href="/docs/install"><small>Next →</small>Install Oxide</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#a-five-minute-first-project">A five-minute first project</a><a href="#pick-your-next-task">Pick your next task</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

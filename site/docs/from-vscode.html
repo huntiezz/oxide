@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Move from VS Code · Oxide Docs</title>
+  <meta name="description" content="Bring familiar shortcuts and editor preferences over in small steps.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/from-vscode">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode" aria-current="page">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Get started</span>
+      <h1>Move from VS Code</h1><p class="deck">Bring familiar shortcuts and editor preferences over in small steps.</p>
+      <article><p>Start with one folder you already know. Keep VS Code available while you check the language tools and extensions you rely on.</p>
+<h2 id="copy-your-preferences"><a href="#copy-your-preferences">Copy your preferences</a></h2><ol>
+<li>In VS Code, run <strong>Preferences: Open User Settings (JSON)</strong>. Find the file on disk.</li>
+<li>Open Oxide's Command Palette with F1. Search for <strong>Import VS Code Settings</strong> and select the file.</li>
+<li>Repeat with <strong>Import VS Code Keyboard Shortcuts</strong> and your <code>keybindings.json</code> file.</li>
+<li>Use <strong>Import Snippets</strong> for snippets you want in Oxide.</li>
+</ol>
+<p>Imports copy supported values into the Oxide profile. The original files stay where they are. Reimport a file when you want to bring over subsequent changes.</p>
+<h2 id="check-a-representative-file"><a href="#check-a-representative-file">Check a representative file</a></h2><p>Open a source file and look at the language name in the lower-right corner. Correct the <a href="/docs/language-tools">language mode</a> if needed. Try <strong>Go to Definition</strong>, rename a local symbol, save it and check the diff.</p>
+<h2 id="open-a-workspace"><a href="#open-a-workspace">Open a workspace</a></h2><p>Use <strong>File: Open Workspace from File</strong> for a local <code>.code-workspace</code> file. Or add folders to the current workspace, then choose <strong>File: Save Workspace As</strong>. When two folders contain the same filename, the folder prefix in Quick Open helps you pick the right one.</p>
+
+<aside class="callout warning"><b>Warning</b>
+<p>Review every folder before granting trust. Terminals, language servers, extensions and agent tools can run with your operating-system permissions.</p>
+
+</aside>
+<h2 id="bring-over-extensions-individually"><a href="#bring-over-extensions-individually">Bring over extensions individually</a></h2><p>Search <a href="/docs/extensions">Open VSX</a> for the publisher and extension name. For packages that depend on the upstream extension host, try <a href="/docs/workbench">Oxide Workbench</a>. Extension availability and vendor services vary.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/from-vscode.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/install"><small>← Previous</small>Install Oxide</a><a href="/docs/editing"><small>Next →</small>Navigate and edit</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#copy-your-preferences">Copy your preferences</a><a href="#check-a-representative-file">Check a representative file</a><a href="#open-a-workspace">Open a workspace</a><a href="#bring-over-extensions-individually">Bring over extensions individually</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

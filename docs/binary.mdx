@@ -1,0 +1,36 @@
+---
+title: "Inspect EXEs and ZIPs"
+description: "Read a file as bits, hexadecimal bytes or text. Browse inside an archive without extracting it."
+icon: "file-zipper"
+---
+
+Open a local file from **File → Open File**. Executables, ZIP archives and other binary files open in a read-only viewer. Reading an executable this way does not run it.
+
+## Read the bytes
+
+Choose **Binary** in the toolbar for eight bits per byte. **Hex** shows two hexadecimal digits per byte. Select a byte to inspect its value and see the location in the file.
+
+For example, the first two bytes of a Windows executable are usually `4D 5A`. Switch to **Binary** and the same bytes read `01001101 01011010`. In the text column you will see `MZ`.
+
+| Task | Shortcut or command |
+| --- | --- |
+| Jump to a location | Ctrl+G, then enter `0x100` for byte 256 or `+16` to move forward |
+| Search for bytes | Ctrl+F, choose Hex and enter `4D 5A` |
+| Next or previous match | F3 or Shift+F3 |
+| Read a selection as bits | F1 → Hex Editor: Copy Selection as Binary |
+| Save the selected bytes to a new file | F1 → Hex Editor: Save Selection As… |
+
+<Note>
+The viewer shows the exact bytes stored in the file. Compiled programs also contain headers, resources and data. A byte view cannot recover the original source code.
+</Note>
+
+## Look inside a ZIP
+
+Choose **Archive** to see entries and their sizes. Open a file in the list to inspect its contents in memory. Choose **Hex** or **Binary** on the archive itself to see the compressed bytes, including ZIP headers such as `50 4B 03 04`.
+
+Large entries can show a limited preview. A partial preview has an unchecked checksum because the remaining bytes have not been read. Encrypted entries, unsafe paths, links and entries that exceed the decompression limits can appear as restricted.
+
+## Reload a changed file
+
+If another program replaces the file, choose **Hex Editor: Reload File** from F1. To read a file the editor mistook for binary, use **Hex Editor: Reopen With Text Editor**.
+

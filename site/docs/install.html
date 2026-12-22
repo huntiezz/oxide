@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Install Oxide · Oxide Docs</title>
+  <meta name="description" content="Choose the right build for your computer and confirm that the language tools are available.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/install">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install" aria-current="page">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Get started</span>
+      <h1>Install Oxide</h1><p class="deck">Choose the right build for your computer and confirm that the language tools are available.</p>
+      <article><p>Get the native editor from <a href="https://github.com/huntiezz/oxide/releases">GitHub Releases</a>. Match the operating system and CPU to the asset name. The separate <strong>Oxide Workbench</strong> package is optional.</p>
+
+<aside class="callout note"><b>Note</b>
+<p>If a platform build does not appear yet, use <a href="/docs/building">the source build instructions</a>. A GitHub source archive contains code and needs compiling.</p>
+
+</aside>
+<div class="group-tabs">
+<section class="tab-pane" data-tab="Windows"><h3>Windows</h3>
+<p>Download <code>Oxide-Windows-x64-Setup.exe</code>. Check the digest, open the installer and follow the prompts. Oxide installs for your Windows account. Search for Oxide in Start to launch it.</p>
+<p>For the portable build, right-click the ZIP, choose <strong>Extract All</strong> and open <code>Oxide\oxide.exe</code> from the extracted folder. Keep the <code>runtime</code> and <code>themes</code> directories beside it.</p>
+<p>In PowerShell, check the hash of the portable package with</p>
+<div class="block-code"><div class="code-head"><span>powershell</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>Get-FileHash .\Oxide-Windows-x64.zip -Algorithm SHA256</code></pre></div>
+</section>
+<section class="tab-pane" data-tab="macOS"><h3>macOS</h3>
+<p>Open <strong>Apple menu → About This Mac</strong>. An Apple M-series chip uses <code>arm64</code>. An Intel processor uses <code>x64</code>. Open the matching <code>.pkg</code> installer and follow the prompts to install <code>Oxide.app</code> in Applications. If you prefer the ZIP, extract it and move the app to Applications yourself.</p>
+<p>To calculate the digest of the Apple silicon archive, run</p>
+<div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>shasum -a 256 Oxide-macOS-arm64.zip</code></pre></div>
+</section>
+<section class="tab-pane" data-tab="Linux"><h3>Linux</h3>
+<p>Run <code>uname -m</code>. Use the x64 build for <code>x86_64</code> or arm64 for <code>aarch64</code>. You need a graphical desktop with X11 or Wayland and an OpenGL driver.</p>
+<div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>sha256sum Oxide-Linux-x64.deb</code></pre></div><p>On a Debian-based desktop, verify the package digest and install the matching file. For example, on Ubuntu 24.04 x64, run</p>
+<div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>sudo apt install ./Oxide-Linux-x64.deb
+oxide</code></pre></div><p>For a portable copy, check the digest of the <code>.tar.gz</code> archive, extract it to a new directory and launch the editor.</p>
+<div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>tar -xzf Oxide-Linux-x64.tar.gz
+./Oxide/oxide</code></pre></div>
+</section>
+</div>
+<p>Compare the full digest with the entry in <code>SHA256SUMS.txt</code> on the same release. A mismatch means the file differs from the published build. Get a fresh copy before running it.</p>
+<p>Windows builds have no Authenticode signature. The macOS application has an ad hoc signature and no Apple notarization. If your device requires a trusted signature, use an approved source build or ask your administrator.</p>
+<h2 id="check-the-installation"><a href="#check-the-installation">Check the installation</a></h2><p>Run <code>oxide --version</code> from the directory containing the executable. On Windows, use <code>.\oxide.exe --version</code>. On Linux, use <code>./oxide --version</code>. On macOS, the executable is inside the app bundle.</p>
+<p>Open a project folder you know and trust. Use F1 to find <strong>Language Tools</strong>. A packaged build includes the tools for JavaScript, TypeScript, CSS, HTML and JSON.</p>
+<h2 id="keep-the-first-run-isolated"><a href="#keep-the-first-run-isolated">Keep the first run isolated</a></h2><p>To try an extension without changing your day-to-day settings, launch a <a href="/docs/cli">named profile</a> with <code>--profile Tryout</code>. You can return to your usual profile by launching Oxide without that option.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/install.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs"><small>← Previous</small>Meet Oxide</a><a href="/docs/from-vscode"><small>Next →</small>Move from VS Code</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#check-the-installation">Check the installation</a><a href="#keep-the-first-run-isolated">Keep the first run isolated</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

@@ -751,7 +751,8 @@
         jump(item.id, label);
       });
     });
-    add('Documentation', 'book', 'GitHub ↗', 'guide docs help readme', () => get('navigation').querySelector('.external').click());
+    add('Changelog', 'book', 'Docs', 'updates versions release history', () => get('navigation').closest('body').querySelector('.release').click());
+    add('Documentation', 'book', 'Docs', 'guide docs help readme', () => get('navigation').querySelector('.external').click());
     add('Source code', 'code', 'GitHub ↗', 'open repository code rust', () => document.querySelector('.github').click());
     add('Release notes', 'terminal', 'GitHub ↗', 'version latest updates new', () => document.querySelector('.release').click());
     let matches = [];

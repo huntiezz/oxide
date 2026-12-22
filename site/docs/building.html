@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Build from source · Oxide Docs</title>
+  <meta name="description" content="Compile the Rust editor, run the tests and open the sample project.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/building">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building" aria-current="page">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Reference</span>
+      <h1>Build from source</h1><p class="deck">Compile the Rust editor, run the tests and open the sample project.</p>
+      <article><p>Install stable Rust with Cargo, Git and a native linker. The release tooling also needs Python 3.11 or newer. Use Node.js for the extension host tests.</p>
+
+<div class="group-tabs">
+<section class="tab-pane" data-tab="Windows"><h3>Windows</h3>
+<p>Install the Visual Studio C++ Build Tools, MSVC and the Windows SDK. Use a developer shell where the compiler, linker and resource tools are available.</p>
+
+</section>
+<section class="tab-pane" data-tab="macOS"><h3>macOS</h3>
+<p>Install Xcode Command Line Tools. Use the Rust target matching your processor. Building a full application bundle also uses Apple's icon and signing tools.</p>
+
+</section>
+<section class="tab-pane" data-tab="Linux"><h3>Linux</h3>
+<p>Install a C/C++ toolchain, pkg-config, X11, Wayland, xkbcommon and OpenGL development headers. The <a href="https://github.com/huntiezz/oxide/blob/main/.github/workflows/build.yml">build workflow</a> lists the current Ubuntu packages.</p>
+
+</section>
+</div>
+<h2 id="run-the-editor"><a href="#run-the-editor">Run the editor</a></h2><div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>git clone https://github.com/huntiezz/oxide.git
+cd oxide
+cargo build --locked --release
+cargo run --locked --release -- examples/aurora examples/aurora/src/animation.ts</code></pre></div><p>A Cargo build uses system tools when the optional runtime directory is absent. The native release script stages the pinned Node.js runtime, TypeScript, web servers and JavaScript debugger.</p>
+<h2 id="run-tests"><a href="#run-tests">Run tests</a></h2><div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>cargo test --locked
+node --test tests/extension-host.cjs</code></pre></div><p>Tests requiring a desktop, network service, real extension, Python kernel or additional executable can have separate prerequisites. Check the <a href="https://github.com/huntiezz/oxide/blob/main/VERIFICATION.md">verification guide</a> before interpreting a skipped test.</p>
+<h2 id="change-these-docs"><a href="#change-these-docs">Change these docs</a></h2><p>The <a href="https://github.com/huntiezz/oxide/tree/main/docs">documentation directory</a> contains MDX pages. Add new pages to <code>docs.json</code>. Run <code>mint dev</code> in that directory to preview them and <code>mint validate</code> to check links and content before publishing.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/building.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/changelog"><small>← Previous</small>Changelog</a><span></span></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#run-the-editor">Run the editor</a><a href="#run-tests">Run tests</a><a href="#change-these-docs">Change these docs</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

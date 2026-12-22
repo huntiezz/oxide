@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Troubleshooting · Oxide Docs</title>
+  <meta name="description" content="Separate installation issues from workspace, language tool and extension problems.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/troubleshooting">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting" aria-current="page">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Reference</span>
+      <h1>Troubleshooting</h1><p class="deck">Separate installation issues from workspace, language tool and extension problems.</p>
+      <article><div class="group-accordiongroup">
+<details><summary>The program opens but language tools are missing</summary>
+<p>Check that you extracted the full desktop package. The bundled runtime must stay with the application. Open a trusted folder with a saved source file, check its language in the status bar and inspect Language Tools.</p>
+
+</details>
+<details><summary>I downloaded source code and cannot find an executable</summary>
+<p>A GitHub source ZIP contains the project. Choose a platform package from <a href="https://github.com/huntiezz/oxide/releases">Releases</a> or follow <a href="/docs/building">Build from source</a>.</p>
+
+</details>
+<details><summary>Completions show words but no methods</summary>
+<p>Wait for indexing to complete. Confirm the file belongs to the project and has the correct language mode. Press Ctrl+Space after a property access. If that still fails, check whether the provider is running and supports the language.</p>
+
+</details>
+<details><summary>An extension is installed and its command is missing</summary>
+<p>Check the disabled filter and workspace trust. Open a file matching the extension's activation rules. Run Extensions: Restart Extension Host. Check the <a href="https://github.com/huntiezz/oxide/blob/main/assets/bridge.md">API inventory</a> and try the optional <a href="/docs/workbench">Workbench</a> when needed.</p>
+
+</details>
+<details><summary>An external tool changed the same file</summary>
+<p>Preserve unsaved changes in a copy with Save As. Compare the edited version with the file on disk and merge the changes you want to keep. Avoid overwriting someone else's update.</p>
+
+</details>
+<details><summary>I want to report blurry text or jerky motion</summary>
+<p>Include your operating system, monitor scaling, code font size, theme and frame limit. Try the same sample on a single display. If possible, attach a native-resolution crop with no private paths or source text.</p>
+
+</details>
+</div>
+<h2 id="reproduce-in-a-clean-profile"><a href="#reproduce-in-a-clean-profile">Reproduce in a clean profile</a></h2><div class="block-code"><div class="code-head"><span>bash</span><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div><pre tabindex="0"><code>oxide --profile Repro --disable-extensions</code></pre></div><p>If the problem persists, open a <a href="https://github.com/huntiezz/oxide/issues">GitHub issue</a> with your version, operating system, exact steps and expected result. Include the smallest sample that reproduces it.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/troubleshooting.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/privacy"><small>← Previous</small>Privacy and workspace trust</a><a href="/docs/changelog"><small>Next →</small>Changelog</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#reproduce-in-a-clean-profile">Reproduce in a clean profile</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

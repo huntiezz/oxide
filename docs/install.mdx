@@ -12,7 +12,9 @@ If a platform build does not appear yet, use [the source build instructions](/bu
 
 <Tabs>
   <Tab title="Windows">
-    Choose the Windows x64 package. For the portable build, right-click the ZIP, choose **Extract All** and open `Oxide\oxide.exe` from the extracted folder. Keep the `runtime` and `themes` directories beside it.
+    Download `Oxide-Windows-x64-Setup.exe`. Check the digest, open the installer and follow the prompts. Oxide installs for your Windows account. Search for Oxide in Start to launch it.
+
+    For the portable build, right-click the ZIP, choose **Extract All** and open `Oxide\oxide.exe` from the extracted folder. Keep the `runtime` and `themes` directories beside it.
 
     In PowerShell, check the hash of the portable package with
 
@@ -21,7 +23,7 @@ If a platform build does not appear yet, use [the source build instructions](/bu
     ```
   </Tab>
   <Tab title="macOS">
-    Open **Apple menu → About This Mac**. An Apple M-series chip uses `arm64`. An Intel processor uses `x64`. Extract the matching ZIP and move `Oxide.app` to Applications.
+    Open **Apple menu → About This Mac**. An Apple M-series chip uses `arm64`. An Intel processor uses `x64`. Open the matching `.pkg` installer and follow the prompts to install `Oxide.app` in Applications. If you prefer the ZIP, extract it and move the app to Applications yourself.
 
     To calculate the digest of the Apple silicon archive, run
 
@@ -33,10 +35,17 @@ If a platform build does not appear yet, use [the source build instructions](/bu
     Run `uname -m`. Use the x64 build for `x86_64` or arm64 for `aarch64`. You need a graphical desktop with X11 or Wayland and an OpenGL driver.
 
     ```bash
-    sha256sum Oxide-Linux-x64.tar.gz
+    sha256sum Oxide-Linux-x64.deb
     ```
 
-    After checking the digest, extract the package in a new directory and launch the editor.
+    On a Debian-based desktop, verify the package digest and install the matching file. For example, on Ubuntu 24.04 x64, run
+
+    ```bash
+    sudo apt install ./Oxide-Linux-x64.deb
+    oxide
+    ```
+
+    For a portable copy, check the digest of the `.tar.gz` archive, extract it to a new directory and launch the editor.
 
     ```bash
     tar -xzf Oxide-Linux-x64.tar.gz

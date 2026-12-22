@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://oxide-editor.vercel.app">Website</a> ·
   <a href="https://github.com/huntiezz/oxide/releases">Downloads</a> ·
+  <a href="https://oxide-editor.vercel.app/docs">Docs</a> ·
   <a href="PORT.md">Compatibility</a> ·
   <a href="VERIFICATION.md">Tests</a> ·
   <a href="https://github.com/huntiezz/oxide/issues">Issues</a>

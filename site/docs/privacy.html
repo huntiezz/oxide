@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Privacy and workspace trust · Oxide Docs</title>
+  <meta name="description" content="Understand when the native editor connects to the network and which processes run with your permissions.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/privacy">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy" aria-current="page">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Reference</span>
+      <h1>Privacy and workspace trust</h1><p class="deck">Understand when the native editor connects to the network and which processes run with your permissions.</p>
+      <article><p>The native Oxide editor has no built-in analytics or crash reporting. It supports optional network features and can start other programs. Those programs have their own data handling and permissions.</p>
+<h2 id="when-data-leaves-your-machine"><a href="#when-data-leaves-your-machine">When data leaves your machine</a></h2><div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+  <th>Action</th>
+  <th>Destination and data</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Browse packages</td>
+  <td>Open VSX receives extension searches and package requests</td>
+</tr>
+<tr>
+  <td>Browse agents, servers or skills</td>
+  <td>The corresponding registry receives catalog or search requests</td>
+</tr>
+<tr>
+  <td>Use an agent</td>
+  <td>Your selected provider may receive prompts, attached source, tool output and session context</td>
+</tr>
+<tr>
+  <td>Connect a remote MCP server</td>
+  <td>The configured endpoint receives protocol requests and any arguments you approve</td>
+</tr>
+<tr>
+  <td>Download Workbench</td>
+  <td>GitHub serves the requested platform archive</td>
+</tr>
+<tr>
+  <td>Run an extension, language tool or task</td>
+  <td>Its own code controls what it reads and where it connects</td>
+</tr>
+</tbody>
+</table></div><p>The marketing site serves its fonts, logos and screenshots locally. Hosted documentation, source downloads, accounts and third-party links are separate services with their own policies.</p>
+<h2 id="restricted-mode"><a href="#restricted-mode">Restricted Mode</a></h2><p>New folders start restricted. You can inspect source before enabling tools. Use <strong>Manage</strong> in the banner to review workspace trust. Closing the banner does not grant trust.</p>
+<p>Before trusting a project, read its task and launch configurations. Inspect dependencies, executable paths and agent instructions. Check each folder in a multi-root workspace.</p>
+
+<aside class="callout warning"><b>Warning</b>
+<p>Workspace trust does not isolate a process after launch. A terminal, extension, kernel, adapter, agent or local server can act with your operating-system permissions.</p>
+
+</aside>
+<h2 id="share-a-diagnostic-carefully"><a href="#share-a-diagnostic-carefully">Share a diagnostic carefully</a></h2><p>Before posting logs, remove tokens, environment values, account names, private paths and unrelated source code. Test a minimal reproduction with an empty <a href="/docs/cli">profile</a> and extensions disabled.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/privacy.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/cli"><small>← Previous</small>Command line</a><a href="/docs/troubleshooting"><small>Next →</small>Troubleshooting</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#when-data-leaves-your-machine">When data leaves your machine</a><a href="#restricted-mode">Restricted Mode</a><a href="#share-a-diagnostic-carefully">Share a diagnostic carefully</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

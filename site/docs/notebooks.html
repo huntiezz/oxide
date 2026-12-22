@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Jupyter notebooks · Oxide Docs</title>
+  <meta name="description" content="Edit cells locally, switch to the underlying JSON and choose a kernel when you want to run code.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/notebooks">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks" aria-current="page">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Run your project</span>
+      <h1>Jupyter notebooks</h1><p class="deck">Edit cells locally, switch to the underlying JSON and choose a kernel when you want to run code.</p>
+      <article><p>Open an <code>.ipynb</code> file or run <strong>Jupyter: Create New Jupyter Notebook</strong>. You can edit cells without starting a kernel.</p>
+<h2 id="choose-a-view"><a href="#choose-a-view">Choose a view</a></h2><p>Use <strong>Notebook: Reopen With Text Editor</strong> to inspect the notebook JSON. <strong>Notebook: Reopen With Jupyter Notebook</strong> returns to the cell view. Save a copy before restructuring an unfamiliar notebook.</p>
+<h2 id="execute-a-cell"><a href="#execute-a-cell">Execute a cell</a></h2>
+<div class="group-steps">
+<section class="step"><h3>Choose the environment</h3>
+<p>Run <strong>Notebook: Select Notebook Kernel</strong>. Choose a compatible local Python environment with Jupyter support or a controller contributed by an enabled extension.</p>
+
+</section>
+<section class="step"><h3>Review what will run</h3>
+<p>Check the notebook and kernel choice. Grant workspace trust and execution approval only for code you intend to run.</p>
+
+</section>
+<section class="step"><h3>Run and inspect</h3>
+<p>In a Python cell, try <code>sum([2, 4, 6])</code>. Press <strong>Ctrl+Enter</strong> to run in place or <strong>Shift+Enter</strong> to run and advance. The expected result is <code>12</code>.</p>
+
+</section>
+</div>
+<h2 id="stop-the-session"><a href="#stop-the-session">Stop the session</a></h2><p>Run <strong>Notebook: Stop Kernel</strong> when finished. Kernel state lives in the running process. Save the notebook to keep edits and output you want to retain.</p>
+
+<aside class="callout warning"><b>Warning</b>
+<p>Review cell outputs before committing a notebook. They may contain file paths, sample data or values from a previous run.</p>
+
+</aside></article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/notebooks.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/debugging"><small>← Previous</small>Debug and test</a><a href="/docs/extensions"><small>Next →</small>Find and install extensions</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#choose-a-view">Choose a view</a><a href="#execute-a-cell">Execute a cell</a><a href="#stop-the-session">Stop the session</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

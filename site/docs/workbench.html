@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" class="guide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0a0b">
+  <title>Oxide Workbench · Oxide Docs</title>
+  <meta name="description" content="Choose the native Rust editor or the optional upstream extension host for a particular project.">
+  <link rel="canonical" href="https://oxide-editor.vercel.app/docs/workbench">
+  <link rel="icon" type="image/svg+xml" href="/assets/oxide.svg">
+  <link rel="preload" href="/assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/docs.css">
+  <script defer src="/assets/docs.js"></script>
+</head>
+<body>
+  <a href="#article" class="skip">Skip to content</a>
+  <header class="doc-top"><div>
+    <a class="brand" href="/" aria-label="Oxide home"><img src="/assets/oxide.svg" width="28" height="28" alt=""><img class="wordmark" src="/assets/wordmark.svg" width="286" height="84" alt="Oxide"></a>
+    <a class="docs-link" href="/docs">Docs</a>
+    <button class="doc-find" hidden aria-label="Search documentation" aria-controls="doc-palette" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><span>Search guides</span><kbd>/</kbd>
+    </button>
+    <a class="source" href="https://github.com/huntiezz/oxide"><img width="18" height="18" class="os-icon" src="/assets/github.svg" alt="">GitHub</a>
+    <a class="button nav-download" href="/#download">Get Oxide</a>
+  </div></header>
+  <div class="guide-grid">
+    <details class="contents" open>
+      <summary>Browse guides</summary>
+      <nav aria-label="Documentation"><section><h2>Get started</h2>
+<a href="/docs">Meet Oxide</a>
+<a href="/docs/install">Install Oxide</a>
+<a href="/docs/from-vscode">Move from VS Code</a>
+</section>
+<section><h2>Edit code</h2>
+<a href="/docs/editing">Navigate and edit</a>
+<a href="/docs/language-tools">Automatic completions</a>
+<a href="/docs/search">Edit search results</a>
+<a href="/docs/binary">Inspect EXEs and ZIPs</a>
+<a href="/docs/source-control">Source control</a>
+<a href="/docs/appearance">Themes and motion</a>
+</section>
+<section><h2>Run your project</h2>
+<a href="/docs/terminal">Terminal and tasks</a>
+<a href="/docs/debugging">Debug and test</a>
+<a href="/docs/notebooks">Jupyter notebooks</a>
+</section>
+<section><h2>Extend Oxide</h2>
+<a href="/docs/extensions">Find and install extensions</a>
+<a href="/docs/workbench" aria-current="page">Oxide Workbench</a>
+<a href="/docs/agents">Connect a coding agent</a>
+<a href="/docs/tools">MCP servers and skills</a>
+</section>
+<section><h2>Reference</h2>
+<a href="/docs/shortcuts">Keyboard shortcuts</a>
+<a href="/docs/cli">Command line</a>
+<a href="/docs/privacy">Privacy and workspace trust</a>
+<a href="/docs/troubleshooting">Troubleshooting</a>
+<a href="/docs/changelog">Changelog</a>
+<a href="/docs/building">Build from source</a>
+</section></nav>
+    </details>
+    <main id="article">
+      <a class="guide-section" href="/docs">Docs</a><span class="division">/</span><span class="guide-section">Extend Oxide</span>
+      <h1>Oxide Workbench</h1><p class="deck">Choose the native Rust editor or the optional upstream extension host for a particular project.</p>
+      <article><p>Oxide includes its own Rust editor and a Node.js extension bridge. Some packages expect the upstream workbench, extension services or browser environment. The optional <strong>Oxide Workbench</strong> application runs the Code – OSS desktop code with Electron and a separate user profile.</p>
+<div class="table-wrap" tabindex="0"><table><thead>
+<tr>
+  <th>Need</th>
+  <th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Native editing, multi-file search, language services and ACP</td>
+  <td>Oxide</td>
+</tr>
+<tr>
+  <td>A package that relies on unsupported VS Code APIs</td>
+  <td>Oxide Workbench</td>
+</tr>
+<tr>
+  <td>A publisher-specific network service or account</td>
+  <td>Check the publisher's supported clients first</td>
+</tr>
+</tbody>
+</table></div><h2 id="launch-the-optional-runtime"><a href="#launch-the-optional-runtime">Launch the optional runtime</a></h2><ol>
+<li>Save your changes in the native editor.</li>
+<li>Run <strong>Extensions: Open Oxide Workbench</strong> from the Command Palette.</li>
+<li>If prompted for a package, choose the build matching your OS and architecture. The managed installer verifies a pinned checksum before extracting it.</li>
+<li>Reopen the project in Workbench and check the extensions you need there.</li>
+</ol>
+<p>To use an existing matching runtime, follow the <a href="https://github.com/huntiezz/oxide/blob/main/compatibility/README.md">standalone layout instructions</a>.</p>
+<h2 id="keep-changes-in-sync"><a href="#keep-changes-in-sync">Keep changes in sync</a></h2><p>The two applications have separate settings, extensions and live editing buffers. They share the files on disk. Save one copy and review the other before switching applications.</p>
+<p>The upstream distribution uses Open VSX. Check Microsoft's <a href="https://code.visualstudio.com/docs/supporting/faq#_can-i-use-extensions-from-the-visual-studio-marketplace-in-a-derivative-product-based-on-code-oss">marketplace guidance</a> if a package is missing.</p>
+</article>
+      <div class="doc-source"><a href="https://github.com/huntiezz/oxide/edit/main/docs/workbench.mdx">Edit this page on GitHub ↗</a></div>
+      <nav class="pager" aria-label="Other pages"><a href="/docs/extensions"><small>← Previous</small>Find and install extensions</a><a href="/docs/agents"><small>Next →</small>Connect a coding agent</a></nav>
+    </main>
+    <aside class="guide-local"><nav aria-label="On this page"><h3>On this page</h3><a href="#launch-the-optional-runtime">Launch the optional runtime</a><a href="#keep-changes-in-sync">Keep changes in sync</a></nav>
+      <a href="https://github.com/huntiezz/oxide/issues">Report an issue ↗</a>
+    </aside>
+  </div>
+  <dialog id="doc-palette" aria-label="Search guides">
+    <div><input type="search" aria-label="Search text" autocomplete="off" placeholder="Find a guide or a command…"><button type="button" aria-label="Close search">Esc</button></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>
