@@ -1,4 +1,5 @@
 """Ad hoc signatures for the newly built macOS tree. No identity or keychain required."""
+import hashlib
 from pathlib import Path
 import sys
 from release import HOST, TARGET, Release, run
@@ -12,6 +13,17 @@ def sign(release: Release):
     app = release.bundle.parent
     if app.is_symlink() or app.resolve(strict=True).parent != root:
         raise ValueError('Unexpected bundle location')
+    # The Node-API checksum module has embedded source paths from its own CI.
+    # Check the unsigned upstream artifact before ad hoc signing updates Mach-O.
+    checksums = {
+        'arm64': '32039b02cd2521990fb8a2d81b7bbf20eb5e6e82280ee467f95e7ab9390c4909',
+        'x64': '420dd73e647470fcd0e2f06769494a769410b9743fc24b409299d41717dcb541',
+    }
+    arch = TARGET.rsplit('-', 1)[-1]
+    crc_dir = release.app / 'node_modules/oxide-ovsx-sign/node_modules/@node-rs' / f'crc32-darwin-{arch}'
+    original = crc_dir / f'crc32.darwin-{arch}.node'
+    if hashlib.sha256(original.read_bytes()).hexdigest() != checksums[arch]:
+        raise ValueError('Unexpected pre-signing checksum module')
     entries = list(app.rglob('*'))
     for entry in entries:
         if not entry.resolve(strict=True).is_relative_to(app):
