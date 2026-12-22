@@ -38,7 +38,7 @@ jobs:
               ('Windows-x64', 'windows-2025', 'x86_64-pc-windows-msvc'),
               ('Linux-x64', 'ubuntu-24.04', 'x86_64-unknown-linux-gnu'),
               ('Linux-arm64', 'ubuntu-24.04-arm', 'aarch64-unknown-linux-gnu'),
-              ('macOS-arm64', 'macos-15', 'aarch64-apple-darwin'),
+              ('macOS-arm64', 'xcode-27', 'aarch64-apple-darwin'),
               ('macOS-x64', 'macos-15-intel', 'x86_64-apple-darwin'),
           ]
           jobs = []
@@ -84,6 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: 4af5281ee0128e85bd32a77a852f8ff8e3316340
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -93,6 +94,8 @@ jobs:
 
       - name: Check native Rust targets against Cargo.lock
         run: |
+          test "$(git rev-parse HEAD)" = "4af5281ee0128e85bd32a77a852f8ff8e3316340"
+          echo "Verified release checkout 4af5281ee0128e85bd32a77a852f8ff8e3316340"
           rustup toolchain install stable --profile minimal
           cargo check --release --locked --all-targets --target "$RUST_TARGET"
 
