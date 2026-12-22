@@ -2,44 +2,71 @@ name: Build Oxide
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Platform
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - Windows-x64
+          - Linux
+          - Linux-x64
+          - Linux-arm64
+          - macOS
+          - macOS-x64
+          - macOS-arm64
 
 permissions:
   contents: read
 
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.platforms.outputs.matrix }}
+    steps:
+      - id: platforms
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          hosts = [
+              ('Windows-x64', 'windows-2025', 'x86_64-pc-windows-msvc'),
+              ('Linux-x64', 'ubuntu-24.04', 'x86_64-unknown-linux-gnu'),
+              ('Linux-arm64', 'ubuntu-24.04-arm', 'aarch64-unknown-linux-gnu'),
+              ('macOS-arm64', 'macos-26', 'aarch64-apple-darwin'),
+              ('macOS-x64', 'macos-15-intel', 'x86_64-apple-darwin'),
+          ]
+          jobs = []
+          requested = os.environ['TARGET']
+          for name, runner, triple in hosts:
+              if requested not in ('all', name, name.split('-')[0]):
+                  continue
+              windows = 'windows' in triple
+              jobs.append({
+                  'runner': runner,
+                  'host': triple,
+                  'python': 'python' if windows else 'python3',
+                  'executable': 'oxide.exe' if windows else 'oxide',
+                  'file': f'Oxide-{name}.' + ('tar.gz' if 'linux' in triple else 'zip')
+              })
+          assert jobs
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('matrix=' + json.dumps({'include': jobs}), file=output)
+          PY
+
   package:
+    needs: select
     name: ${{ matrix.host }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            host: x86_64-pc-windows-msvc
-            python: python
-            executable: oxide.exe
-            file: Oxide-Windows-x64.zip
-          - runner: ubuntu-24.04
-            host: x86_64-unknown-linux-gnu
-            python: python3
-            executable: oxide
-            file: Oxide-Linux-x64.tar.gz
-          - runner: ubuntu-24.04-arm
-            host: aarch64-unknown-linux-gnu
-            python: python3
-            executable: oxide
-            file: Oxide-Linux-arm64.tar.gz
-          - runner: macos-15
-            host: aarch64-apple-darwin
-            python: python3
-            executable: oxide
-            file: Oxide-macOS-arm64.zip
-          - runner: macos-15-intel
-            host: x86_64-apple-darwin
-            python: python3
-            executable: oxide
-            file: Oxide-macOS-x64.zip
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     defaults:
       run:
         shell: bash
@@ -60,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libgl1-mesa-dri libegl1 xvfb xauth fonts-dejavu-core
 
       - name: Check native Rust targets against Cargo.lock
         run: |
@@ -77,6 +104,19 @@ jobs:
           "$PYTHON" release/package.py "$RUST_TARGET" "target/$RUST_TARGET/release/$EXE" \
             --runtime-cache "$RUNNER_TEMP/oxide-downloads" --output "dist/$PACKAGE"
           cat "dist/$PACKAGE.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test the extracted runtime and start the native window
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1600x1000x24' \
+                "$PYTHON" release/smoke.py "$RUST_TARGET" "dist/$PACKAGE" ;;
+            macOS)
+              "$PYTHON" release/smoke.py "$RUST_TARGET" "dist/$PACKAGE" ;;
+            Windows)
+              # Hosted Windows runners do not guarantee desktop OpenGL.
+              "$PYTHON" release/smoke.py "$RUST_TARGET" "dist/$PACKAGE" --skip-window ;;
+          esac
 
       # Raw files can be downloaded directly as release assets. This workflow
       # never creates, modifies or publishes a GitHub release.

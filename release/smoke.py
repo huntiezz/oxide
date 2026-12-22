@@ -1,0 +1,98 @@
+"""Launch the *extracted* package with an isolated home and the Aurora project."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+from check import test_environment, test_runtime
+from package import check_executable, TARGETS
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def extract(archive, target, stage):
+    expected = archive.with_name(archive.name + ".sha256").read_text().split()[0]
+    if len(expected) != 64 or expected != file_hash(archive):
+        raise ValueError("The package checksum does not match")
+    if target.startswith("darwin-"):
+        subprocess.run(["ditto", "-x", "-k", archive, stage], check=True)
+        app = stage / "Oxide.app"
+        subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+        return app / "Contents/MacOS/oxide", app / "Contents/Resources/runtime"
+    if target.startswith("win-"):
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(stage)
+        return stage / "Oxide/oxide.exe", stage / "Oxide/runtime"
+    with tarfile.open(archive, "r:gz") as package:
+        for member in package:
+            if member.isdir():
+                continue
+            path = stage / member.name
+            if not member.isfile() or not path.resolve().is_relative_to(stage / "Oxide"):
+                raise ValueError("Unexpected archive member")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with package.extractfile(member) as source, path.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            path.chmod(member.mode & 0o777)
+    return stage / "Oxide/oxide", stage / "Oxide/runtime"
+
+
+def smoke(archive, host, graphical):
+    target = TARGETS[host]
+    with tempfile.TemporaryDirectory(prefix="oxide-smoke-") as directory:
+        stage = Path(directory).resolve()
+        exe, runtime = extract(archive, target, stage)
+        check_executable(exe, target)
+        home = stage / "home"
+        home.mkdir()
+        node = runtime / ("node.exe" if os.name == "nt" else "bin/node")
+        env = test_environment(home, node)
+        if sys.platform.startswith("linux"):
+            for name in ("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "LIBGL_ALWAYS_SOFTWARE"):
+                if name in os.environ:
+                    env[name] = os.environ[name]
+        test_runtime(node, runtime, env, home)
+        if not graphical:
+            return
+
+        project = stage / "aurora"
+        shutil.copytree("examples/aurora", project)
+        source = project / "src/animation.ts"
+        before = file_hash(source)
+        report = home / "report.json"
+        startup = None
+        if os.name == "nt":
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = subprocess.SW_HIDE
+        subprocess.run([exe, "--benchmark", report, project, source],
+                       cwd=home, env=env, timeout=60, check=True, startupinfo=startup)
+        if file_hash(source) != before:
+            raise RuntimeError("The typing test changed its input file")
+        data = json.loads(report.read_bytes())
+        if data["input_events"] < 10 or data["frames"] < 10 or data["width"] < 400:
+            raise RuntimeError("The real window did not exercise enough typing frames")
+        if not all(math.isfinite(value) and value > 0 for value in data.values()):
+            raise RuntimeError("The typing benchmark contains invalid timing results")
+        print("Native window and typing passed", json.dumps(data, sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=list(TARGETS))
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--skip-window", action="store_true", help="For CI hosts without a desktop GL device.")
+    args = parser.parse_args()
+    smoke(args.archive.resolve(), args.host, not args.skip_window)
